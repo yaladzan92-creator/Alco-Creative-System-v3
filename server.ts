@@ -70,7 +70,7 @@ const getAdminDb = () => {
   return dbId ? getFirestore(admin.app(), dbId) : getFirestore();
 };
 
-const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
+const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3101;
 
 // Memory fallback for user config when Firebase is disconnected/offline
 const adminConfigStore: Record<string, any> = {};
@@ -196,7 +196,7 @@ async function startServer() {
   // -------------------------------------------------------------
 
   const getDynamicApiUrl = (req: any) => {
-    const host = req.get("host") || "localhost:3000";
+    const host = req.get("host") || "localhost:3101";
     const protocol = req.protocol === "https" || req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
     return `${protocol}://${host}`;
   };

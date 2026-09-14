@@ -12,7 +12,7 @@
     "start": "node dist/server.cjs",
     "lint": "tsc --noEmit",
     "test:license": "node test/licenseVerification.test.cjs",
-    "desktop:dev": "concurrently \"tsx server.ts\" \"wait-on http://127.0.0.1:3000 && electron .\"",
+    "desktop:dev": "concurrently \"tsx server.ts\" \"wait-on http://127.0.0.1:3101 && electron .\"",
     "desktop:build": "npm run build && node electron/package.cjs"
   },
   "dependencies": {

@@ -192,7 +192,7 @@ function createWindow() {
   const isDev = !app.isPackaged || process.env.NODE_ENV === 'development';
 
   if (isDev) {
-    const port = process.env.PORT || 3000;
+    const port = process.env.PORT || 3101;
     writeStartupLog(`[Electron] Development mode detected. Loading http://127.0.0.1:${port}`);
     mainWindow.loadURL(`http://127.0.0.1:${port}`);
   } else {
