@@ -1,6 +1,6 @@
 # ACS Storage Profile V1
 
-Baseline integrasi `fe133df`. Kontrak [ALCO STORAGE STANDARD V1](https://chatgpt.com/library?file_id=libfile_941779fef370819181937115a35c7ade&account_id=personal).
+Baseline integrasi `fe133df`. Verifikasi Google Drive dimulai dari `12406c3`. Kontrak [ALCO STORAGE STANDARD V1](https://chatgpt.com/library?file_id=libfile_941779fef370819181937115a35c7ade&account_id=personal).
 
 ## Penyimpanan dan kompatibilitas
 
@@ -18,11 +18,26 @@ Baseline integrasi `fe133df`. Kontrak [ALCO STORAGE STANDARD V1](https://chatgpt
 
 ## Google Drive opsional
 
+Lihat [Panduan konfigurasi dan uji live OAuth Desktop](ACS_GOOGLE_DRIVE_OAUTH_SETUP.md).
+
 - Aktifkan Drive API di proyek Google Cloud. Siapkan OAuth client bertipe **Desktop app** dan jalankan Electron dengan environment `ACS_GOOGLE_DESKTOP_CLIENT_ID` serta `ACS_GOOGLE_DESKTOP_CLIENT_SECRET` jika client mengharuskannya. Konfigurasi ini dibaca proses Electron. Gunakan OAuth client yang sama pada perangkat yang akan melihat arsip melalui Drive. File `.acsb` yang sudah diunduh dapat dibuka secara lokal tanpa OAuth.
 - Otorisasi memakai browser sistem, callback loopback, PKCE dan state, serta scope `drive.file`. Putuskan akun untuk menghapus konfigurasi dan token lokal. Berkas yang sudah ada di Drive serta data bisnis lokal tetap tersedia.
 - Cadangan baru dibuat sebagai file privat bernama `ACS-Business-*.acsb` di My Drive. Tidak ada penghapusan atau rotasi otomatis. Aplikasi memverifikasi SHA-256 Drive sebelum menandai sukses. Backup kosong ditolak. Template awal sendiri tidak dihitung sebagai data bisnis. Konfigurasi merek dapat dicadangkan meski belum ada proyek. Versi yang sudah tersimpan tidak ditimpa.
 - Mode otomatis perlu diaktifkan secara eksplisit dengan kunci pemulihan. Debounce 30 detik setelah penyimpanan, dengan deduplikasi isi bisnis. Pemilihan proyek aktif saja tidak menghasilkan versi baru. Retry otomatis mulai dari 15 detik dan dibatasi 15 menit per jeda. Tombol backup manual mencoba kembali sekali untuk kegagalan sementara. Antrean menyimpan ciphertext dan ID file Drive yang sama untuk menghindari duplikat, termasuk setelah restart. Backup otomatis berjalan saat Electron aktif. Pemakaian dan penyimpanan lokal tetap tersedia saat offline.
 - Referensi implementasi [OAuth Desktop](https://developers.google.com/identity/protocols/oauth2/native-app), [Drive resumable upload](https://developers.google.com/workspace/drive/api/guides/manage-uploads), [Drive file IDs](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/generateIds), dan [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
+
+## Audit cakupan dan risiko
+
+| Data aktif | Perlakuan |
+| --- | --- |
+| Proyek dan media yang tertanam, niche, produk, angle, offer, dan copy | Masuk backup dengan ID yang sama. URL eksternal dicadangkan sebagai referensi dan kontennya tetap bergantung pada sumber eksternal. |
+| Profil bisnis, pustaka karakter UGC, tiga jenis draf Landing Builder, dan pointer proyek aktif | Masuk backup bila berformat valid. Perubahan pointer saja tidak memicu unggahan versi baru. |
+| Branding dan URL Content Engine | Branding masuk backup. URL yang memuat query, fragmen, atau kredensial dikecualikan. Saat sumber restore tidak membawa pengganti, rekaman lokal yang tidak dapat dipindahkan dipertahankan. Jika ada pengganti valid, versi sebelumnya tersedia pada snapshot lokal. |
+| Arsip migrasi, snapshot, dan pengaturan keamanan | Tetap lokal. Kata sandi admin, konfigurasi prompt AI, feature flags, dan konfigurasi rollback tetap berasal dari perangkat tujuan. |
+| Sesi browser, preferensi UI, token OAuth, Gemini API key, dan lisensi | Di luar ekspor bisnis. Refresh token dan kunci otomatis disimpan dengan safeStorage. Token akses berada di memori Electron. Putuskan Drive menghapus token lokal. |
+
+- Kehilangan perangkat sebelum unggahan terverifikasi dapat menghilangkan edit yang masih berada di antrean. Snapshot restore berada pada perangkat yang sama. Cadangan Drive dan berkas offline tetap memerlukan kunci pemulihan.
+- Batas 128 MiB berlaku per berkas terenkripsi. Pengujian dengan data besar dari penggunaan produksi masih diperlukan. Penyaringan rahasia memeriksa nama kolom dan format URL. Rahasia yang dimasukkan ke teks bebas atau media pengguna ikut tercakup sebagai konten bisnis.
 
 ## Verifikasi
 
@@ -31,7 +46,10 @@ Baseline integrasi `fe133df`. Kontrak [ALCO STORAGE STANDARD V1](https://chatgpt
 | PASS | Suite Node 20/20, termasuk 29 pemeriksaan lisensi dalam suite lisensi. Enkripsi dan checksum, kunci salah, backup kosong, verifikasi restore, snapshot, konflik, rollback, serta ekspor dan pemulihan offline pada dua profil berbeda. |
 | PASS | Google OAuth dan Drive dengan respons tiruan. Scope dan PKCE, refresh token, retry manual dan otomatis, pemulihan antrean setelah restart, ID stabil, pemeriksaan checksum remote, serta ekspor lokal saat koneksi Drive tertahan. |
 | PASS | Electron 44.1.1 pada Windows mengenkripsi fixture dengan safeStorage dan mendekripsinya setelah proses Electron dimulai ulang. |
-| FAIL | Harness Electron 44.1.1 gagal saat membuka fixture loopback saat seeding (`ERR_FAILED`). Probe Chromium mencatat renderer `launch-failed` dengan exit code 49. |
-| NOT RUN | Skenario IPC native setelah seed, dialog interaktif, Google OAuth/Drive live, upgrade installer, dan uji perangkat fisik kedua. OAuth client Desktop belum dikonfigurasi di lingkungan uji. |
+| PASS | Harness Electron 44.1.1 pada profil sintetis: `seed`, `verify`, `restart`. Chromium Local Storage lintas origin, preload dan IPC asli, backup/list/restore dengan Drive tiruan, kunci salah, pembatalan, rollback akibat gagal baca ulang, dan persistensi setelah proses baru. Runtime diagnostik memakai GPU dalam proses dan sandbox renderer dinonaktifkan khusus fixture. |
+| FAIL | Mode sandbox normal pada host pengujian: Chromium renderer `launch-failed`, exit code 49 sebelum seed. Mode aplikasi tetap memakai konfigurasi keamanan semula. Eksekusi awal regresi retry otomatis juga pernah timeout, lalu pengujian tunggal dan ulang suite penuh lulus. |
+| NOT RUN | Dialog interaktif, Google OAuth/Drive live, upgrade installer, dan uji perangkat fisik kedua. OAuth client Desktop belum dikonfigurasi di lingkungan uji. |
+
+Renderer migrasi sekarang memuat `about:blank` sebelum mengaktifkan perintah DevTools. Inisialisasi DevTools dan pembacaan masing-masing origin memiliki batas waktu. Jika gagal, startup mencatat kegagalan migrasi dan tetap membuka aplikasi dengan sumber lama utuh.
 
 Status rilis **IMPLEMENTED, verifikasi rilis masih terbuka**.

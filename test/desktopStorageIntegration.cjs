@@ -23,6 +23,9 @@ const seedState = {
   'alco_content_engine_url': 'http://127.0.0.1:3200',
   'alco_gemini_api_key': 'fixture-secret-excluded',
 };
+const conflictingState = {
+  alco_local_db: JSON.stringify({ 'projects/legacy': { name: 'Conflicting copy' }, 'projects/second': { name: 'Second origin' } }),
+};
 const filename = path.join(profile, 'report-' + mode + '.txt');
 const active = path.join(profile, 'acs-storage', 'projects-v1.json');
 const listen = () => new Promise((resolve, reject) => {
@@ -34,17 +37,40 @@ const listen = () => new Promise((resolve, reject) => {
   server.listen(0, '127.0.0.1', () => resolve(server));
 });
 let timer;
+let finished = false;
 async function finish(error) {
+  if (finished) return;
+  finished = true;
   clearTimeout(timer);
   await fs.writeFile(filename, error ? error.stack : 'PASS ' + mode);
   app.exit(error ? 1 : 0);
 }
 
+// Keep launch failures distinct from storage assertions and avoid waiting for the watchdog.
+app.on('browser-window-created', (_event, window) => {
+  window.webContents.on('render-process-gone', (_event, details) => {
+    void finish(new Error('Electron renderer ' + details.reason + ' (exit code ' + details.exitCode + ')'));
+  });
+});
+
+function mockDrive() {
+  const files = new Map();
+  const driveModule = require('../electron/googleDrive.cjs');
+  driveModule.createGoogleDrive = () => ({
+    configured: true,
+    authorize: async () => 'fixture-refresh-token',
+    allocate: async () => 'fixture-id',
+    async upload(_refresh, id, name, raw) { files.set(id, { id, name, raw }); },
+    async verify(_refresh, id) { assert.ok(files.has(id)); },
+    async list() { return [...files.values()].map(({ id, name }) => ({ id, name })); },
+    async download(_refresh, id) { return files.get(id).raw; },
+    disconnect() {}
+  });
+}
+
 async function seed() {
   await app.whenReady();
-  for (const entries of [seedState, {
-    alco_local_db: JSON.stringify({ 'projects/legacy': { name: 'Conflicting copy' }, 'projects/second': { name: 'Second origin' } }),
-  }]) {
+  for (const entries of [seedState, conflictingState]) {
     const server = await listen();
     const port = server.address().port;
     const window = new BrowserWindow({ show: false });
@@ -60,6 +86,7 @@ async function seed() {
 }
 
 async function verify() {
+  mockDrive();
   const server = await listen();
   process.env.PORT = String(server.address().port);
   let injectFailure = false;
@@ -107,6 +134,30 @@ async function verify() {
           injectFailure = true;
           await assert.rejects(execute(`window.acsStorage.write(${JSON.stringify(restored)}, ${JSON.stringify(invalid)}, true)`), /berhasil dipulihkan/);
           assert.equal(await execute('window.acsStorage.read()'), restored);
+          const backup = (method, ...args) => execute(
+            'window.acsBusinessBackup[' + JSON.stringify(method) + '](...' + JSON.stringify(args) + ')'
+          );
+          assert.equal((await backup('status')).connected, false);
+          await backup('connect');
+          const key = await backup('newKey');
+          await backup('backupDrive', key);
+          const files = await backup('listDrive');
+          assert.equal(files.length, 1);
+          const changed = JSON.stringify({ ...JSON.parse(restored), 'projects/restored': { name: 'After backup' } });
+          await execute(`window.acsStorage.write(${JSON.stringify(restored)}, ${JSON.stringify(changed)}, false)`);
+          await assert.rejects(backup('previewDrive', files[0].id, await backup('newKey')), /Kunci pemulihan salah/);
+          assert.equal(await execute('window.acsStorage.read()'), changed);
+          const preview = await backup('previewDrive', files[0].id, key);
+          await backup('cancelRestore');
+          await assert.rejects(backup('restore', preview.id), /Tinjau kembali/);
+          const rollback = await backup('previewDrive', files[0].id, key);
+          injectFailure = true;
+          await assert.rejects(backup('restore', rollback.id), /berhasil dipulihkan/);
+          assert.equal(await execute('window.acsStorage.read()'), changed);
+          const confirmed = await backup('previewDrive', files[0].id, key);
+          await backup('restore', confirmed.id);
+          assert.equal(JSON.parse(await execute('window.acsStorage.read()'))['projects/restored'].name, 'Restored via IPC');
+          await backup('disconnect');
         } else {
           assert.equal(data['projects/restored'].name, 'Restored via IPC');
           assert.equal(data['projects/uncommitted'], undefined);
@@ -124,6 +175,6 @@ async function verify() {
 
 (async () => {
   await fs.mkdir(profile, { recursive: true });
-  timer = setTimeout(() => { void finish(new Error('Electron test timeout')); }, 45000);
+  timer = setTimeout(() => { void finish(new Error('Electron test timeout in ' + mode)); }, 150_000);
   await (mode === 'seed' ? seed() : verify());
 })().catch(finish);

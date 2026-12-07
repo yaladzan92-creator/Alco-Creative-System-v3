@@ -309,10 +309,13 @@ function createWindow() {
         return;
       }
 
+      const serverEnvironment = { ...process.env };
+      delete serverEnvironment.ACS_GOOGLE_DESKTOP_CLIENT_ID;
+      delete serverEnvironment.ACS_GOOGLE_DESKTOP_CLIENT_SECRET;
       serverProcess = spawn(process.execPath, [serverPath], {
         cwd: distDir,
         env: {
-          ...process.env,
+          ...serverEnvironment,
           ELECTRON_RUN_AS_NODE: '1',
           NODE_ENV: 'production',
           PORT: String(port),

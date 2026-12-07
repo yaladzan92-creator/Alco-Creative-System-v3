@@ -55,16 +55,15 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
     let receive;
     let redirectUri;
     const server = http.createServer((req, res) => {
-      const url = new URL('http://127.0.0.1' + (req.url || '/'));
-      const code = url.searchParams.get('code');
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
-      if (req.method !== 'GET' || url.pathname !== '/' || url.searchParams.get('state') !== state) {
+      const params = req.url?.startsWith('/?') ? new URLSearchParams(req.url.slice(2)) : null;
+      if (req.method !== 'GET' || params?.get('state') !== state) {
         res.writeHead(400).end('Permintaan tidak valid.');
         return;
       }
       res.end('Kembali ke ALCO Creative System untuk melihat hasil otorisasi.');
-      receive(code);
+      receive(params.get('code'));
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');

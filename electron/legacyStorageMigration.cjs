@@ -21,6 +21,20 @@ function digest(value) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+async function withTimeout(operation, ms, label) {
+  let timeout;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Migrasi legacy timeout: ' + label)), ms);
+      })
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function readOrigins(BrowserWindow, browserSession, origins) {
   const window = new BrowserWindow({
     show: false,
@@ -32,6 +46,8 @@ async function readOrigins(BrowserWindow, browserSession, origins) {
   let failures = 0;
   let expectedUrl;
   try {
+    // Start the hidden renderer before sending commands to its DevTools target.
+    await withTimeout(window.loadURL('about:blank'), 5_000, 'membuka renderer migrasi');
     debug.attach('1.3');
     debug.on('message', (_event, method, params) => {
       if (method !== 'Fetch.requestPaused') return;
@@ -46,26 +62,23 @@ async function readOrigins(BrowserWindow, browserSession, origins) {
         void debug.sendCommand('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }).catch(() => {});
       }
     });
-    await debug.sendCommand('Network.enable');
-    await debug.sendCommand('Network.setBypassServiceWorker', { bypass: true });
-    await debug.sendCommand('Network.setCacheDisabled', { cacheDisabled: true });
-    await debug.sendCommand('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+    const initializeDebugger = async () => {
+      await debug.sendCommand('Network.enable');
+      await debug.sendCommand('Network.setBypassServiceWorker', { bypass: true });
+      await debug.sendCommand('Network.setCacheDisabled', { cacheDisabled: true });
+      await debug.sendCommand('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+    };
+    await withTimeout(initializeDebugger(), 5_000, 'inisialisasi debugger Chromium');
     for (const origin of origins) {
       expectedUrl = origin + '/.acs-storage-migration';
-      let timeout;
       try {
-        await Promise.race([
-          window.loadURL(expectedUrl),
-          new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('Timeout')), 2500); })
-        ]);
+        await withTimeout(window.loadURL(expectedUrl), 2_500, 'membuka origin');
         if (contents.getURL() !== expectedUrl) throw new Error('Origin tidak cocok');
         const read = `Object.fromEntries(Object.keys(localStorage).filter(key => ${JSON.stringify([...databaseKeys, ...businessKeys])}.includes(key) || ${landingKeys}.test(key)).map(key => [key, localStorage.getItem(key)]))`;
-        sources.push([origin, await contents.executeJavaScript(read)]);
+        sources.push([origin, await withTimeout(contents.executeJavaScript(read), 2_500, 'membaca origin')]);
       } catch {
         failures++;
         contents.stop();
-      } finally {
-        clearTimeout(timeout);
       }
     }
   } finally {

@@ -16,12 +16,16 @@ const example = {
   'projects/example': { name: 'Project', media: 'data:image/png;base64,AAAA', settings: { geminiApiKey: 'private', tokenCount: 7 } },
   'products/example': { name: 'Product' },
   'products/example/angles/angle': { title: 'Angle' },
+  'products/example/offers/offer': { title: 'Offer' },
+  'products/example/copies/copy': { title: 'Copy' },
   'niches/example': { name: 'Niche' },
   'settings/config': { name: 'Brand', licenseKey: 'private', aiPrompts: { test: 'private' } },
   'settings/backup-device': { id: 'excluded' },
   'acs-legacy/marker': { raw: 'excluded' },
   'acs-business/ugc_character_library': { value: JSON.stringify([{ name: 'Actor', refreshToken: 'private' }]) },
   'acs-business/landing_form_example': { value: JSON.stringify({ headline: 'Draft' }) },
+  'acs-business/landing_blueprint_sales_obj_example': { value: JSON.stringify({ headline: 'Sales' }) },
+  'acs-business/landing_blueprint_checkout_obj_example': { value: JSON.stringify({ headline: 'Checkout' }) },
   'acs-business/alco_user_profile': { value: JSON.stringify({ brandName: 'Brand' }) },
   'acs-business/alco_content_engine_url': { value: 'http://127.0.0.1:3200' },
   'acs-business/alco_active_project_id': { value: 'example' },
@@ -42,6 +46,8 @@ test('encrypted payload contains business data and media but excludes credential
   assert.ok(!raw.includes('Draft') && !raw.includes('Project') && !raw.includes(key));
   const { data, summary } = decryptBackup(raw, key);
   assert.deepEqual(data, records);
+  for (const path of Object.keys(example).filter(path => !['settings/backup-device', 'acs-legacy/marker',
+    'acs-business/alco_gemini_api_key'].includes(path))) assert.ok(Object.hasOwn(data, path), path);
   assert.equal(summary.projects, 1);
   assert.equal(data['projects/example'].media, example['projects/example'].media);
   assert.deepEqual(data['projects/example'].settings, { tokenCount: 7 });
@@ -81,7 +87,8 @@ test('preview and cancellation preserve active data, stale previews fail, and co
   assert.equal(await source.read(), old);
   const stale = await restore.preview(archive(), key);
   const localSettings = { developerPassword: 'fixture-local-admin', aiPrompts: { test: 'Keep local' }, featureFlags: { example: true } };
-  const changed = JSON.stringify({ ...JSON.parse(old), 'settings/config': { name: 'Written during preview', ...localSettings } });
+  const localOnly = { 'acs-business/landing_form_local': { value: 'legacy draft in an unsupported format' } };
+  const changed = JSON.stringify({ ...JSON.parse(old), ...localOnly, 'settings/config': { name: 'Written during preview', ...localSettings } });
   await source.write(old, changed);
   await assert.rejects(restore.apply(stale.id), /Data berubah/);
   assert.equal(await source.read(), changed);
@@ -91,7 +98,7 @@ test('preview and cancellation preserve active data, stale previews fail, and co
   assert.equal(snapshots.length, 1);
   assert.equal(await fs.readFile(path.join(dir, snapshots[0]), 'utf8'), changed);
   const actual = JSON.parse(await createProjectStorage(dir).read());
-  assert.deepEqual(actual, { 'acs-legacy/old': { raw: 'Legacy remains local' }, ...records,
+  assert.deepEqual(actual, { 'acs-legacy/old': { raw: 'Legacy remains local' }, ...localOnly, ...records,
     'settings/config': { ...records['settings/config'], ...localSettings } });
 });
 

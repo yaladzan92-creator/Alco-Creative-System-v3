@@ -155,7 +155,9 @@ function createRestore(storage) {
       const { data, summary } = decryptBackup(raw, key);
       const expected = await storage.read();
       const current = expected === null ? {} : JSON.parse(expected);
-      const preserved = Object.fromEntries(Object.entries(current).filter(([path]) => !documentPath.test(path)));
+      const portableCurrent = projectBusinessRecords(expected);
+      const preserved = Object.fromEntries(Object.entries(current).filter(([path]) =>
+        !Object.hasOwn(portableCurrent, path) && !Object.hasOwn(data, path)));
       const localSettings = Object.fromEntries(Object.entries(current['settings/config'] || {})
         .filter(([key]) => isSecret(key) || deviceSettings.has(key)));
       if (Object.keys(localSettings).length) data['settings/config'] = { ...data['settings/config'], ...localSettings };
