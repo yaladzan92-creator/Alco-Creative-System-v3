@@ -1,3 +1,4 @@
+import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React from "react";
 import { 
   Sparkles, 
@@ -346,10 +347,10 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
     }
   }, [project]);
 
-  // Load character library backup from localStorage
+  // Load the saved character library
   React.useEffect(() => {
     try {
-      const savedLib = localStorage.getItem("ugc_character_library");
+      const savedLib = getBusinessValue("ugc_character_library");
       if (savedLib) {
         const parsed = JSON.parse(savedLib);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -1346,7 +1347,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
     }
   };
 
-  const handleSaveCharacterToLibrary = (charToSave: any) => {
+  const handleSaveCharacterToLibrary = async (charToSave: any) => {
     if (!charToSave) return;
     const newChar = {
       id: charToSave.id || `char_${Date.now()}`,
@@ -1371,24 +1372,26 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
       updatedLib = [newChar, ...characterLibrary];
     }
 
-    setCharacterLibrary(updatedLib);
     try {
-      localStorage.setItem("ugc_character_library", JSON.stringify(updatedLib));
-    } catch (e) {
-      console.error(e);
+      await saveBusinessValue("ugc_character_library", JSON.stringify(updatedLib));
+    } catch {
+      toast.error("Perubahan Character Library gagal disimpan.");
+      return;
     }
+    setCharacterLibrary(updatedLib);
     toast.success(`Karakter "${newChar.name}" berhasil disimpan ke Character Library!`);
     saveStateToProject({ characterLibrary: updatedLib });
   };
 
-  const handleDeleteCharacter = (id: string) => {
+  const handleDeleteCharacter = async (id: string) => {
     const updated = characterLibrary.filter((c) => c.id !== id);
-    setCharacterLibrary(updated);
     try {
-      localStorage.setItem("ugc_character_library", JSON.stringify(updated));
-    } catch (e) {
-      console.error(e);
+      await saveBusinessValue("ugc_character_library", JSON.stringify(updated));
+    } catch {
+      toast.error("Perubahan Character Library gagal disimpan.");
+      return;
     }
+    setCharacterLibrary(updated);
     if (selectedCharacterId === id) {
       setSelectedCharacterId("new");
     }
@@ -2163,7 +2166,7 @@ Important rules:
           onSwitchTab={(tab) => setActiveFormat(tab)} 
         />
       ) : activeFormat === "landing" ? (
-        <LandingBuilder project={project} />
+        <LandingBuilder key={project?.id || project?.uid || "default"} project={project} />
       ) : (
         <div className="w-full space-y-8">
         

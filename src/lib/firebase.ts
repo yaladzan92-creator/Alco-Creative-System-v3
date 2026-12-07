@@ -20,11 +20,11 @@ class MockAuth {
   private lastProfileStr: string | null = null;
 
   get currentUser(): User {
-    let profileStr = localStorage.getItem("alco_user_profile");
+    let profileStr = getBusinessValue("alco_user_profile");
     if (!profileStr) {
       const defaultProfile = { name: "Pengguna ALCO", brandName: "" };
       try {
-        localStorage.setItem("alco_user_profile", JSON.stringify(defaultProfile));
+        if (!desktopStorage()) localStorage.setItem("alco_user_profile", JSON.stringify(defaultProfile));
         profileStr = JSON.stringify(defaultProfile);
       } catch (_) {}
     }
@@ -65,7 +65,7 @@ class MockAuth {
   }
 
   async signOut() {
-    localStorage.removeItem("alco_user_profile");
+    await saveBusinessValue("alco_user_profile", null);
     localStorage.removeItem("alco_gemini_api_key");
     this.triggerListeners();
     // Dispatch events to let App.tsx know
@@ -108,118 +108,151 @@ export function onAuthStateChanged(authInstance: any, callback: (user: User | nu
 }
 
 // --- LOCAL STORAGE HELPERS FOR COMPLETE OFF-CLOUD DATA ---
-let memoryDbFallback: Record<string, any> | null = null;
+type LocalDatabase = Record<string, any>;
+type DesktopStorage = {
+  migrationStatus?(): Promise<{ failed?: boolean; failures?: number; archived?: number } | null>;
+  read(): Promise<string | null>;
+  write(expected: string | null, data: string, snapshot: boolean): Promise<void>;
+};
 
-function pruneStorageData(data: Record<string, any>): Record<string, any> {
-  const pruned = JSON.parse(JSON.stringify(data));
-  
-  // 1. Clean out large base64 strings or huge data URIs embedded in project state
-  const recursiveClean = (obj: any) => {
-    if (!obj || typeof obj !== "object") return;
-    for (const key of Object.keys(obj)) {
-      if (typeof obj[key] === "string") {
-        if (obj[key].startsWith("data:image/") || obj[key].startsWith("data:audio/") || obj[key].length > 250000) {
-          obj[key] = "[base64_truncated_for_storage]";
+const databaseKey = "alco_local_db";
+let pending = Promise.resolve();
+
+function newLocalId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+function desktopStorage(): DesktopStorage | undefined {
+  return (window as Window & { acsStorage?: DesktopStorage }).acsStorage;
+}
+
+function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+  const result = pending.then(operation);
+  pending = result.then(() => {}, () => {});
+  return result.catch(error => {
+    toast.error("Penyimpanan proyek gagal.", { description: error.message });
+    throw error;
+  });
+}
+
+function parseDatabase(raw: string): LocalDatabase {
+  const value = JSON.parse(raw);
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.entries(value).some(([key, item]) =>
+        !key.includes("/") || !item || typeof item !== "object" || Array.isArray(item))) {
+    throw new Error("Format database proyek tidak valid.");
+  }
+  return value;
+}
+
+function initialDatabase(): LocalDatabase {
+  return {
+    "projects/template-elite-pipeline": {
+      userId: "local-user-id",
+      name: "Elite Agency Hyper-Growth Pipeline 🚀",
+      currentStep: 8,
+      nicheData: {
+        selectedOption: {
+          name: "Premium Digital Agency",
+          description: "Strategi digital instan bagi pebisnis digital berskala tinggi dengan konversi copy tingkat lanjut"
         }
-      } else if (typeof obj[key] === "object") {
-        recursiveClean(obj[key]);
-      }
+      },
+      toneOfVoice: "Premium Executive",
+      updatedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString()
     }
   };
-
-  recursiveClean(pruned);
-
-  // 2. Keep top 15 most recent projects if project count exceeds 15
-  const projectKeys = Object.keys(pruned).filter(k => k.startsWith("projects/"));
-  if (projectKeys.length > 15) {
-    projectKeys.sort((a, b) => {
-      const timeA = new Date(pruned[a]?.updatedAt || pruned[a]?.createdAt || 0).getTime();
-      const timeB = new Date(pruned[b]?.updatedAt || pruned[b]?.createdAt || 0).getTime();
-      return timeB - timeA;
-    });
-    projectKeys.slice(15).forEach(k => delete pruned[k]);
-  }
-
-  return pruned;
 }
 
-function getLocalDB(): Record<string, any> {
+async function saveLocalDB(previous: string | null, raw: string, snapshot = false) {
+  const desktop = desktopStorage();
+  if (desktop) return desktop.write(previous, raw, snapshot);
+  if (localStorage.getItem(databaseKey) !== previous) {
+    throw new Error("Data berubah di tab lain. Muat ulang sebelum mencoba lagi.");
+  }
+  if (snapshot && previous !== null) {
+    localStorage.setItem("alco_local_db_before_restore", previous);
+    if (localStorage.getItem("alco_local_db_before_restore") !== previous) {
+      throw new Error("Snapshot sebelum pemulihan tidak terverifikasi.");
+    }
+  }
+  localStorage.setItem(databaseKey, raw);
+  if (localStorage.getItem(databaseKey) === raw) return;
   try {
-    const data = localStorage.getItem("alco_local_db");
-    let parsed: Record<string, any> | null = data ? JSON.parse(data) : null;
-    
-    if (!parsed && memoryDbFallback) {
-      parsed = memoryDbFallback;
-    }
-    
-    if (!parsed) {
-      try {
-        const sessionData = sessionStorage.getItem("alco_local_db_backup");
-        if (sessionData) parsed = JSON.parse(sessionData);
-      } catch (_) {}
-    }
+    if (previous === null) localStorage.removeItem(databaseKey);
+    else localStorage.setItem(databaseKey, previous);
+    if (localStorage.getItem(databaseKey) !== previous) throw new Error();
+  } catch {
+    throw new Error("Penyimpanan dan rollback gagal.");
+  }
+  throw new Error("Penyimpanan gagal. Data sebelumnya berhasil dipulihkan.");
+}
 
-    if (!parsed) parsed = {};
-    
-    // Auto-seed default design system & creative planning project
-    if (Object.keys(parsed).length === 0) {
-      parsed["projects/template-elite-pipeline"] = {
-        userId: "local-user-id",
-        name: "Elite Agency Hyper-Growth Pipeline 🚀",
-        currentStep: 8,
-        nicheData: {
-          selectedOption: {
-            name: "Premium Digital Agency",
-            description: "Strategi digital instan bagi pebisnis digital berskala tinggi dengan konversi copy tingkat lanjut"
-          }
-        },
-        toneOfVoice: "Premium Executive",
-        updatedAt: new Date().toISOString(),
-        createdAt: new Date().toISOString()
-      };
-      saveLocalDB(parsed);
+async function getLocalDB() {
+  const desktop = desktopStorage();
+  const current = desktop ? await desktop.read() : localStorage.getItem(databaseKey);
+  if (current !== null) return { raw: current, data: parseDatabase(current) };
+
+  const legacy = desktop ? localStorage.getItem(databaseKey) : null;
+  const session = sessionStorage.getItem("alco_local_db_backup");
+  if (legacy !== null && session !== null &&
+      JSON.stringify(parseDatabase(legacy)) !== JSON.stringify(parseDatabase(session))) {
+    throw new Error("Dua salinan data lama berbeda. Data sumber dipertahankan untuk pemulihan.");
+  }
+  const raw = legacy ?? session ?? JSON.stringify(initialDatabase());
+  const data = parseDatabase(raw);
+  await saveLocalDB(null, raw);
+  return { raw, data };
+}
+
+function mutateDatabase<T>(change: (data: LocalDatabase) => T, snapshot = false) {
+  return enqueue(async () => {
+    const { raw, data } = await getLocalDB();
+    const result = change(data);
+    await saveLocalDB(raw, JSON.stringify(data), snapshot);
+    return result;
+  });
+}
+const businessCache = new Map<string, string>();
+const businessNamespace = "acs-business/";
+
+export async function initializeBusinessStorage() {
+  const desktop = desktopStorage();
+  if (!desktop) return;
+  const { data } = await enqueue(getLocalDB);
+  for (const [key, record] of Object.entries(data)) {
+    if (key.startsWith(businessNamespace) && typeof record.value === "string") {
+      businessCache.set(key.slice(businessNamespace.length), record.value);
     }
-    return parsed;
-  } catch (error) {
-    console.warn("Local DB read error, using fallback state:", error);
-    return memoryDbFallback || {};
+  }
+  const migration = await desktop.migrationStatus?.();
+  if (migration?.failed || migration?.failures || migration?.archived) {
+    window.addEventListener("acs-storage-ui-ready", () => {
+      toast.warning("Sebagian data legacy ACS perlu diperiksa.", {
+        description: "Data sumber tetap disimpan. Lihat startup.log dan profil penyimpanan ACS."
+      });
+    }, { once: true });
   }
 }
 
-function saveLocalDB(data: Record<string, any>) {
-  memoryDbFallback = data;
-  try {
-    localStorage.setItem("alco_local_db", JSON.stringify(data));
-  } catch (error) {
-    console.warn("Local DB quota reached, attempting storage cleanup and pruning...", error);
-    try {
-      const cleaned = pruneStorageData(data);
-      localStorage.setItem("alco_local_db", JSON.stringify(cleaned));
-      console.log("Local DB storage pruned and saved successfully.");
-    } catch (err2) {
-      console.warn("Second save attempt failed, trimming to top 5 projects...", err2);
-      try {
-        const minimal = { ...data };
-        const projectKeys = Object.keys(minimal).filter(k => k.startsWith("projects/"));
-        if (projectKeys.length > 5) {
-          projectKeys.sort((a, b) => {
-            const timeA = new Date(minimal[a]?.updatedAt || 0).getTime();
-            const timeB = new Date(minimal[b]?.updatedAt || 0).getTime();
-            return timeB - timeA;
-          });
-          projectKeys.slice(5).forEach(k => delete minimal[k]);
-        }
-        localStorage.setItem("alco_local_db", JSON.stringify(minimal));
-      } catch (err3) {
-        console.warn("Storage quota limit reached. Retaining state in memory fallback:", err3);
-        try {
-          sessionStorage.setItem("alco_local_db_backup", JSON.stringify(data));
-        } catch (_) {}
-      }
-    }
-  }
+export function getBusinessValue(key: string) {
+  return desktopStorage() ? businessCache.get(key) ?? null : localStorage.getItem(key);
 }
 
+export async function saveBusinessValue(key: string, value: string | null) {
+  if (!desktopStorage()) {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    return;
+  }
+  await mutateDatabase(data => {
+    const document = businessNamespace + key;
+    // A deletion is recorded so that a legacy value cannot reappear.
+    data[document] = { value };
+  });
+  if (value === null) businessCache.delete(key);
+  else businessCache.set(key, value);
+}
 function deepMerge(target: any, source: any): any {
   const merged = { ...target };
   for (const key of Object.keys(source)) {
@@ -288,26 +321,20 @@ export function serverTimestamp() {
 // Snapshot listeners registry
 const snapshotSubscribers: Record<string, Set<(doc: any) => void>> = {};
 
-export function onSnapshot(docRef: DocumentReference, callback: (snapshot: any) => void) {
+export function onSnapshot(docRef: DocumentReference, callback: (snapshot: any) => void, onError?: (error: unknown) => void) {
   const { path } = docRef;
   if (!snapshotSubscribers[path]) {
     snapshotSubscribers[path] = new Set();
   }
   snapshotSubscribers[path].add(callback);
 
-  // Send initial value instantly
-  const dbState = getLocalDB();
-  const data = dbState[path] || null;
-  const docId = path.split("/").pop();
-
-  setTimeout(() => {
-    callback({
-      id: docId,
-      exists: () => data !== null,
-      data: () => data
-    });
-  }, 0);
-
+  void enqueue(getLocalDB).then(({ data }) => {
+    if (!snapshotSubscribers[path]?.has(callback)) return;
+    const value = data[path] ?? null;
+    callback({ id: path.split("/").pop(), exists: () => value !== null, data: () => value });
+  }).catch(error => {
+    onError?.(error);
+  });
   return () => {
     snapshotSubscribers[path]?.delete(callback);
   };
@@ -332,9 +359,9 @@ function triggerSnapshot(path: string, data: any) {
   }
 }
 
-export function getDoc(docRef: DocumentReference) {
+export async function getDoc(docRef: DocumentReference) {
   const { path } = docRef;
-  const dbState = getLocalDB();
+  const { data: dbState } = await enqueue(getLocalDB);
   const data = dbState[path] || null;
   const docId = path.split("/").pop();
 
@@ -347,61 +374,65 @@ export function getDoc(docRef: DocumentReference) {
 
 export const getDocFromServer = getDoc;
 
-export function setDoc(docRef: DocumentReference, data: any, options?: { merge?: boolean }) {
+export async function setDoc(docRef: DocumentReference, data: any, options?: { merge?: boolean }) {
   const { path } = docRef;
-  const dbState = getLocalDB();
-
-  let newData = { ...data };
-  if (options?.merge && dbState[path]) {
-    newData = deepMerge(dbState[path], data);
-  }
-
-  dbState[path] = newData;
-  saveLocalDB(dbState);
-  triggerSnapshot(path, newData);
-
-  return Promise.resolve();
+  const value = await mutateDatabase(dbState => {
+    const value = options?.merge && dbState[path] ? deepMerge(dbState[path], data) : { ...data };
+    dbState[path] = value;
+    return value;
+  });
+  triggerSnapshot(path, value);
 }
 
 export function updateDoc(docRef: DocumentReference, data: any) {
-  const { path } = docRef;
-  const dbState = getLocalDB();
-
-  const existing = dbState[path] || {};
-  const newData = deepMerge(existing, data);
-  dbState[path] = newData;
-
-  saveLocalDB(dbState);
-  triggerSnapshot(path, newData);
-
-  return Promise.resolve();
+  return setDoc(docRef, data, { merge: true });
 }
 
-export function deleteDoc(docRef: DocumentReference) {
+export async function deleteDoc(docRef: DocumentReference) {
   const { path } = docRef;
-  const dbState = getLocalDB();
-  delete dbState[path];
-  saveLocalDB(dbState);
+  await mutateDatabase(dbState => { delete dbState[path]; });
   triggerSnapshot(path, null);
-  return Promise.resolve();
 }
 
-export function addDoc(collectionRef: CollectionReference, data: any) {
-  const { path: colPath } = collectionRef;
-  const generatedId = Math.random().toString(36).substring(2, 15);
-  const docPath = `${colPath}/${generatedId}`;
-
-  const dbState = getLocalDB();
-  dbState[docPath] = data;
-  saveLocalDB(dbState);
-  triggerSnapshot(docPath, data);
-
-  return Promise.resolve({ id: generatedId });
+export async function addDoc(collectionRef: CollectionReference, data: any) {
+  const { path } = collectionRef;
+  const id = await mutateDatabase(dbState => {
+    const id = newLocalId();
+    dbState[path + "/" + id] = data;
+    return id;
+  });
+  triggerSnapshot(path + "/" + id, data);
+  return { id };
 }
 
-export function getDocs(queryOrRef: CollectionReference) {
+let sessionBackupDeviceId: string | undefined;
+export function getBackupDeviceId(): Promise<string> {
+  return enqueue(async () => {
+    const { raw, data } = await getLocalDB();
+    const key = "settings/backup-device";
+    if (typeof data[key]?.id === "string") return data[key].id;
+    const id = sessionBackupDeviceId ??= newLocalId();
+    data[key] = { id };
+    try {
+      await saveLocalDB(raw, JSON.stringify(data));
+    } catch {
+      // Preserve the ability to export when persistent storage is full.
+    }
+    return id;
+  });
+}
+
+export async function restoreProjectCopies(projects: any[]) {
+  const added = await mutateDatabase(dbState => projects.map(project => {
+    const path = "projects/" + newLocalId();
+    dbState[path] = project;
+    return { path, project };
+  }), true);
+  for (const { path, project } of added) triggerSnapshot(path, project);
+}
+export async function getDocs(queryOrRef: CollectionReference) {
   const { path, constraints = [] } = queryOrRef;
-  const dbState = getLocalDB();
+  const { data: dbState } = await enqueue(getLocalDB);
   let results: Array<{ id: string; data: any }> = [];
 
   for (const key of Object.keys(dbState)) {

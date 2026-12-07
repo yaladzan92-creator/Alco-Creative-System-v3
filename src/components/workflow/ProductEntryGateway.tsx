@@ -1,3 +1,4 @@
+import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
@@ -102,7 +103,7 @@ const EBOOK_NICHE_PRESETS = [
 export default function ProductEntryGateway({ project, onComplete, onSkip }: ProductEntryGatewayProps) {
   // User profile state for onboarding on first project creation
   const [userProfile, setUserProfile] = React.useState<{ name: string; brandName: string } | null>(() => {
-    const profileStr = localStorage.getItem("alco_user_profile");
+    const profileStr = getBusinessValue("alco_user_profile");
     if (profileStr) {
       try {
         const parsed = JSON.parse(profileStr);
@@ -117,7 +118,7 @@ export default function ProductEntryGateway({ project, onComplete, onSkip }: Pro
   const [gatewayUserName, setGatewayUserName] = React.useState(userProfile?.name || "");
   const [gatewayBrandName, setGatewayBrandName] = React.useState(userProfile?.brandName || "");
 
-  const handleSaveUserProfile = (e: React.FormEvent) => {
+  const handleSaveUserProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!gatewayUserName.trim()) {
       toast.error("Silakan isi nama Anda.");
@@ -133,7 +134,12 @@ export default function ProductEntryGateway({ project, onComplete, onSkip }: Pro
       brandName: gatewayBrandName.trim()
     };
 
-    localStorage.setItem("alco_user_profile", JSON.stringify(newProfile));
+    try {
+      await saveBusinessValue("alco_user_profile", JSON.stringify(newProfile));
+    } catch {
+      toast.error("Profil gagal disimpan.");
+      return;
+    }
     setUserProfile(newProfile);
     if (!hasProductName) {
       setHasProductName(newProfile.brandName);

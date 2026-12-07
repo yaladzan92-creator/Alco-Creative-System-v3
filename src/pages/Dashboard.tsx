@@ -29,7 +29,8 @@ import {
   ArrowRight,
   Play
 } from "lucide-react";
-import { auth, db, collection, query, getDocs, addDoc, serverTimestamp, doc, deleteDoc, updateDoc } from "../lib/firebase";
+import { auth, db, collection, query, getDocs, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, restoreProjectCopies, getBackupDeviceId, getBusinessValue } from "../lib/firebase";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "../components/ui/button";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -37,6 +38,7 @@ import { cn } from "../lib/utils";
 import { useBranding } from "@/contexts/BrandingContext";
 import { useProject } from "@/contexts/ProjectContext";
 import { saveUserConfig, getUserConfig } from "../services/aiService";
+import { makeProjectBackup, parseProjectBackup } from "@/lib/projectBackup";
 import { normalizeProject } from "@/lib/projectSchema";
 import { downloadEcosystemBlueprint } from "@/lib/ecosystemBlueprint";
 import { downloadMetaAdsCampaignPack } from "@/lib/metaAdsCampaignPack";
@@ -214,58 +216,44 @@ export default function Dashboard() {
     setBulkDeleteStep(0);
   };
 
+  const [pendingImport, setPendingImport] = React.useState<any[] | null>(null);
+  const [restoring, setRestoring] = React.useState(false);
+
   const handleImportProjectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const jsonContent = JSON.parse(event.target?.result as string);
-        if (!jsonContent) {
-          throw new Error("Format berkas kosong atau tidak valid.");
-        }
-
-        const projectsToImport = Array.isArray(jsonContent) ? jsonContent : [jsonContent];
-        if (projectsToImport.length === 0) {
-          throw new Error("Tidak ada proyek yang ditemukan di berkas.");
-        }
-
-        let importCount = 0;
-        for (const item of projectsToImport) {
-          if (!item || typeof item !== "object") continue;
-
-          const normalized = normalizeProject(item);
-          const projectName = normalized.name || item.name || "Proyek Impor";
-          const currentStep = normalized.currentStep || item.currentStep || 1;
-
-          const newProject: any = {
-             ...normalized,
-             userId: user?.uid || "mock-userId",
-             name: projectName,
-             currentStep: currentStep,
-             createdAt: serverTimestamp(),
-             updatedAt: serverTimestamp(),
-          };
-
-          delete newProject.id;
-          await addDoc(collection(db, "projects"), newProject);
-          importCount++;
-        }
-
-        toast.success(`Berhasil mengimpor ${importCount} proyek!`);
-        setSelectedProjectIds([]);
-        fetchProjects();
-      } catch (err: any) {
-        toast.error("Format data file salah! Gagal mengimpor proyek.", {
-          description: err.message || "Pastikan mengunggah file JSON progress yang valid."
-        });
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = "";
+    try {
+      const projects = await parseProjectBackup(await file.text());
+      setPendingImport(projects.map(normalizeProject));
+    } catch (error) {
+      toast.error("Impor dibatalkan.", { description: error instanceof Error ? error.message : "Berkas tidak dapat dibaca." });
+    }
   };
 
+  const confirmImport = async () => {
+    if (!pendingImport || restoring) return;
+    setRestoring(true);
+    try {
+      const projects = pendingImport.map(({ id, ...project }) => ({
+        ...project,
+        userId: user?.uid || "mock-userId",
+        currentStep: project.currentStep || 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }));
+      await restoreProjectCopies(projects);
+      toast.success(`Berhasil mengimpor ${projects.length} proyek.`);
+      setPendingImport(null);
+      setSelectedProjectIds([]);
+      void fetchProjects();
+    } catch {
+      // The storage layer reports the failure and any rollback error.
+    } finally {
+      setRestoring(false);
+    }
+  };
   const handleDownloadBlueprint = (project: any, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setActiveMenuProjectId(null);
@@ -296,21 +284,20 @@ export default function Dashboard() {
     }
   };
 
-  const handleExportProject = (project: any, e?: React.MouseEvent) => {
+  const handleExportProject = async (project: any, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setActiveMenuProjectId(null);
     try {
-      const exportData = { ...project };
-      const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(
-        JSON.stringify(exportData, null, 2)
-      )}`;
+      const backup = await makeProjectBackup(project, await getBackupDeviceId());
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
       const downloadAnchor = document.createElement("a");
-      downloadAnchor.setAttribute("href", jsonString);
-      downloadAnchor.setAttribute("download", `${project.name.toLowerCase().replace(/\s+/g, "_")}_backup.json`);
+      downloadAnchor.href = url;
+      downloadAnchor.download = `${project.name.toLowerCase().replace(/\s+/g, "_")}_backup.json`;
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
-      toast.success(`Backup proyek "${project.name}" berhasil diunduh!`);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      toast.info("Unduhan backup dimulai. Periksa berkas di folder unduhan.");
     } catch (err) {
       console.error(err);
       toast.error("Gagal membuat backup proyek.");
@@ -380,7 +367,7 @@ export default function Dashboard() {
       const handoff = encodeHandoffPayload(payload);
       const metaObj: any = import.meta;
       const baseUrl =
-        localStorage.getItem("alco_content_engine_url") ||
+        getBusinessValue("alco_content_engine_url") ||
         metaObj.env?.VITE_ALCO_CONTENT_ENGINE_URL;
 
       if (baseUrl) {
@@ -642,6 +629,21 @@ export default function Dashboard() {
         accept=".json" 
         onChange={handleImportProjectFile} 
       />
+      <Dialog open={pendingImport !== null} onOpenChange={open => {
+        if (!open && !restoring) setPendingImport(null);
+      }}>
+        <DialogContent showCloseButton={false}>
+          <DialogTitle>Pulihkan proyek</DialogTitle>
+          <DialogDescription>Impor {pendingImport?.length} proyek sebagai salinan baru. Data aktif akan dicadangkan sebelum perubahan.</DialogDescription>
+          <ul className="max-h-40 list-disc overflow-auto pl-5">
+            {pendingImport?.map((project, index) => <li key={index}>{project.name}</li>)}
+          </ul>
+          <DialogFooter>
+            <Button variant="outline" disabled={restoring} onClick={() => setPendingImport(null)}>Batal</Button>
+            <Button disabled={restoring} onClick={confirmImport}>{restoring ? "Memulihkan…" : "Pulihkan"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Main Header with Primary CTA */}
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-border/50 pb-5">

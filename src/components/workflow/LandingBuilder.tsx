@@ -1,3 +1,4 @@
+import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React, { useState, useEffect } from 'react';
 import { 
   Layout, 
@@ -36,25 +37,28 @@ import {
 import { generateLandingPageStructure } from '../../services/geminiService';
 import { toast } from 'sonner';
 
-// Reusable Local storage isolated per-project state hook
+// Persistent state isolated per project
 function useLocalState<T>(key: string, initialValue: T): [T, React.Dispatch<React.SetStateAction<T>>] {
   const [state, setState] = useState<T>(() => {
     try {
-      const item = window.localStorage.getItem(key);
+      const item = getBusinessValue(key);
       return item ? JSON.parse(item) : initialValue;
     } catch {
       return initialValue;
     }
   });
 
+  const lastSaved = React.useRef(state);
   useEffect(() => {
-    try {
-      window.localStorage.setItem(key, JSON.stringify(state));
-    } catch (err) {
-      console.error(err);
-    }
+    if (Object.is(lastSaved.current, state)) return;
+    let current = true;
+    void saveBusinessValue(key, JSON.stringify(state)).then(() => {
+      if (current) lastSaved.current = state;
+    }).catch(() => {
+      if (current) toast.error("Draf Landing Builder gagal disimpan.");
+    });
+    return () => { current = false; };
   }, [key, state]);
-
   return [state, setState];
 }
 

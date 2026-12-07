@@ -12,6 +12,7 @@ const {
   removeStoredLicense,
 } = require('./licenseVerifier.cjs');
 
+const { createProjectStorage } = require('./projectStorage.cjs');
 let mainWindow = null;
 let serverProcess = null;
 let logFilePath = null;
@@ -108,6 +109,50 @@ ipcMain.handle('alco-license-remove', async () => {
   return result;
 });
 
+const projectStorage = createProjectStorage(path.join(app.getPath('userData'), 'acs-storage'));
+const { migrateLegacy } = require('./legacyStorageMigration.cjs');
+let appOrigin = null;
+let migrationStatus = null;
+async function loadApp(port) {
+  const window = mainWindow;
+  const origin = 'http://127.0.0.1:' + port;
+  try {
+    let log = '';
+    try {
+      log = await fs.promises.readFile(logFilePath, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    migrationStatus = await migrateLegacy(projectStorage, BrowserWindow, window.webContents.session, log, origin);
+    writeStartupLog('[Storage] Migrasi selesai. Origin gagal=' + migrationStatus.failures + ', rekaman baru untuk diperiksa=' + migrationStatus.archived);
+  } catch {
+    migrationStatus = { failed: true };
+    writeStartupLog('[Storage] Migrasi legacy gagal. Data sumber dipertahankan.');
+  }
+  if (window.isDestroyed()) return;
+  appOrigin = origin;
+  void window.loadURL(origin);
+}
+function assertStorageSender(event) {
+  if (!mainWindow || event.sender !== mainWindow.webContents ||
+      event.senderFrame !== mainWindow.webContents.mainFrame ||
+      !appOrigin || new URL(event.senderFrame.url).origin !== appOrigin) {
+    throw new Error('Akses penyimpanan ditolak.');
+  }
+}
+
+ipcMain.handle('acs-storage-migration-status', (event) => {
+  assertStorageSender(event);
+  return migrationStatus;
+});
+ipcMain.handle('acs-storage-read', (event) => {
+  assertStorageSender(event);
+  return projectStorage.read();
+});
+ipcMain.handle('acs-storage-write', (event, expected, raw, snapshot) => {
+  assertStorageSender(event);
+  return projectStorage.write(expected, raw, snapshot === true);
+});
 function getFreePort(callback) {
   const server = net.createServer();
   server.on('error', (err) => {
@@ -194,7 +239,7 @@ function createWindow() {
   if (isDev) {
     const port = process.env.PORT || 3101;
     writeStartupLog(`[Electron] Development mode detected. Loading http://127.0.0.1:${port}`);
-    mainWindow.loadURL(`http://127.0.0.1:${port}`);
+    loadApp(port);
   } else {
     writeStartupLog('[Electron] Production mode detected. Selecting a dynamic available port...');
     getFreePort((port) => {
@@ -268,7 +313,7 @@ function createWindow() {
       pollServer(port, (success) => {
         if (success) {
           writeStartupLog(`[Electron] Server is ready on port ${port}. Loading URL...`);
-          mainWindow.loadURL(`http://127.0.0.1:${port}`);
+          loadApp(port);
         } else {
           writeStartupLog('[Electron] Local server did not respond in time.');
           loadStartupError('Server lokal tidak merespons dalam batas waktu yang ditentukan.');
@@ -346,7 +391,16 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+let storageFlushed = false;
+app.on('before-quit', (event) => {
+  if (!storageFlushed) {
+    event.preventDefault();
+    projectStorage.flush().then(() => {
+      storageFlushed = true;
+      app.quit();
+    });
+    return;
+  }
   stopServerProcess();
 });
 

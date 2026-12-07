@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
-import { db, doc, getDoc } from "@/lib/firebase";
+import { db, doc, getDoc, getBusinessValue, saveBusinessValue } from "@/lib/firebase";
 import { normalizeProject } from "@/lib/projectSchema";
 
 interface ProjectContextType {
@@ -20,6 +20,11 @@ const ProjectContext = createContext<ProjectContextType>({
   loading: false,
 });
 
+function persistActiveProject(id: string | null) {
+  void saveBusinessValue("alco_active_project_id", id).catch(() => {
+    console.warn("Gagal menyimpan pilihan proyek aktif.");
+  });
+}
 export function ProjectProvider({ children }: { children: React.ReactNode }) {
   const [activeProjectId, setActiveProjectIdState] = useState<string | null>(() => {
     if (typeof window !== "undefined") {
@@ -28,7 +33,7 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
       if (match && match[1] && match[1] !== "undefined" && match[1] !== "null") {
         return match[1];
       }
-      const saved = localStorage.getItem("alco_active_project_id");
+      const saved = getBusinessValue("alco_active_project_id");
       if (saved && saved !== "undefined" && saved !== "null") {
         return saved;
       }
@@ -43,7 +48,7 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
     if (!id || id === "undefined" || id === "null") {
       setActiveProjectIdState(null);
       if (typeof window !== "undefined") {
-        localStorage.removeItem("alco_active_project_id");
+        persistActiveProject(null);
       }
       setActiveProjectState(null);
       return;
@@ -51,7 +56,7 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
 
     setActiveProjectIdState(id);
     if (typeof window !== "undefined") {
-      localStorage.setItem("alco_active_project_id", id);
+      persistActiveProject(id);
     }
   }, []);
 
@@ -65,7 +70,7 @@ export function ProjectProvider({ children }: { children: React.ReactNode }) {
     if (normalized.id && normalized.id !== "undefined" && normalized.id !== "null") {
       setActiveProjectIdState(normalized.id);
       if (typeof window !== "undefined") {
-        localStorage.setItem("alco_active_project_id", normalized.id);
+        persistActiveProject(normalized.id);
       }
     }
   }, []);

@@ -14,3 +14,9 @@ contextBridge.exposeInMainWorld('electron', {
   platform: process.platform,
   isElectron: true,
 });
+
+contextBridge.exposeInMainWorld('acsStorage', {
+  migrationStatus: () => ipcRenderer.invoke('acs-storage-migration-status'),
+  read: () => ipcRenderer.invoke('acs-storage-read'),
+  write: (expected, raw, snapshot) => ipcRenderer.invoke('acs-storage-write', expected, raw, snapshot)
+});

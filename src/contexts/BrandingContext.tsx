@@ -88,10 +88,10 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
         setConfig({ ...DEFAULT_CONFIG, ...snapshot.data() } as AppConfig);
       } else {
         // Initialize if not exists
-        setDoc(doc(db, "settings", "config"), DEFAULT_CONFIG);
+        void setDoc(doc(db, "settings", "config"), DEFAULT_CONFIG).catch(() => {});
       }
       setLoading(false);
-    });
+    }, () => setLoading(false));
 
     return () => unsub();
   }, []);
