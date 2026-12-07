@@ -39,6 +39,7 @@ import { useBranding } from "@/contexts/BrandingContext";
 import { useProject } from "@/contexts/ProjectContext";
 import { saveUserConfig, getUserConfig } from "../services/aiService";
 import { makeProjectBackup, parseProjectBackup } from "@/lib/projectBackup";
+import { BusinessBackupDialog } from "@/components/BusinessBackupDialog";
 import { normalizeProject } from "@/lib/projectSchema";
 import { downloadEcosystemBlueprint } from "@/lib/ecosystemBlueprint";
 import { downloadMetaAdsCampaignPack } from "@/lib/metaAdsCampaignPack";
@@ -661,7 +662,8 @@ export default function Dashboard() {
         </div>
 
         {/* Primary CTA + Secondary Import */}
-        <div className="flex items-center gap-2.5 w-full sm:w-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto shrink-0">
+          <BusinessBackupDialog />
           <Button 
             variant="outline"
             onClick={() => fileInputRef.current?.click()}

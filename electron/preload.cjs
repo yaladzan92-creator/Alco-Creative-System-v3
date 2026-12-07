@@ -20,3 +20,18 @@ contextBridge.exposeInMainWorld('acsStorage', {
   read: () => ipcRenderer.invoke('acs-storage-read'),
   write: (expected, raw, snapshot) => ipcRenderer.invoke('acs-storage-write', expected, raw, snapshot)
 });
+
+contextBridge.exposeInMainWorld('acsBusinessBackup', {
+  status: () => ipcRenderer.invoke('acs-backup-status'),
+  newKey: () => ipcRenderer.invoke('acs-backup-newKey'),
+  connect: () => ipcRenderer.invoke('acs-backup-connect'),
+  disconnect: () => ipcRenderer.invoke('acs-backup-disconnect'),
+  automatic: (enabled, key) => ipcRenderer.invoke('acs-backup-automatic', enabled, key),
+  exportFile: key => ipcRenderer.invoke('acs-backup-exportFile', key),
+  backupDrive: key => ipcRenderer.invoke('acs-backup-backupDrive', key),
+  listDrive: () => ipcRenderer.invoke('acs-backup-listDrive'),
+  previewFile: key => ipcRenderer.invoke('acs-backup-previewFile', key),
+  previewDrive: (id, key) => ipcRenderer.invoke('acs-backup-previewDrive', id, key),
+  cancelRestore: () => ipcRenderer.invoke('acs-backup-cancelRestore'),
+  restore: id => ipcRenderer.invoke('acs-backup-restore', id)
+});

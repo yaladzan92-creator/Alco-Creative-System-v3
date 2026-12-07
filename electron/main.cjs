@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, safeStorage, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -110,6 +110,29 @@ ipcMain.handle('alco-license-remove', async () => {
 });
 
 const projectStorage = createProjectStorage(path.join(app.getPath('userData'), 'acs-storage'));
+const { createBackupService } = require('./backupService.cjs');
+const { createGoogleDrive } = require('./googleDrive.cjs');
+const backupFilters = [{ name: 'ACS Business Backup', extensions: ['acsb'] }];
+const businessBackup = createBackupService({
+  storage: projectStorage,
+  directory: path.join(app.getPath('userData'), 'acs-storage', 'backup'),
+  safeStorage,
+  drive: createGoogleDrive({
+    clientId: process.env.ACS_GOOGLE_DESKTOP_CLIENT_ID,
+    clientSecret: process.env.ACS_GOOGLE_DESKTOP_CLIENT_SECRET,
+    openExternal: url => shell.openExternal(url)
+  }),
+  dialogs: {
+    async save(defaultPath) {
+      const result = await dialog.showSaveDialog(mainWindow, { defaultPath, filters: backupFilters });
+      return result.canceled ? null : result.filePath;
+    },
+    async open() {
+      const result = await dialog.showOpenDialog(mainWindow, { filters: backupFilters, properties: ['openFile'] });
+      return result.canceled ? null : result.filePaths[0];
+    }
+  }
+});
 const { migrateLegacy } = require('./legacyStorageMigration.cjs');
 let appOrigin = null;
 let migrationStatus = null;
@@ -149,10 +172,18 @@ ipcMain.handle('acs-storage-read', (event) => {
   assertStorageSender(event);
   return projectStorage.read();
 });
-ipcMain.handle('acs-storage-write', (event, expected, raw, snapshot) => {
+ipcMain.handle('acs-storage-write', async (event, expected, raw, snapshot) => {
   assertStorageSender(event);
-  return projectStorage.write(expected, raw, snapshot === true);
+  await projectStorage.write(expected, raw, snapshot === true);
+  if (expected !== raw) businessBackup.changed();
 });
+for (const action of ['status', 'newKey', 'connect', 'disconnect', 'automatic', 'exportFile', 'backupDrive',
+  'listDrive', 'previewFile', 'previewDrive', 'cancelRestore', 'restore']) {
+  ipcMain.handle('acs-backup-' + action, (event, ...args) => {
+    assertStorageSender(event);
+    return businessBackup[action](...args);
+  });
+}
 function getFreePort(callback) {
   const server = net.createServer();
   server.on('error', (err) => {
@@ -384,6 +415,7 @@ function loadStartupError(reason) {
 }
 
 app.whenReady().then(() => {
+  void businessBackup.initialize();
   createWindow();
 
   app.on('activate', () => {
@@ -393,6 +425,7 @@ app.whenReady().then(() => {
 
 let storageFlushed = false;
 app.on('before-quit', (event) => {
+  businessBackup.stop();
   if (!storageFlushed) {
     event.preventDefault();
     projectStorage.flush().then(() => {

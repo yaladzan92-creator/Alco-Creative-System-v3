@@ -1,0 +1,258 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
+const {
+  maxBackupBytes, newRecoveryKey, recoveryKey, sha256, fingerprint, projectBusinessRecords,
+  assertNonempty, encryptBackup, createRestore
+} = require('./businessBackup.cjs');
+
+function createQueue() {
+  let pending = Promise.resolve();
+  return operation => {
+    const result = pending.then(operation);
+    pending = result.catch(() => {});
+    return result;
+  };
+}
+
+function createBackupService({ storage, directory, safeStorage, drive, dialogs, debounceMs = 30_000, retryMs = 15_000 }) {
+  const settingsFile = path.join(directory, 'drive-settings.enc');
+  const pendingFile = path.join(directory, 'drive-pending.acsb');
+  const deviceFile = path.join(directory, 'backup-device-id');
+  const restore = createRestore(storage);
+  let settings = {};
+  let loadError;
+  let timer;
+  let retries = 0;
+  let stopped = false;
+  let errorMessage = null;
+  let deviceIdRequest;
+  const enqueue = createQueue();
+  const local = createQueue();
+
+  function secureAvailable() {
+    return safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text';
+  }
+
+  async function atomicReplace(file, bytes) {
+    await fs.mkdir(directory, { recursive: true });
+    const temp = file + '.' + randomUUID() + '.tmp';
+    try {
+      const handle = await fs.open(temp, 'wx', 0o600);
+      try {
+        await handle.writeFile(bytes);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      if (!(await fs.readFile(temp)).equals(bytes)) throw new Error('Verifikasi berkas backup lokal gagal.');
+      await fs.rename(temp, file);
+    } finally {
+      await fs.rm(temp, { force: true }).catch(() => {});
+    }
+  }
+
+  async function setSettings(next) {
+    if (!secureAvailable()) throw new Error('Penyimpanan aman sistem operasi belum tersedia.');
+    await atomicReplace(settingsFile, safeStorage.encryptString(JSON.stringify(next)));
+    settings = next;
+  }
+
+  async function loadDeviceId() {
+    try {
+      const id = (await fs.readFile(deviceFile, 'utf8')).trim();
+      if (/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id)) return id;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    const id = randomUUID();
+    await atomicReplace(deviceFile, Buffer.from(id));
+    return id;
+  }
+
+  function deviceId() {
+    deviceIdRequest ??= loadDeviceId().catch(error => {
+      deviceIdRequest = undefined;
+      throw error;
+    });
+    return deviceIdRequest;
+  }
+
+  async function readBackupFile(file) {
+    const handle = await fs.open(file, 'r');
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > maxBackupBytes) throw new Error('Ukuran berkas backup melebihi batas ACS.');
+      const bytes = Buffer.alloc(stat.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, { offset, length: bytes.length - offset, position: offset });
+        if (!bytesRead) throw new Error('Berkas backup berubah saat dibaca.');
+        offset += bytesRead;
+      }
+      if ((await handle.stat()).size !== stat.size) throw new Error('Berkas backup berubah saat dibaca.');
+      return bytes.toString('utf8');
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async function createExport(key) {
+    return encryptBackup(projectBusinessRecords(await storage.read()), key, await deviceId());
+  }
+
+  function mustBeConnected() {
+    if (loadError) throw new Error(loadError);
+    if (!settings.refresh) throw new Error('Sambungkan akun Google Drive terlebih dahulu.');
+    return settings.refresh;
+  }
+
+  async function finishUpload(refresh) {
+    const { id, name, hash, digest } = settings.upload;
+    const raw = await readBackupFile(pendingFile);
+    if (sha256(raw) !== hash) throw new Error('Berkas antrean Drive rusak. Hubungkan ulang Drive untuk mengatur ulang antrean.');
+    await drive.upload(refresh, id, name, raw);
+    const last = { id, name, hash, digest, completedAt: new Date().toISOString() };
+    await setSettings({ ...settings, upload: undefined, last });
+    await fs.rm(pendingFile, { force: true }).catch(() => {});
+    return last;
+  }
+
+  async function uploadBackup(key, automatic) {
+    errorMessage = null;
+    recoveryKey(key);
+    const refresh = mustBeConnected();
+    if (settings.upload) await finishUpload(refresh);
+    const data = projectBusinessRecords(await storage.read());
+    assertNonempty(data);
+    const digest = fingerprint(data, key);
+    if (settings.last?.digest === digest) {
+      if (automatic) return settings.last;
+      try {
+        await drive.verify(refresh, settings.last.id, settings.last.hash);
+        return settings.last;
+      } catch (error) {
+        if (error.status !== 404) throw error;
+      }
+    }
+    const raw = encryptBackup(data, key, await deviceId());
+    const { backupId, createdAt } = JSON.parse(raw);
+    const id = await drive.allocate(refresh);
+    const name = 'ACS-Business-' + createdAt.replace(/[:.]/g, '-') + '-' + backupId + '.acsb';
+    await atomicReplace(pendingFile, Buffer.from(raw));
+    await setSettings({ ...settings, upload: { id, name, hash: sha256(raw), digest } });
+    return finishUpload(refresh);
+  }
+
+  function schedule(delay = debounceMs) {
+    if (stopped || !settings.autoKey || !settings.refresh || !drive.configured) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      void enqueue(async () => {
+        if (stopped || !settings.autoKey || !settings.refresh) return;
+        try {
+          await uploadBackup(settings.autoKey, true);
+          retries = 0;
+        } catch (error) {
+          errorMessage = error.message;
+          if (error.retryable) schedule(Math.min(retryMs * 2 ** Math.min(retries++, 6), 15 * 60_000));
+        }
+      });
+    }, delay);
+    timer.unref();
+  }
+
+  const initialize = () => enqueue(async () => {
+    try {
+      const bytes = await fs.readFile(settingsFile);
+      if (!secureAvailable()) throw new Error();
+      settings = JSON.parse(safeStorage.decryptString(bytes));
+      schedule();
+    } catch (error) {
+      if (error.code !== 'ENOENT') loadError = 'Pengaturan Drive tidak dapat dibuka. Putuskan dan sambungkan kembali Google Drive.';
+    }
+  });
+
+  return {
+    initialize, changed: schedule,
+    stop() { stopped = true; clearTimeout(timer); },
+    status() {
+      return { configured: drive.configured, secure: secureAvailable(), connected: Boolean(settings.refresh),
+        automatic: Boolean(settings.autoKey), lastAt: settings.last?.completedAt, error: loadError || errorMessage };
+    },
+    newKey: newRecoveryKey,
+    connect: () => enqueue(async () => {
+      if (settings.refresh) throw new Error('Putuskan akun Drive yang aktif sebelum menyambungkan akun lain.');
+      if (!secureAvailable()) throw new Error('Penyimpanan aman sistem operasi belum tersedia.');
+      const refresh = await drive.authorize();
+      await setSettings({ refresh });
+      errorMessage = loadError = undefined;
+    }),
+    disconnect: () => enqueue(async () => {
+      clearTimeout(timer);
+      await fs.rm(settingsFile, { force: true });
+      settings = {};
+      loadError = errorMessage = null;
+      retries = 0;
+      await local(() => restore.cancel());
+      drive.disconnect();
+      await fs.rm(pendingFile, { force: true }).catch(() => {});
+    }),
+    automatic: (enabled, key) => enqueue(async () => {
+      mustBeConnected();
+      if (enabled) recoveryKey(key);
+      await setSettings({ ...settings, autoKey: enabled ? key.trim() : undefined });
+      retries = 0;
+      errorMessage = null;
+      clearTimeout(timer);
+      if (enabled) schedule();
+    }),
+    exportFile: key => local(async () => {
+      const raw = await createExport(key);
+      const file = await dialogs.save('ACS-Business-' + new Date().toISOString().slice(0, 10) + '.acsb');
+      if (!file) return false;
+      const handle = await fs.open(file, 'wx', 0o600);
+      try {
+        await handle.writeFile(raw, 'utf8');
+        await handle.sync();
+        if (sha256(await readBackupFile(file)) !== sha256(raw)) throw new Error('Ekspor backup gagal diverifikasi.');
+      } catch (error) {
+        await handle.close();
+        await fs.rm(file, { force: true }).catch(() => {});
+        throw error;
+      }
+      await handle.close();
+      return true;
+    }),
+    backupDrive: key => enqueue(async () => {
+      try {
+        const selectedKey = key || settings.autoKey;
+        try { return await uploadBackup(selectedKey, false); }
+        catch (error) {
+          if (!error.retryable) throw error;
+          await delay(Math.min(retryMs, 1_000));
+          return await uploadBackup(selectedKey, false);
+        }
+      }
+      catch (error) { errorMessage = error.message; if (error.retryable) schedule(retryMs); throw error; }
+    }),
+    listDrive: () => enqueue(() => drive.list(mustBeConnected())),
+    previewFile: key => local(async () => {
+      restore.cancel();
+      recoveryKey(key);
+      const file = await dialogs.open();
+      return file ? restore.preview(await readBackupFile(file), key) : null;
+    }),
+    previewDrive: (id, key) => enqueue(async () => {
+      await local(() => restore.cancel());
+      recoveryKey(key);
+      const raw = await drive.download(mustBeConnected(), id);
+      return local(() => restore.preview(raw, key));
+    }),
+    cancelRestore: () => local(() => restore.cancel()),
+    restore: id => local(async () => { await restore.apply(id); schedule(); })
+  };
+}
+
+module.exports = { createBackupService };

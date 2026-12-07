@@ -1,33 +1,37 @@
 # ACS Storage Profile V1
 
-Baseline: cached origin/main at 6609b6d. Contract: ALCO_STORAGE_STANDARD_V1.md.
+Baseline integrasi `fe133df`. Kontrak [ALCO STORAGE STANDARD V1](https://chatgpt.com/library?file_id=libfile_941779fef370819181937115a35c7ade&account_id=personal).
 
-| Area | Baseline evidence | Data-loss risk |
-| --- | --- | --- |
-| Projects and local document collections | src/lib/firebase.ts, MockFirestore API and alco_local_db | Quota fallback truncates media, drops older projects and may report success for volatile state. Existing valid localStorage takes precedence over memory and session fallbacks, hiding newer saves. Corrupt JSON can be treated as an empty database and later overwritten. |
-| Electron origin and IPC | electron/main.cjs and preload.cjs | Production uses a new loopback port, and the dev default changed to 3101. Chromium Web Storage is origin-specific. Existing IPC only provides licensing and Electron detection. |
-| Recovery limits | localStorage and sessionStorage legacy stores | Only current-origin data can be migrated directly. Exports from a previous running origin can be re-imported. Old data inaccessible to the current origin, previously pruned payloads and expired session data cannot be reconstructed by this release. |
-| Profile, UGC and landing drafts | ProductEntryGateway.tsx, AdsContentStep.tsx, LandingBuilder.tsx | Browser-backed auxiliary data is also origin-sensitive. Profile and draft writes are separate from project persistence. |
-| UI state and navigation | ProjectContext.tsx, App.tsx, Sidebar.tsx, Dashboard.tsx | Active project pointer, UI toggles and development settings can reset on origin changes. |
-| Credentials and license | ApiKeyModal.tsx, aiService.ts, electron/licenseVerifier.cjs | Gemini key is browser-origin scoped. Desktop license already has a separate userData file and must stay separate from project export and migration. |
-| Project import/export | Dashboard.tsx and projectSchema.ts | Legacy JSON imports individually, allowing partial success. Shape validation is permissive. Download initiation provides no evidence of a completed backup. Blueprint/release output is a different contract. |
+## Penyimpanan dan kompatibilitas
 
-Desktop project data uses the existing document-map shape under userData, with one authoritative file. Web project data stays in localStorage. Desktop legacy migration keeps source data intact. Existing desktop records take precedence, and historical collisions are archived for review. The project restore flow imports copies with new IDs, retains the old active database as a snapshot and commits the entire batch together. Cloud backup is deferred.
+- Sumber data aktif desktop adalah `userData/acs-storage/projects-v1.json`. IPC hanya menerima frame utama dari origin loopback aplikasi. Penulisan memakai antrean, perbandingan data sebelumnya, file sementara, flush, penggantian atomik, dan baca ulang. Kegagalan verifikasi memicu rollback yang turut diverifikasi.
+- Migrasi yang sudah ada tetap berjalan. Electron memeriksa port loopback saat ini, histori di `startup.log`, dan port 3101 serta 3000. Konflik diarsipkan di penyimpanan lokal. Backup bisnis tidak menyertakan arsip migrasi. Riwayat origin tanpa catatan dan sessionStorage lama berada di luar jangkauan migrasi.
+- Web mempertahankan database localStorage serta ekspor dan impor JSON proyek. Fitur backup bisnis dan Drive di profil ini khusus Electron. Format backup proyek lama tetap kompatibel. Import proyek membuat salinan baru dan terpisah dari pemulihan data bisnis penuh.
+- Gemini API key tetap melalui mekanisme localStorage yang ada. Lisensi dan penyimpanan keamanan terpisah dari data bisnis.
 
-## Operating profile
+## Backup data bisnis desktop
 
-- Desktop authoritative file: Electron userData/acs-storage/projects-v1.json. The file suffix versions the container. Existing Firestore-style document paths and project data remain as-is. This includes branding configuration and the product, niche, angle, offer and copy collections. IPC accepts only the application main frame at its current loopback origin. It accepts no caller-supplied paths.
-- Desktop writes: single-instance app, renderer and main-process write queues, exact expected-state comparison, temporary file in the destination directory, flush, read-back, atomic replace and read-back. A failed post-replace verification attempts rollback and verifies it. Unsaved operations in a renderer that crashes before sending to IPC are outside these guarantees.
-- Web authoritative file equivalent: alco_local_db in localStorage. Existing storage type and origin rules still apply. Session fallback is considered only when active data is missing. Restore snapshots use alco_local_db_before_restore and require enough quota. Separate web tabs do not share a write queue and simultaneous edits are outside the verified matrix.
-- On startup, Electron checks the current loopback origin, ports recorded in startup.log (newest first), and ports 3101 and 3000. It reads allowlisted localStorage values without deleting the sources. An existing desktop record wins. Otherwise, the first discovered copy wins and divergent copies are archived. Origins missing from the log may require a legacy JSON export. Historical sessionStorage is outside this migration. The auxiliary values covered are onboarding profile, UGC Character Library, standalone Landing Builder drafts, active project ID, and Content Engine URL. Credentials are excluded.
-- Project backup is on demand per project. Versioned exports append appId, schema and format versions, UTC creation time, pseudonymous device and backup IDs, and SHA-256. Older object and array exports remain accepted after shape validation, with no integrity claim for metadata-free files. New exports require Web Crypto in the application context. License files and the Gemini key are outside the project export path. Blueprint and release exports are independent handoff formats.
-- Restore previews names and count, confirms explicitly, snapshots the existing map, and appends copies under fresh IDs in one write. Desktop snapshot files are retained with unique names. Web keeps its latest pre-restore snapshot. Snapshots share the active device failure domain. Existing corruption blocks writes and preserves the original bytes for manual recovery.
-- Release gate remains open until the native Electron flow and installed-app upgrade are verified.
-## Verification
+- Buka **Dashboard Proyek → Backup Bisnis**. Backup meliputi proyek dan media yang tersimpan di proyek, produk beserta angle, penawaran dan copy, niche, konfigurasi merek, profil bisnis, UGC Character Library, draf Landing Builder, pointer proyek aktif, dan URL Content Engine yang bebas kredensial dan parameter URL. Snapshot, identitas internal, token, API key, lisensi, dan arsip migrasi dikecualikan. Kredensial admin, konfigurasi prompt AI, feature flags, dan histori rollback pengaturan tetap lokal saat pemulihan konfigurasi merek.
+- Berkas `.acsb` memuat app ID, versi skema dan format, timestamp UTC, ID perangkat acak, ID backup, serta SHA-256 ciphertext. AES-256-GCM mengautentikasi header dan isi. Batas file 128 MiB setelah pengodean. Ekspor lokal memakai dialog native dan verifikasi baca ulang. Nama berkas tujuan harus baru.
+- Kunci pemulihan acak 256-bit dibuat di aplikasi. Simpan kode terpisah dari backup dan masukkan kembali di perangkat tujuan. Kunci yang salah atau hilang membuat berkas tidak dapat dibuka. Cadangan lama tetap memerlukan kunci yang dipakai saat dibuat. Kunci untuk mode otomatis dan refresh token Drive disimpan dengan Electron safeStorage. Konfigurasi dan token tidak diekspor.
+- Pemulihan berkas atau Drive memeriksa versi, checksum, autentikasi, dan skema sebelum menampilkan ringkasan. Konfirmasi eksplisit mengganti koleksi bisnis yang tercakup, dengan arsip migrasi dan data luar cakupan tetap lokal. Perubahan sejak pratinjau membatalkan restore. Aplikasi membuat snapshot sebelum menulis dan memverifikasi hasil. Jika verifikasi gagal setelah penggantian, aplikasi mencoba rollback dan memverifikasi hasilnya. Muat ulang aplikasi setelah pemulihan berhasil.
 
-| Status | Check |
+## Google Drive opsional
+
+- Aktifkan Drive API di proyek Google Cloud. Siapkan OAuth client bertipe **Desktop app** dan jalankan Electron dengan environment `ACS_GOOGLE_DESKTOP_CLIENT_ID` serta `ACS_GOOGLE_DESKTOP_CLIENT_SECRET` jika client mengharuskannya. Konfigurasi ini dibaca proses Electron. Gunakan OAuth client yang sama pada perangkat yang akan melihat arsip melalui Drive. File `.acsb` yang sudah diunduh dapat dibuka secara lokal tanpa OAuth.
+- Otorisasi memakai browser sistem, callback loopback, PKCE dan state, serta scope `drive.file`. Putuskan akun untuk menghapus konfigurasi dan token lokal. Berkas yang sudah ada di Drive serta data bisnis lokal tetap tersedia.
+- Cadangan baru dibuat sebagai file privat bernama `ACS-Business-*.acsb` di My Drive. Tidak ada penghapusan atau rotasi otomatis. Aplikasi memverifikasi SHA-256 Drive sebelum menandai sukses. Backup kosong ditolak. Template awal sendiri tidak dihitung sebagai data bisnis. Konfigurasi merek dapat dicadangkan meski belum ada proyek. Versi yang sudah tersimpan tidak ditimpa.
+- Mode otomatis perlu diaktifkan secara eksplisit dengan kunci pemulihan. Debounce 30 detik setelah penyimpanan, dengan deduplikasi isi bisnis. Pemilihan proyek aktif saja tidak menghasilkan versi baru. Retry otomatis mulai dari 15 detik dan dibatasi 15 menit per jeda. Tombol backup manual mencoba kembali sekali untuk kegagalan sementara. Antrean menyimpan ciphertext dan ID file Drive yang sama untuk menghindari duplikat, termasuk setelah restart. Backup otomatis berjalan saat Electron aktif. Pemakaian dan penyimpanan lokal tetap tersedia saat offline.
+- Referensi implementasi [OAuth Desktop](https://developers.google.com/identity/protocols/oauth2/native-app), [Drive resumable upload](https://developers.google.com/workspace/drive/api/guides/manage-uploads), [Drive file IDs](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/generateIds), dan [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
+
+## Verifikasi
+
+| Status | Bukti |
 | --- | --- |
-| PASS | TypeScript lint, 11 storage and migration tests, and 29 license assertions from the main source tree. |
-| PASS | Automated coverage for origin discovery, merge and conflict archival, migration replay, auxiliary record handling, backup validation, atomic restore, quota rejection, and rollback. |
-| FAIL | Electron 44.1.1 integration harness could not seed test data. Chromium returned ERR_FAILED when opening the isolated loopback fixture. |
-| NOT RUN | Native migration, IPC persistence and rollback, installed-app restart and upgrade, UI download and restore dialogs, and cross-device recovery. |
+| PASS | Suite Node 20/20, termasuk 29 pemeriksaan lisensi dalam suite lisensi. Enkripsi dan checksum, kunci salah, backup kosong, verifikasi restore, snapshot, konflik, rollback, serta ekspor dan pemulihan offline pada dua profil berbeda. |
+| PASS | Google OAuth dan Drive dengan respons tiruan. Scope dan PKCE, refresh token, retry manual dan otomatis, pemulihan antrean setelah restart, ID stabil, pemeriksaan checksum remote, serta ekspor lokal saat koneksi Drive tertahan. |
+| PASS | Electron 44.1.1 pada Windows mengenkripsi fixture dengan safeStorage dan mendekripsinya setelah proses Electron dimulai ulang. |
+| FAIL | Harness Electron 44.1.1 gagal saat membuka fixture loopback saat seeding (`ERR_FAILED`). Probe Chromium mencatat renderer `launch-failed` dengan exit code 49. |
+| NOT RUN | Skenario IPC native setelah seed, dialog interaktif, Google OAuth/Drive live, upgrade installer, dan uji perangkat fisik kedua. OAuth client Desktop belum dikonfigurasi di lingkungan uji. |
+
+Status rilis **IMPLEMENTED, verifikasi rilis masih terbuka**.

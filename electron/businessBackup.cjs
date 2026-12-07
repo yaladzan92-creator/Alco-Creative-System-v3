@@ -1,0 +1,176 @@
+const { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID } = require('node:crypto');
+
+const appId = 'alco-creative-system';
+const maxBackupBytes = 128 * 1024 * 1024;
+const documentPath = /^(?:(?:projects|niches)\/[^/]+|products\/[^/]+(?:\/(?:angles|offers|copies)\/[^/]+)?|settings\/config|acs-business\/(?:alco_user_profile|ugc_character_library|alco_content_engine_url|alco_active_project_id|landing_(?:form|blueprint_sales_obj|blueprint_checkout_obj)_.+))$/;
+const secret = /^(?:.*(?:password|passphrase|apikey|token|clientsecret|privatekey|licensekey|recoverykey)|credentials?|authorization|license)$/;
+const deviceSettings = new Set(['aiPrompts', 'featureFlags', 'rollbackConfig']);
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const newRecoveryKey = () => randomBytes(32).toString('base64url');
+const isSecret = key => secret.test(key.toLowerCase().replace(/[^a-z]/g, ''));
+
+function recoveryKey(text) {
+  if (typeof text !== 'string' || !/^[\w-]{43}$/.test(text.trim())) throw new Error('Masukkan kunci pemulihan ACS yang valid.');
+  const key = Buffer.from(text.trim(), 'base64url');
+  if (key.length !== 32 || key.toString('base64url') !== text.trim()) throw new Error('Kunci pemulihan ACS tidak valid.');
+  return key;
+}
+
+function stripSecrets(value) {
+  if (Array.isArray(value)) return value.map(stripSecrets);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !isSecret(key) &&
+      !['__proto__', 'constructor', 'prototype'].includes(key))
+    .map(([key, item]) => [key, stripSecrets(item)]));
+}
+
+function projectIsStarter(path, record) {
+  return path === 'projects/template-elite-pipeline' && record.currentStep === 8 &&
+    record.name === 'Elite Agency Hyper-Growth Pipeline 🚀' &&
+    record.toneOfVoice === 'Premium Executive' &&
+    Object.keys(record).every(key => ['userId', 'name', 'currentStep', 'nicheData', 'toneOfVoice', 'updatedAt', 'createdAt'].includes(key)) &&
+    JSON.stringify(record.nicheData) === JSON.stringify({ selectedOption: {
+      name: 'Premium Digital Agency', description: 'Strategi digital instan bagi pebisnis digital berskala tinggi dengan konversi copy tingkat lanjut'
+    } });
+}
+
+function projectBusinessRecords(raw) {
+  const database = raw === null ? {} : JSON.parse(raw);
+  if (!isRecord(database)) throw new Error('Format penyimpanan bisnis tidak valid.');
+  const records = [];
+  for (const [path, record] of Object.entries(database).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) {
+    if (!documentPath.test(path) || !isRecord(record)) continue;
+    if (!path.startsWith('acs-business/')) {
+      const portable = path === 'settings/config' ?
+        Object.fromEntries(Object.entries(record).filter(([key]) => !deviceSettings.has(key))) : record;
+      records.push([path, stripSecrets(portable)]);
+      continue;
+    }
+    if (record.value === null) {
+      records.push([path, { value: null }]);
+      continue;
+    }
+    if (typeof record.value !== 'string') continue;
+    if (path === 'acs-business/alco_content_engine_url') {
+      try {
+        const url = new URL(record.value);
+        if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash) {
+          records.push([path, { value: record.value }]);
+        }
+      } catch {}
+    } else if (path === 'acs-business/alco_active_project_id') {
+      records.push([path, { value: record.value }]);
+    } else {
+      try {
+        const value = JSON.parse(record.value);
+        if (isRecord(value) || Array.isArray(value)) records.push([path, { value: JSON.stringify(stripSecrets(value)) }]);
+      } catch {}
+    }
+  }
+  return Object.fromEntries(records);
+}
+
+function hasBusinessData(data) {
+  return Object.entries(data).some(([path, record]) => {
+    if (/^(projects|products|niches)\//.test(path)) return Object.keys(record).length > 0 && !projectIsStarter(path, record);
+    if (path === 'settings/config') return Object.keys(record).length > 0;
+    if (!/^acs-business\/(alco_user_profile|ugc_character_library|landing_)/.test(path) || record.value === null) return false;
+    return Object.keys(JSON.parse(record.value)).length > 0;
+  });
+}
+
+function assertNonempty(data) {
+  if (!hasBusinessData(data)) throw new Error('Belum ada data bisnis yang dapat dicadangkan.');
+}
+
+function fingerprint(data, key) {
+  // The digest cannot be used to guess business data without the recovery key.
+  const { 'acs-business/alco_active_project_id': _selection, ...business } = data;
+  return createHmac('sha256', recoveryKey(key)).update(JSON.stringify(business)).digest('hex');
+}
+
+function encryptBackup(data, textKey, deviceId) {
+  assertNonempty(data);
+  const plaintext = Buffer.from(JSON.stringify(data));
+  if (plaintext.length > (maxBackupBytes * 3 / 4) - 4096) throw new Error('Ukuran data melebihi batas backup ACS.');
+  const header = { appId, schemaVersion: 1, backupFormatVersion: 1, createdAt: new Date().toISOString(),
+    deviceId, backupId: randomUUID(), encryption: 'AES-256-GCM' };
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', recoveryKey(textKey), nonce);
+  cipher.setAAD(Buffer.from(JSON.stringify(header)));
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return JSON.stringify({ ...header, nonce: nonce.toString('base64'), tag: cipher.getAuthTag().toString('base64'),
+    checksum: sha256(ciphertext), ciphertext: ciphertext.toString('base64') });
+}
+
+function decryptBackup(raw, textKey) {
+  if (typeof raw !== 'string' || Buffer.byteLength(raw) > maxBackupBytes) throw new Error('Ukuran backup ACS tidak valid.');
+  let backup;
+  try { backup = JSON.parse(raw); } catch { throw new Error('Berkas backup ACS rusak.'); }
+  if (!isRecord(backup) || backup.appId !== appId || backup.schemaVersion !== 1 ||
+      backup.backupFormatVersion !== 1 || backup.encryption !== 'AES-256-GCM') {
+    throw new Error('Versi atau jenis backup ACS tidak didukung.');
+  }
+  const header = Object.fromEntries(['appId', 'schemaVersion', 'backupFormatVersion', 'createdAt',
+    'deviceId', 'backupId', 'encryption'].map(key => [key, backup[key]]));
+  if (!Number.isFinite(Date.parse(header.createdAt)) ||
+      ![header.backupId, header.deviceId].every(value => typeof value === 'string' && /^[a-f0-9-]{36}$/.test(value)) ||
+      !['ciphertext', 'tag', 'nonce'].every(key => typeof backup[key] === 'string')) {
+    throw new Error('Metadata backup ACS tidak valid.');
+  }
+  const ciphertext = Buffer.from(backup.ciphertext, 'base64');
+  const nonce = Buffer.from(backup.nonce, 'base64');
+  const tag = Buffer.from(backup.tag, 'base64');
+  if (sha256(ciphertext) !== backup.checksum || nonce.length !== 12 || tag.length !== 16) {
+    throw new Error('Integritas backup ACS gagal diverifikasi.');
+  }
+  const key = recoveryKey(textKey);
+  let plaintext;
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', key, nonce);
+    decipher.setAAD(Buffer.from(JSON.stringify(header)));
+    decipher.setAuthTag(tag);
+    plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  } catch {
+    throw new Error('Kunci pemulihan salah atau isi backup telah berubah.');
+  }
+  let parsed;
+  try { parsed = JSON.parse(plaintext); } catch { throw new Error('Isi backup ACS rusak.'); }
+  const data = projectBusinessRecords(plaintext);
+  if (JSON.stringify(data) !== JSON.stringify(parsed)) throw new Error('Backup memuat rekaman di luar skema bisnis ACS.');
+  assertNonempty(data);
+  return { data, summary: { createdAt: header.createdAt, records: Object.keys(data).length,
+    projects: Object.keys(data).filter(path => path.startsWith('projects/')).length } };
+}
+
+function createRestore(storage) {
+  let pending;
+  return {
+    cancel() { pending = undefined; },
+    async preview(raw, key) {
+      pending = undefined;
+      const { data, summary } = decryptBackup(raw, key);
+      const expected = await storage.read();
+      const current = expected === null ? {} : JSON.parse(expected);
+      const preserved = Object.fromEntries(Object.entries(current).filter(([path]) => !documentPath.test(path)));
+      const localSettings = Object.fromEntries(Object.entries(current['settings/config'] || {})
+        .filter(([key]) => isSecret(key) || deviceSettings.has(key)));
+      if (Object.keys(localSettings).length) data['settings/config'] = { ...data['settings/config'], ...localSettings };
+      const id = randomUUID();
+      pending = { id, expected, raw: JSON.stringify({ ...preserved, ...data }), expires: Date.now() + 5 * 60_000 };
+      return { ...summary, id };
+    },
+    async apply(id) {
+      if (!pending || pending.id !== id || pending.expires <= Date.now()) throw new Error('Tinjau kembali backup sebelum memulihkan.');
+      const restore = pending;
+      pending = undefined;
+      await storage.write(restore.expected, restore.raw, true);
+    }
+  };
+}
+
+module.exports = { appId, maxBackupBytes, newRecoveryKey, recoveryKey, sha256, fingerprint, projectBusinessRecords,
+  assertNonempty, encryptBackup, decryptBackup, createRestore };
