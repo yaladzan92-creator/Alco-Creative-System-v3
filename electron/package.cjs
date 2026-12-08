@@ -24,7 +24,7 @@ if (fs.existsSync(path.join(root, 'alco-creative-system.ico'))) {
 
 const packageJson = {
   name: 'alco-creative-system-desktop',
-  version: '1.0.3',
+  version: require('../package.json').version,
   description: 'ALCO Creative System desktop application',
   author: 'Aladzan Corpora',
   main: 'electron/main.cjs',
