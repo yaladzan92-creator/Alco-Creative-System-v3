@@ -42,13 +42,14 @@ if (!(Test-Path -LiteralPath $acsExe -PathType Leaf)) { throw 'Executable ACS ti
 
 Jika dijalankan dari shortcut, atur variabel lingkungan Windows pada akun pengguna sebelum peluncuran dan pastikan proses peluncur menerima environment terbaru. Jangan menaruh client secret di argumen shortcut, source, atau log. Setelah selesai menguji lewat PowerShell, tutup aplikasi sebelum mengakhiri sesi atau membersihkan variabel tersebut.
 
-## Tetapkan direktori Google Drive V1.1
+## Pilih direktori dengan Google Picker Desktop
 
-1. Buka **My Drive** di browser sebagai akun yang dihubungkan ke ACS. Gunakan folder `Aladzan Corpora Apps` yang sudah ada. Jika langkah ini dilakukan pertama kali, periksa dulu tidak ada duplikat, lalu buat folder yang belum ada hingga jalur `Aladzan Corpora Apps / ALCO Creative System / Backups`. Gunakan folder sungguhan di My Drive. Shared Drives dan shortcut tidak cocok dengan jalur ini.
-2. Buka folder Backups dan salin ID sesudah `/folders/` pada alamat Drive. Tinjau izin berbagi yang diwarisi. Buka **Dashboard Proyek → Backup Bisnis**, hubungkan akun, masukkan ID, lalu klik **Tetapkan Folder**.
-3. ACS membaca ketiga folder memakai token `drive.file`, memeriksa parent, identitas akun dan kemampuan menambah file, serta menandai dua folder khusus ACS. Aplikasi tidak mengubah induk bersama. ID tersimpan sampai akun diputus. Pada profil baru atau setelah login ulang, gunakan ID Backups yang sama untuk mengikat ulang.
-4. Jika muncul `403`, `404`, atau folder tidak terlihat, pastikan OAuth client ACS memang memiliki grant per folder. ID saja dan berbagi folder ke alamat email tidak memberikan grant aplikasi. Grant folder yang sudah ada dapat diberikan melalui alur Google Picker yang menggunakan proyek/client yang sesuai. ACS pilot belum menyediakan Picker sendiri. Bila grant tersebut belum tersedia, hentikan alur Drive dan gunakan **Simpan Backup**. Jangan membuat struktur kedua atau menaikkan scope sebagai jalan pintas. [Scope Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) dan [Google Picker](https://developers.google.com/workspace/drive/picker/guides/web-picker).
+1. Aktifkan Google Drive API dan Google Picker API pada proyek OAuth Desktop yang sama. Picker native memakai client Desktop dan callback loopback ACS dengan scope tunggal `drive.file`. Panduan resmi [Google Picker Desktop](https://developers.google.com/workspace/drive/picker/guides/desktop-mobile-picker).
+2. Di My Drive, pastikan hanya ada satu folder induk `Aladzan Corpora Apps`. Jika belum ada, buat satu melalui browser. Di **Dashboard Proyek → Backup Bisnis**, hubungkan akun, klik **Pilih Folder Drive**, lalu pilih induk tersebut dengan akun yang sama.
+3. Jika subfolder yang sudah ada tidak terlihat di ACS, pilih masing-masing subfolder itu lewat Picker untuk memberi akses. Struktur yang dimaksud ialah `Aladzan Corpora Apps / ALCO Creative System / Backups`. Periksa seluruh jalur langsung di My Drive karena hasil pencarian `drive.file` terbatas pada objek yang terlihat oleh client. Jika keberadaan folder belum jelas, batalkan. Jangan mengonfirmasi pembuatan.
+4. Jika jalur sudah ada dan tervalidasi, klik **Gunakan Folder**. Jika memang belum lengkap, tandai konfirmasi pemeriksaan My Drive, lalu klik **Buat Subfolder ACS**. ACS hanya membuat subfolder yang diperlukan, menyimpan reservasi ID sebelum membuat folder, dan menggunakannya kembali setelah gagal atau restart. Jalankan setup awal dari satu profil untuk menghindari dua perangkat membuat folder serentak. Jika terputus, pilih ulang induk yang sama.
 5. **Lihat Backup Lama** tetap tersedia tanpa ikatan folder. Untuk backup lama yang telah dipindahkan dari root, unduh berkas `.acsb` dari Drive lalu gunakan **Pilih Berkas Pemulihan**.
+
 
 ## Uji live dengan akun dan profil uji
 

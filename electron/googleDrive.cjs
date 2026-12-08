@@ -53,7 +53,7 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
     return data;
   }
 
-  async function authorize() {
+  async function authorize(pick = false) {
     if (!configured) throw new DriveError('OAuth Desktop Google belum dikonfigurasi.');
     const state = randomBytes(32).toString('base64url');
     const verifier = randomBytes(48).toString('base64url');
@@ -68,7 +68,7 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
         return;
       }
       res.end('Kembali ke ALCO Creative System untuk melihat hasil otorisasi.');
-      receive(params.get('code'));
+      receive({ code: params.get('error') ? null : params.get('code'), ids: params.get('picked_file_ids') });
     });
     server.listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -82,19 +82,22 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
       const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
       url.search = new URLSearchParams({
         client_id: clientId, redirect_uri: redirectUri, response_type: 'code', state, scope,
-        access_type: 'offline', prompt: 'consent select_account',
+        access_type: 'offline', prompt: pick ? 'consent' : 'consent select_account',
+        ...(pick ? { trigger_onepick: 'true', allow_folder_selection: 'true', mimetypes: folderMime } : {}),
         code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256'
       }).toString();
       try { await openExternal(url.toString()); }
       catch { throw new DriveError('Browser sistem tidak dapat dibuka untuk otorisasi Google.'); }
-      const code = await callback;
+      const result = await callback;
+      const code = result?.code;
       if (!code) throw new DriveError('Otorisasi Google dibatalkan atau melewati batas waktu.');
+      if (pick && !idPattern.test(result.ids || '')) throw new DriveError('Pilih tepat satu folder melalui Google Picker.');
       const data = await token({ code, code_verifier: verifier, redirect_uri: redirectUri, grant_type: 'authorization_code' });
-      if (typeof data.refresh_token !== 'string' || !data.scope?.split(' ').includes(scope)) {
+      if (!data.refresh_token || typeof data.refresh_token !== 'string' || data.scope?.trim() !== scope) {
         throw new DriveError('Google tidak memberikan izin Drive yang diperlukan.');
       }
-      access = { value: data.access_token, expires: Date.now() + data.expires_in * 1000 };
-      return data.refresh_token;
+      access = { refresh: data.refresh_token, value: data.access_token, expires: Date.now() + data.expires_in * 1000 };
+      return pick ? { refresh: data.refresh_token, id: result.ids } : data.refresh_token;
     } finally {
       clearTimeout(timeout);
       server.close();
@@ -105,9 +108,9 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
   async function drive(refresh, route, options = {}, timeout) {
     if (!configured || !refresh) throw new DriveError('Sambungkan akun Google Drive terlebih dahulu.');
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (!access || access.expires < Date.now() + 30_000) {
+      if (!access || access.refresh !== refresh || access.expires < Date.now() + 30_000) {
         const data = await token({ refresh_token: refresh, grant_type: 'refresh_token' });
-        access = { value: data.access_token, expires: Date.now() + data.expires_in * 1000 };
+        access = { refresh, value: data.access_token, expires: Date.now() + data.expires_in * 1000 };
       }
       const result = await request(route, {
         ...options, headers: { ...options.headers, Authorization: 'Bearer ' + access.value }
@@ -231,6 +234,80 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
     checkProductMetadata(chain[2], 'backups', false);
   }
 
+  async function getAccountId(refresh) {
+    const about = await drive(refresh, api + '/about?fields=user(permissionId)').then(result => result.json());
+    const id = about.user?.permissionId;
+    if (typeof id !== 'string' || !id) throw new DriveError('Identitas akun Drive tidak dapat diverifikasi.');
+    return id;
+  }
+
+  const namedFolders = (refresh, parent, name) => {
+    fileUrl(parent, {});
+    return listFiles(refresh, "'" + parent + "' in parents and mimeType = '" + folderMime + "' and name = '" + name + "'");
+  };
+
+  async function findChild(refresh, parent, name, role) {
+    const matches = await namedFolders(refresh, parent.id, name);
+    if (matches.length > 1) throw new DriveError('Folder Drive ambigu. Selesaikan folder bernama sama di My Drive.');
+    if (!matches.length) {
+      if (!parent.capabilities?.canAddChildren) throw new DriveError('Izin menambah folder di parent belum tersedia.');
+      return null;
+    }
+    const folder = await metadata(refresh, matches[0].id);
+    if (folder.id !== matches[0].id) throw new DriveError('ID folder Drive berubah.');
+    validateFolder(folder, name, parent.id, name === 'Backups');
+    checkProductMetadata(folder, role, true);
+    return folder;
+  }
+
+  async function planDirectory(refresh, rootId) {
+    const root = await metadata(refresh, rootId);
+    const visible = await namedFolders(refresh, 'root', rootName);
+    if (visible.length !== 1 || visible[0].id !== rootId || root.id !== rootId ||
+        root.properties?.alcoAppId || root.properties?.alcoDirectory) {
+      throw new DriveError('Folder induk ambigu atau belum terverifikasi di root My Drive.');
+    }
+    validateFolder(root, rootName, visible[0].parents?.[0], false);
+    if (!idPattern.test(root.parents[0] || '')) throw new DriveError('Parent My Drive tidak valid.');
+    const product = await findChild(refresh, root, productName, 'product');
+    const backup = product ? await findChild(refresh, product, 'Backups', 'backups') : null;
+    return { rootId, productId: product?.id, backupId: backup?.id };
+  }
+
+  async function planFromSelection(refresh, id) {
+    const selected = await metadata(refresh, id);
+    if (selected.id !== id || ![rootName, productName, 'Backups'].includes(selected.name)) {
+      throw new DriveError('Pilih Aladzan Corpora Apps, ALCO Creative System, atau folder Backups ACS.');
+    }
+    let rootId = id;
+    if (selected.name === productName) rootId = selected.parents?.[0];
+    if (selected.name === 'Backups') rootId = (await metadata(refresh, selected.parents?.[0])).parents?.[0];
+    const plan = await planDirectory(refresh, rootId);
+    if ((selected.name === productName && plan.productId !== id) || (selected.name === 'Backups' && plan.backupId !== id)) {
+      throw new DriveError('Folder pilihan berada di luar jalur backup ACS.');
+    }
+    return plan;
+  }
+
+  async function createChild(refresh, parentId, name, role, id) {
+    fileUrl(id, {});
+    fileUrl(parentId, {});
+    try {
+      await drive(refresh, api + '/files?fields=id', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, name, mimeType: folderMime, parents: [parentId],
+          properties: { alcoAppId: appId, alcoDirectory: role } })
+      });
+    } catch (error) {
+      if (error.status !== 409) throw error;
+    }
+    const folder = await metadata(refresh, id);
+    if (folder.id !== id) throw new DriveError('ID folder hasil pembuatan tidak cocok.');
+    validateFolder(folder, name, parentId, true);
+    checkProductMetadata(folder, role, false);
+    return folder.id;
+  }
+
   function isAcsFile(file, parent, legacy) {
     if (!file || typeof parent !== 'string' || file.trashed || file.driveId || file.mimeType !== 'application/octet-stream' ||
         file.parents?.length !== 1 || file.parents[0] !== parent || file.isAppAuthorized !== true ||
@@ -257,7 +334,8 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
   }
 
   return {
-    configured, authorize, bindDirectory, validateDirectory,
+    configured, authorize: () => authorize(), pickFolder: () => authorize(true),
+    bindDirectory, validateDirectory, getAccountId, planDirectory, planFromSelection, createChild,
     disconnect() { access = undefined; },
     async allocate(refresh) {
       const response = await drive(refresh, api + '/files/generateIds?count=1&space=drive');

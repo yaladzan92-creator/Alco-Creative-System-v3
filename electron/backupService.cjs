@@ -27,6 +27,7 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
   let retries = 0;
   let stopped = false;
   let errorMessage = null;
+  let folderSelection;
   let deviceIdRequest;
   const enqueue = createQueue();
   const local = createQueue();
@@ -211,13 +212,85 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
       clearTimeout(timer);
       await fs.rm(settingsFile, { force: true });
       settings = {};
+      folderSelection = undefined;
       loadError = errorMessage = null;
       retries = 0;
       await local(() => restore.cancel());
       drive.disconnect();
       await fs.rm(pendingFile, { force: true }).catch(() => {});
     }),
+    pickDirectory: () => enqueue(async () => {
+      folderSelection = undefined;
+      const refresh = mustBeConnected();
+      const accountId = await drive.getAccountId(refresh);
+      const picked = await drive.pickFolder();
+      if (await drive.getAccountId(picked.refresh) !== accountId) {
+        throw new Error('Pilih folder menggunakan akun Google Drive yang sedang terhubung.');
+      }
+      const plan = await drive.planFromSelection(picked.refresh, picked.id);
+      const journal = settings.directoryProvision;
+      if (journal && (journal.rootId !== plan.rootId || journal.accountId !== accountId)) {
+        throw new Error('Lanjutkan pembuatan folder yang tertunda pada induk yang sama.');
+      }
+      if (settings.upload?.mapping && settings.upload.mapping.backupId !== plan.backupId) {
+        throw new Error('Selesaikan antrean backup pada folder yang terikat sebelum mengganti folder.');
+      }
+      folderSelection = { plan, accountId, refresh: picked.refresh, expires: Date.now() + 5 * 60_000 };
+      return { needsCreation: !plan.backupId };
+    }),
+    confirmDirectory: allowCreate => enqueue(async () => {
+      const selection = folderSelection;
+      if (!selection || selection.expires <= Date.now()) throw new Error('Pilih ulang folder induk Drive.');
+      const { plan, accountId, refresh } = selection;
+      const current = await drive.planDirectory(refresh, plan.rootId);
+      const journal = settings.directoryProvision || { rootId: plan.rootId, accountId };
+      if (journal.fixedProductId && current.productId !== journal.fixedProductId) {
+        throw new Error('Folder produk dari antrean pembuatan tidak lagi terlihat. Periksa aksesnya melalui Picker.');
+      }
+      for (const key of ['productId', 'backupId']) {
+        if ((plan[key] && current[key] !== plan[key]) ||
+            (current[key] && ((journal[key] && current[key] !== journal[key]) ||
+            (!plan[key] && current[key] !== journal[key])))) {
+          throw new Error('Folder berubah setelah dipilih. Periksa struktur di My Drive.');
+        }
+      }
+      if (!current.backupId && allowCreate !== true) throw new Error('Konfirmasi pembuatan folder diperlukan.');
+      if (await drive.getAccountId(refresh) !== accountId) throw new Error('Akun Drive berubah. Pilih ulang folder.');
+      // Persist the selected account grant and each reservation before a network write.
+      if (!current.backupId) {
+        await setSettings({ ...settings, refresh, directoryProvision: {
+          ...journal, fixedProductId: journal.productId ? undefined : current.productId
+        } });
+      }
+      if (!current.productId) {
+        const id = journal.productId || await drive.allocate(refresh);
+        await setSettings({ ...settings, directoryProvision: { ...journal, productId: id } });
+        current.productId = await drive.createChild(refresh, current.rootId, 'ALCO Creative System', 'product', id);
+      }
+      const checked = await drive.planDirectory(refresh, current.rootId);
+      if (checked.productId !== current.productId || (current.backupId && checked.backupId !== current.backupId) ||
+          (!current.backupId && checked.backupId && checked.backupId !== settings.directoryProvision.backupId)) {
+        throw new Error('Folder berubah selama pengaturan. Periksa struktur di My Drive.');
+      }
+      let id = checked.backupId;
+      if (!id) {
+        id = settings.directoryProvision.backupId || await drive.allocate(refresh);
+        await setSettings({ ...settings, directoryProvision: { ...settings.directoryProvision, backupId: id } });
+        await drive.createChild(refresh, checked.productId, 'Backups', 'backups', id);
+      }
+      const mapping = await drive.bindDirectory(refresh, id);
+      if (mapping.accountId !== accountId || mapping.rootId !== current.rootId || mapping.productId !== current.productId) {
+        throw new Error('Pemetaan folder berubah. Periksa struktur di My Drive.');
+      }
+      await setSettings({ ...settings, refresh, driveDirectory: mapping, directoryProvision: undefined });
+      folderSelection = undefined;
+      errorMessage = null;
+      retries = 0;
+      schedule();
+    }),
+    cancelDirectory: () => enqueue(async () => { folderSelection = undefined; }),
     bindDirectory: id => enqueue(async () => {
+      if (settings.directoryProvision) throw new Error('Lanjutkan pengaturan folder melalui Google Picker.');
       const folderId = typeof id === 'string' ? id.trim() : '';
       if (settings.upload?.mapping && settings.upload.mapping.backupId !== folderId) {
         throw new Error('Selesaikan antrean backup pada folder yang terikat sebelum mengganti folder.');

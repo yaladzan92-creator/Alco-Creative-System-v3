@@ -31,7 +31,9 @@ interface BackupBridge {
   newKey(): Promise<string>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
-  bindDirectory(id: string): Promise<void>;
+  pickDirectory(): Promise<{ needsCreation: boolean }>;
+  confirmDirectory(create: boolean): Promise<void>;
+  cancelDirectory(): Promise<void>;
   automatic(enabled: boolean, key?: string): Promise<void>;
   exportFile(key: string): Promise<boolean>;
   backupDrive(key?: string): Promise<{ completedAt: string }>;
@@ -55,7 +57,8 @@ export function BusinessBackupDialog() {
   const [showKey, setShowKey] = useState(false);
   const [status, setStatus] = useState<BackupStatus>();
   const [driveFiles, setDriveFiles] = useState<DriveBackup[]>([]);
-  const [folderId, setFolderId] = useState("");
+  const [folderPlan, setFolderPlan] = useState<{ needsCreation: boolean } | null>(null);
+  const [checkedMyDrive, setCheckedMyDrive] = useState(false);
   const [legacyFiles, setLegacyFiles] = useState(false);
   const [selected, setSelected] = useState("");
   const [preview, setPreview] = useState<RestorePreview | null>(null);
@@ -76,7 +79,9 @@ export function BusinessBackupDialog() {
 
   async function loadFiles(legacy: boolean) {
     setDriveFiles([]);
-    setFolderId("");
+    if (folderPlan) void bridge!.cancelDirectory().catch(() => {});
+    setFolderPlan(null);
+    setCheckedMyDrive(false);
     setSelected("");
     const files = await bridge!.listDrive(legacy);
     setLegacyFiles(legacy);
@@ -207,16 +212,30 @@ export function BusinessBackupDialog() {
                   </>}
                 </div>
                 {status?.connected && <div className="space-y-2">
-                  <label htmlFor="acs-drive-folder" className="text-sm">ID folder Backups ACS</label>
-                  <Input id="acs-drive-folder" value={folderId} onChange={event => setFolderId(event.target.value)} />
-                  <p className="text-sm text-muted-foreground">Gunakan Aladzan Corpora Apps / ALCO Creative System / Backups di My Drive.</p>
-                  <Button size="sm" variant="outline" disabled={!folderId.trim()} onClick={() => void run(async () => {
-                    await bridge.bindDirectory(folderId);
-                    setFolderId("");
+                  <p className="text-sm text-muted-foreground">Pilih Aladzan Corpora Apps di My Drive. Jika folder ACS sudah ada namun belum terlihat, pilih subfolder yang belum diberi akses melalui Picker.</p>
+                  <Button size="sm" variant="outline" onClick={() => void run(async () => {
+                    setFolderPlan(null);
+                    setCheckedMyDrive(false);
+                    setFolderPlan(await bridge.pickDirectory());
+                  })}>Pilih Folder Drive</Button>
+                  {folderPlan?.needsCreation && <label className="flex gap-2 text-sm">
+                    <input type="checkbox" checked={checkedMyDrive} onChange={event => setCheckedMyDrive(event.target.checked)} />
+                    Saya sudah memeriksa My Drive dan memastikan subfolder yang belum terlihat memang belum ada.
+                  </label>}
+                  {folderPlan && <Button size="sm" variant="outline" disabled={folderPlan.needsCreation && !checkedMyDrive}
+                    onClick={() => void run(async () => {
+                    await bridge.confirmDirectory(checkedMyDrive);
+                    setFolderPlan(null);
+                    setCheckedMyDrive(false);
                     setSelected("");
                     setDriveFiles([]);
                     setNotice("Jalur dan akses folder Backups ACS terverifikasi.");
-                  })}>Tetapkan Folder</Button>
+                  })}>{folderPlan.needsCreation ? "Buat Subfolder ACS" : "Gunakan Folder"}</Button>}
+                  {folderPlan && <Button size="sm" variant="ghost" onClick={() => void run(async () => {
+                    await bridge.cancelDirectory();
+                    setFolderPlan(null);
+                    setCheckedMyDrive(false);
+                  })}>Batal Memilih Folder</Button>}
                 </div>}
                 {driveFiles.length > 0 && (
                   <div className="flex flex-col gap-2">

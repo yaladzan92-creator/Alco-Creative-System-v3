@@ -1,6 +1,6 @@
 # ACS Storage Profile V1
 
-Baseline direktori `16943c7`. Kontrak [ALCO STORAGE STANDARD V1.1](https://chatgpt.com/library?file_id=libfile_c9b38e16d69481919b006e74fa5c6c3a&account_id=personal).
+Baseline pilot Picker `787e01e`. Kontrak [ALCO STORAGE STANDARD V1.1](https://chatgpt.com/library?file_id=libfile_c9b38e16d69481919b006e74fa5c6c3a&account_id=personal).
 
 ## Penyimpanan dan kompatibilitas
 
@@ -33,13 +33,13 @@ Lihat [Panduan konfigurasi dan uji live OAuth Desktop](ACS_GOOGLE_DRIVE_OAUTH_SE
 | GD-01 | Sebelumnya tanpa induk bersama. ACS memeriksa ID induk yang terlihat langsung di root My Drive, menolak nama kembar yang terlihat saat pengikatan, dan tidak membuat atau mengedit induk. |
 | GD-02 | Sebelumnya semua backup ditulis ke root. File baru ditulis ke subfolder ACS dan Backups terikat. Pengikatan memvalidasi ketiga nama, tipe folder, relasi parent dan kemampuan menambah file. |
 | GD-03 | Sebelumnya hanya marker file privat. Pemetaan menyimpan ID Drive ketiga folder, ID root akun, `permissionId` akun, serta appId `alco-creative-system`, di pengaturan safeStorage yang ada. Folder produk dan Backups ditandai dengan `properties.alcoAppId` dan `properties.alcoDirectory`; folder induk tetap netral. |
-| GD-04 | Sebelumnya tanpa resolusi folder. Restart menggunakan pemetaan persisten dan memvalidasi ulang. Setelah disconnect, masuk ulang atau pada perangkat baru, tetapkan kembali ID yang sama. Binding ulang terhadap folder bertanda benar tidak menulis ulang metadata. Kandidat ambigu, folder dipindah, atau folder tersembunyi oleh scope menghentikan operasi baru. |
+| GD-04 | Picker mengembalikan ID tanpa input manual. ACS menyimpan reservasi folder sebelum pembuatan dan memakai kembali ID itu setelah retry atau restart. Pengikatan memvalidasi ulang akun, parent, metadata dan kandidat yang terlihat. Hasil ambigu menghentikan operasi. |
 | GD-05 | Sebelumnya listing menggunakan marker privat tanpa parent. Upload, daftar dan unduh baru memeriksa parent dan metadata ACS. Restore memverifikasi checksum Drive serta appId, versi, autentikasi, dan integritas dari berkas. |
-| GD-06 | Scope tetap `drive.file`. Mengetahui ID, memberi akses kepada akun Google, atau memakai proyek Cloud bersama tidak membuktikan ACS mendapat akses. Ketiga folder harus terlihat dan berstatus `isAppAuthorized` untuk ACS. Picker belum terintegrasi, sehingga folder yang belum diberi akses untuk client ACS menjadi blocker. |
+| GD-06 | Picker Desktop native memakai browser sistem, OAuth Desktop, PKCE, state, dan scope tunggal `drive.file`. Pemilihan induk saja belum membuktikan akses pada subfolder yang sudah ada. Ketiga folder harus dapat diverifikasi untuk client ACS. |
 | GD-07 | **Lihat Backup Lama** membaca backup ACS bertanda lama di root secara terpisah, tanpa folder baru. Backup lama yang pernah dipindahkan dapat diunduh di Drive lalu dibuka lewat **Pilih Berkas Pemulihan**. Antrean lama memeriksa dulu apakah ID sudah tersimpan di root. Jika berkas belum ada, antrean hanya boleh ditulis ke folder ACS, dengan ID semula. |
-| GD-08 | ACS tidak membuat, memindahkan, atau menghapus folder. Pengikatan eksplisit hanya dapat menambahkan dua atribut pada folder produk ACS dan Backups yang terpilih. Backup versi lain, folder induk dan folder produk lain tidak diedit. Retensi otomatis tetap nonaktif. |
+| GD-08 | ACS membuat subfolder produk dan Backups yang belum ada setelah induk terverifikasi dan pengguna mengonfirmasi hasil pemeriksaan di My Drive. ACS tidak membuat atau mengedit induk bersama, dan tidak memindahkan atau menghapus backup lama. |
 | GD-09 | Akun Drive tetap opsional. Disconnect menghapus pengaturan akun/ikatan lokal tanpa menghapus backup cloud atau data bisnis. Token, lisensi dan Gemini API key tidak diekspor. |
-| GD-10 | Dua namespace produk, izin, ID tetap lintas sesi, duplikasi terlihat, akses file lama, verifikasi checksum dan isolasi unduhan diuji dengan respons Drive tiruan. Pengujian dua produk dengan akun Google live dan perangkat/profil baru tetap menjadi gerbang rilis. |
+| GD-10 | OAuth/Picker tiruan dan dua namespace simulasi menguji validasi akun, konflik, isolasi serta pemakaian kembali reservasi. Uji grant induk bersama dengan dua produk nyata dan profil baru masih terbuka. |
 
 ## Audit cakupan dan risiko
 
@@ -58,12 +58,12 @@ Lihat [Panduan konfigurasi dan uji live OAuth Desktop](ACS_GOOGLE_DRIVE_OAUTH_SE
 
 | Status | Bukti |
 | --- | --- |
-| PASS | Suite Node 24/24, termasuk 29 pemeriksaan lisensi dalam suite lisensi. Mencakup pengikatan direktori, isolasi dua namespace, pembacaan backup legacy, penggunaan ulang ID antrean lama, dan regresi enkripsi, restore, rollback serta pemulihan offline. |
-| PASS | Google OAuth dan Drive dengan respons tiruan. Scope dan PKCE, refresh token, retry manual dan otomatis, pemulihan antrean setelah restart, ID stabil, pemeriksaan checksum remote, serta ekspor lokal saat koneksi Drive tertahan. |
+| PASS | Suite Node 27/27, termasuk 29 pemeriksaan lisensi dalam suite lisensi. Mencakup pengikatan direktori, isolasi dua namespace, pembacaan backup legacy, penggunaan ulang ID antrean lama, dan regresi enkripsi, restore, rollback serta pemulihan offline. |
+| PASS | Google OAuth dan Drive dengan respons tiruan. Scope, PKCE, state, callback Native Picker, pembuatan dengan reservasi persisten, konflik 409, refresh token, retry manual dan otomatis, pemulihan antrean setelah restart, ID stabil, pemeriksaan checksum remote, serta ekspor lokal saat koneksi Drive tertahan. |
 | PASS | Electron 44.1.1 pada Windows mengenkripsi fixture dengan safeStorage dan mendekripsinya setelah proses Electron dimulai ulang. |
 | PASS | Harness Electron 44.1.1 pada profil sintetis: `seed`, `verify`, `restart`. Chromium Local Storage lintas origin, preload dan IPC asli, backup/list/restore dengan Drive tiruan, kunci salah, pembatalan, rollback akibat gagal baca ulang, dan persistensi setelah proses baru. Runtime diagnostik memakai GPU dalam proses dan sandbox renderer dinonaktifkan khusus fixture. |
 | FAIL | Mode sandbox normal pada host pengujian: Chromium renderer `launch-failed`, exit code 49 sebelum seed. Mode aplikasi tetap memakai konfigurasi keamanan semula. |
-| NOT RUN | Penerimaan GD-10 pada dua produk dengan akun Drive live, grant nyata folder induk lintas OAuth client, perangkat fisik kedua, dialog interaktif dan upgrade installer. OAuth client Desktop belum dikonfigurasi di lingkungan uji dan Picker belum disediakan ACS. |
+| NOT RUN | Penerimaan GD-10 pada dua produk dengan akun Drive live, grant nyata folder induk lintas OAuth client, perangkat fisik kedua, dialog interaktif dan upgrade installer. OAuth client Desktop belum dikonfigurasi di lingkungan uji. Native Picker dan grant lintas client belum diuji live. |
 
 Renderer migrasi sekarang memuat `about:blank` sebelum mengaktifkan perintah DevTools. Inisialisasi DevTools dan pembacaan masing-masing origin memiliki batas waktu. Jika gagal, startup mencatat kegagalan migrasi dan tetap membuka aplikasi dengan sumber lama utuh.
 
