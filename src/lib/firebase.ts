@@ -1,6 +1,7 @@
 // Custom local-first Firebase configuration
 // Completely independent of Firebase cloud servers, using localStorage for 100% local operation
 import { toast } from "sonner";
+import { acceptForgeResult, compareForgeOffer, type ForgeCompletion } from "./forgeHandoff";
 
 // --- TYPES & INTERFACES ---
 export interface User {
@@ -386,6 +387,23 @@ export async function setDoc(docRef: DocumentReference, data: any, options?: { m
 
 export function updateDoc(docRef: DocumentReference, data: any) {
   return setDoc(docRef, data, { merge: true });
+}
+
+export async function saveForgeResult(projectId: string, completion: ForgeCompletion, expected: unknown,
+  expectedConflicts: ReturnType<typeof compareForgeOffer>) {
+  if (!projectId || projectId.includes("/")) throw new Error("ID proyek ACS tidak valid.");
+  const path = "projects/" + projectId;
+  const verified = await mutateDatabase(dbState => {
+    const project = dbState[path];
+    if (!project) throw new Error("Proyek ACS sudah tidak tersedia.");
+    if (JSON.stringify(compareForgeOffer(project, completion)) !== JSON.stringify(expectedConflicts)) {
+      throw new Error("Strategi berubah setelah preview. Buka kembali completion.");
+    }
+    const result = acceptForgeResult(project, completion, expected);
+    dbState[path] = result;
+    return result;
+  });
+  triggerSnapshot(path, verified);
 }
 
 export async function deleteDoc(docRef: DocumentReference) {

@@ -26,7 +26,7 @@ async function renderer(localStorage, sessionStorage, acsStorage) {
   const errors = [];
   vm.runInNewContext(outputText, {
     exports, localStorage, sessionStorage, window: { acsStorage }, crypto: webcrypto,
-    require: () => ({ toast: { error: (...args) => errors.push(args) } }),
+    require: name => name === './forgeHandoff' ? require('../src/lib/forgeHandoff.ts') : ({ toast: { error: (...args) => errors.push(args) } }),
   });
   return { api: exports, errors };
 }
@@ -90,4 +90,36 @@ test('portable backup verifies checksum and version while accepting legacy JSON'
   backup._acsBackup.backupFormatVersion++;
   await assert.rejects(exports.parseProjectBackup(JSON.stringify(backup)), /Versi/);
   await assert.rejects(exports.parseProjectBackup('broken'));
+});
+
+test('APF completion saves a separate result, survives reopening and rejects a missing target', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'acs-forge-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const core = require('../src/lib/forgeHandoff.ts');
+  const api = (await renderer(memoryStorage(), memoryStorage(), createProjectStorage(dir))).api;
+  const ref = api.doc(api.db, 'projects', 'ACS:01');
+  const active = { name: 'Proyek', offerData: { selectedOption: { pricing_strategy: 'IDR 79000' } },
+    angleData: { index: 1 }, campaign: { id: 'campaign' } };
+  await api.setDoc(ref, active);
+  const envelope = { type: 'alco.forge-to-creative', version: '1.0.0',
+    handoffId: '11111111-1111-4111-8111-111111111111', sourceApp: 'ai.alco.productforge',
+    targetApp: 'com.alco.creative.system', createdAt: '2026-12-08T11:00:00Z',
+    payload: { targetProject: { id: 'ACS:01' }, sourceProject: { id: 'APF:01' },
+      product: { id: 'product', title: 'Panduan', type: 'sop' },
+      readiness: { content: true, cover: false, audioPreview: false, marketingKit: false },
+      offerSnapshot: { priceText: 'IDR 99000' } } };
+  const checksum = require('node:crypto').createHash('sha256').update(JSON.stringify(envelope)).digest('hex');
+  const completion = await core.readForgeCompletion(JSON.stringify({ envelope, checksum }));
+  const conflicts = core.compareForgeOffer(active, completion);
+  assert.deepEqual(conflicts, [{ field: 'priceText', current: 'IDR 79000', proposed: 'IDR 99000' }]);
+  await assert.rejects(api.saveForgeResult('missing', completion, undefined, []), /tidak tersedia/);
+  await assert.rejects(api.saveForgeResult('ACS:01', completion, undefined, []), /Strategi berubah/);
+  await api.saveForgeResult('ACS:01', completion, undefined, conflicts);
+  const reopened = (await renderer(memoryStorage(), memoryStorage(), createProjectStorage(dir))).api;
+  await reopened.saveForgeResult('ACS:01', completion, undefined, conflicts);
+  const saved = JSON.parse(JSON.stringify((await reopened.getDoc(ref)).data()));
+  const { productionHandoffs, ...preserved } = saved;
+  assert.deepEqual(preserved, active);
+  assert.equal(Object.keys(productionHandoffs).length, 1);
+  assert.equal(productionHandoffs[completion.key].receipts[completion.handoffId], checksum);
 });

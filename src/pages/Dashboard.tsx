@@ -29,7 +29,7 @@ import {
   ArrowRight,
   Play
 } from "lucide-react";
-import { auth, db, collection, query, getDocs, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, restoreProjectCopies, getBackupDeviceId, getBusinessValue } from "../lib/firebase";
+import { auth, db, collection, query, getDocs, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, restoreProjectCopies, getDoc, saveForgeResult, getBackupDeviceId, getBusinessValue } from "../lib/firebase";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "../components/ui/button";
 import { useNavigate } from "react-router-dom";
@@ -41,6 +41,7 @@ import { saveUserConfig, getUserConfig } from "../services/aiService";
 import { makeProjectBackup, parseProjectBackup } from "@/lib/projectBackup";
 import { BusinessBackupDialog } from "@/components/BusinessBackupDialog";
 import { normalizeProject } from "@/lib/projectSchema";
+import { compareForgeOffer, exportOfferHandoff, handoffLimit, readForgeCompletion, type ForgeCompletion } from "@/lib/forgeHandoff";
 import { downloadEcosystemBlueprint } from "@/lib/ecosystemBlueprint";
 import { downloadMetaAdsCampaignPack } from "@/lib/metaAdsCampaignPack";
 import { downloadContentEngineBlueprint } from "@/lib/contentEngineBlueprint";
@@ -219,6 +220,79 @@ export default function Dashboard() {
 
   const [pendingImport, setPendingImport] = React.useState<any[] | null>(null);
   const [restoring, setRestoring] = React.useState(false);
+
+  const completionFileRef = React.useRef<HTMLInputElement>(null);
+  const [completion, setCompletion] = React.useState<ForgeCompletion | null>(null);
+  const [completionTarget, setCompletionTarget] = React.useState("");
+  const [completionProject, setCompletionProject] = React.useState<any>(null);
+  const [savingCompletion, setSavingCompletion] = React.useState(false);
+  const [loadingCompletionTarget, setLoadingCompletionTarget] = React.useState(false);
+  const completionLookup = React.useRef(0);
+
+  async function selectCompletionTarget(id: string) {
+    const lookup = ++completionLookup.current;
+    setCompletionTarget(id);
+    setCompletionProject(null);
+    setLoadingCompletionTarget(!!id);
+    try {
+      if (!id || id.includes("/")) return;
+      const snapshot = await getDoc(doc(db, "projects", id));
+      if (completionLookup.current === lookup && snapshot.exists()) setCompletionProject(snapshot.data());
+    } catch (error) {
+      if (completionLookup.current === lookup) toast.error(error instanceof Error ? error.message : "Proyek ACS gagal dibaca.");
+    } finally {
+      if (completionLookup.current === lookup) setLoadingCompletionTarget(false);
+    }
+  }
+
+  async function importCompletion(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      if (file.size > handoffLimit) throw new Error("Handoff melebihi batas 10 MiB.");
+      const result = await readForgeCompletion(await file.text());
+      setCompletion(result);
+      await selectCompletionTarget(result.targetProjectId);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Completion gagal dibaca.");
+    }
+  }
+
+  async function confirmCompletion() {
+    if (!completion || !completionProject || !completionTarget || savingCompletion) return;
+    setSavingCompletion(true);
+    try {
+      await saveForgeResult(completionTarget, completion, completionProject.productionHandoffs?.[completion.key],
+        compareForgeOffer(completionProject, completion));
+      const saved = await getDoc(doc(db, "projects", completionTarget));
+      const result = saved.data()?.productionHandoffs?.[completion.key];
+      if (result?.receipts?.[completion.handoffId] !== completion.checksum) {
+        throw new Error("Hasil belum dapat diverifikasi. Buka kembali completion untuk memeriksa status.");
+      }
+      setCompletion(null);
+      navigate(`/wizard/${encodeURIComponent(completionTarget)}?mode=ads`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Hasil produksi gagal disimpan.");
+    } finally {
+      setSavingCompletion(false);
+    }
+  }
+
+  async function downloadOffer(project: unknown) {
+    try {
+      const raw = await exportOfferHandoff(project);
+      const href = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+      const anchor = document.createElement("a");
+      anchor.href = href;
+      anchor.download = "alco-offer-to-forge.json";
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(href), 1000);
+      setActiveMenuProjectId(null);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Offer tidak dapat diekspor.");
+    }
+  }
 
   const previewProjectImport = async (raw: string) => {
     const projects = await parseProjectBackup(raw);
@@ -656,6 +730,43 @@ export default function Dashboard() {
         </DialogContent>
       </Dialog>
 
+      <input type="file" accept=".json,application/json" ref={completionFileRef} className="hidden" onChange={importCompletion} />
+      <Dialog open={completion !== null} onOpenChange={open => {
+        if (!open && !savingCompletion) { completionLookup.current++; setCompletion(null); }
+      }}>
+        <DialogContent showCloseButton={false}>
+          <DialogTitle>Review Hasil Product Forge</DialogTitle>
+          <DialogDescription>{completion?.product.title} · {completion?.product.type} · {completion?.product.id}</DialogDescription>
+          {completion && <div className="space-y-2 text-sm">
+            <p>Proyek ACS asal: {completion.targetProjectId || "Tidak disertakan"}</p>
+            <p>Proyek Product Forge: {completion.sourceProjectId}</p>
+            <p>Konten: {completion.readiness.content ? "Ada" : "Belum tersedia"} · Cover: {completion.readiness.cover ? "Ada" : "Belum tersedia"} · Audio: {completion.readiness.audioPreview ? "Ada" : "Belum tersedia"} · Marketing kit: {completion.readiness.marketingKit ? "Ada" : "Belum tersedia"}</p>
+            {loadingCompletionTarget && <p>Memeriksa proyek ACS...</p>}
+            {!loadingCompletionTarget && completionTarget === completion.targetProjectId && !completionProject &&
+              <p role="alert">Proyek sumber tidak ditemukan. Pilih proyek tujuan secara eksplisit.</p>}
+            <label className="block">Proyek tujuan
+              <select disabled={savingCompletion} className="ml-2 rounded border bg-background p-1"
+                value={completionTarget} onChange={event => void selectCompletionTarget(event.target.value)}>
+                <option value="">Pilih proyek</option>
+                {completionTarget && !projects.some(project => project.id === completionTarget) &&
+                  <option value={completionTarget}>{completionTarget}</option>}
+                {projects.map(project => <option key={project.id} value={project.id}>{project.name} ({project.id})</option>)}
+              </select>
+            </label>
+            {completionProject && compareForgeOffer(completionProject, completion).map(conflict =>
+              <p key={conflict.field}>{conflict.field}: ACS {conflict.current || "kosong"} · APF {conflict.proposed}</p>)}
+            <p>Hasil disimpan di proyek tujuan. Strategi dan kampanye aktif tetap tersedia.</p>
+          </div>}
+          <DialogFooter>
+            <Button variant="outline" disabled={savingCompletion} onClick={() => {
+              completionLookup.current++; setCompletion(null);
+            }}>Batal</Button>
+            <Button disabled={!completionProject || loadingCompletionTarget || savingCompletion}
+              onClick={confirmCompletion}>{savingCompletion ? "Memverifikasi..." : "Simpan dan buka Ads"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Main Header with Primary CTA */}
       <header className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-border/50 pb-5">
         <div className="space-y-1 text-left">
@@ -673,6 +784,7 @@ export default function Dashboard() {
 
         {/* Primary CTA + Secondary Import */}
         <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto shrink-0">
+          <Button variant="outline" onClick={() => completionFileRef.current?.click()}>Impor Hasil APF</Button>
           <BusinessBackupDialog projects={projects} onExportProject={writeProjectBackup} onImportProject={previewProjectImport} />
           <Button 
             variant="outline"
@@ -990,6 +1102,8 @@ export default function Dashboard() {
                                   <FileDown className="w-3.5 h-3.5 text-emerald-500" />
                                   <span>Unduh Blueprint Ekosistem (.JSON)</span>
                                 </button>
+                                <button type="button" onClick={() => void downloadOffer(project)}
+                                  className="w-full px-3 py-2 text-xs text-left hover:bg-secondary rounded-xl">Unduh Offer APF (.JSON)</button>
 
                                 <button
                                   type="button"
