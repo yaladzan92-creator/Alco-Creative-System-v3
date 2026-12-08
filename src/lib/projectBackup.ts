@@ -2,13 +2,31 @@ const appId = "com.alco.creative.system";
 const schemaVersion = 1;
 const backupFormatVersion = 1;
 
+function stripLocalCredentials(value: any): any {
+  const secret = /^(?:.*(?:password|passphrase|apikey|tokens?|clientsecret|privatekey|licensekey|recoverykey|credentials?|authorization|secret|encryptionkey|accesskey)|license)$/;
+  if (Array.isArray(value)) return value.map(stripLocalCredentials);
+  if (typeof value === "string" && /^https?:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      if (url.username || url.password || [...url.searchParams.keys()].some(key =>
+        secret.test(key.toLowerCase().replace(/[^a-z]/g, "")) || /^(?:(?:key|sig|signature)$|x-(?:amz|goog)-)/i.test(key))) return "";
+    } catch {}
+  }
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !["__proto__", "constructor", "prototype"].includes(key) &&
+      !secret.test(key.toLowerCase().replace(/[^a-z]/g, "")))
+    .map(([key, item]) => [key, stripLocalCredentials(item)]));
+}
+
 async function checksum(project: unknown) {
   const raw = new TextEncoder().encode(JSON.stringify(project));
   const digest = await crypto.subtle.digest("SHA-256", raw);
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export async function makeProjectBackup({ _acsBackup, ...project }: Record<string, any>, deviceId: string) {
+export async function makeProjectBackup({ _acsBackup, ...source }: Record<string, any>, deviceId: string) {
+  const project = stripLocalCredentials(source);
   return {
     ...project,
     _acsBackup: {

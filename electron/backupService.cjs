@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const {
   maxBackupBytes, newRecoveryKey, recoveryKey, sha256, fingerprint, projectBusinessRecords,
-  assertNonempty, encryptBackup, createRestore
+  assertNonempty, encryptBackup, makeLocalBackup, backupKind, stripLocalSecrets, createRestore
 } = require('./businessBackup.cjs');
 
 function createQueue() {
@@ -16,12 +16,14 @@ function createQueue() {
   };
 }
 
-function createBackupService({ storage, directory, safeStorage, drive, dialogs, debounceMs = 30_000, retryMs = 15_000,
+function createBackupService({ storage, directory, safeStorage, drive, dialogs, localDirectory, googleDriveEnabled = true,
+  debounceMs = 30_000, retryMs = 15_000,
   verifyMs = 15 * 60_000 }) {
   const settingsFile = path.join(directory, 'drive-settings.enc');
   const pendingFile = path.join(directory, 'drive-pending.acsb');
   const deviceFile = path.join(directory, 'backup-device-id');
   const restore = createRestore(storage);
+  let selectedArchive;
   let settings = {};
   let verifiedLast;
   let verifiedUntil = 0;
@@ -106,7 +108,12 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
     return encryptBackup(projectBusinessRecords(await storage.read()), key, await deviceId());
   }
 
+  function requireDrive() {
+    if (!googleDriveEnabled) throw new Error('Google Drive dinonaktifkan pada rilis ini.');
+  }
+
   function mustBeConnected() {
+    requireDrive();
     if (loadError) throw new Error(loadError);
     if (!settings.refresh) throw new Error('Sambungkan akun Google Drive terlebih dahulu.');
     return settings.refresh;
@@ -183,7 +190,7 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
   }
 
   function schedule(delay = debounceMs) {
-    if (stopped || !settings.autoKey || !settings.refresh || !settings.driveDirectory || !drive.configured) return;
+    if (!googleDriveEnabled || stopped || !settings.autoKey || !settings.refresh || !settings.driveDirectory || !drive.configured) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       void enqueue(async () => {
@@ -203,6 +210,7 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
   }
 
   const initialize = () => enqueue(async () => {
+    if (!googleDriveEnabled) return;
     try {
       const bytes = await fs.readFile(settingsFile);
       if (!secureAvailable()) throw new Error();
@@ -221,13 +229,15 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
     },
     stop() { stopped = true; clearTimeout(timer); },
     status() {
-      return { configured: drive.configured, secure: secureAvailable(), connected: Boolean(settings.refresh),
+      if (!googleDriveEnabled) return { googleDriveEnabled: false };
+      return { googleDriveEnabled: true, configured: drive.configured, secure: secureAvailable(), connected: Boolean(settings.refresh),
         automatic: Boolean(settings.autoKey && settings.driveDirectory), directoryConfigured: Boolean(settings.driveDirectory),
         lastAt: isLastVerified() ? settings.last.completedAt : undefined,
         lastUnconfirmed: Boolean(settings.last) && !isLastVerified(), error: loadError || errorMessage };
     },
     newKey: newRecoveryKey,
     connect: () => enqueue(async () => {
+      requireDrive();
       if (settings.refresh) throw new Error('Putuskan akun Drive yang aktif sebelum menyambungkan akun lain.');
       if (!secureAvailable()) throw new Error('Penyimpanan aman sistem operasi belum tersedia.');
       const refresh = await drive.authorize();
@@ -235,6 +245,7 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
       errorMessage = loadError = undefined;
     }),
     disconnect: () => enqueue(async () => {
+      requireDrive();
       clearTimeout(timer);
       await fs.rm(settingsFile, { force: true });
       settings = {};
@@ -265,6 +276,7 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
       return { needsCreation: !plan.backupId };
     }),
     confirmDirectory: allowCreate => enqueue(async () => {
+      requireDrive();
       const selection = folderSelection;
       if (!selection || selection.expires <= Date.now()) throw new Error('Pilih ulang folder induk Drive.');
       const { plan, accountId, refresh } = selection;
@@ -314,8 +326,9 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
       retries = 0;
       schedule();
     }),
-    cancelDirectory: () => enqueue(async () => { folderSelection = undefined; }),
+    cancelDirectory: () => enqueue(async () => { requireDrive(); folderSelection = undefined; }),
     bindDirectory: id => enqueue(async () => {
+      requireDrive();
       if (settings.directoryProvision) throw new Error('Lanjutkan pengaturan folder melalui Google Picker.');
       const folderId = typeof id === 'string' ? id.trim() : '';
       if (settings.upload?.mapping && settings.upload.mapping.backupId !== folderId) {
@@ -356,7 +369,25 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
       await handle.close();
       return true;
     }),
+    locationStatus: () => local(() => localDirectory.inspect()),
+    recreateLocation: () => local(() => localDirectory.recreate()),
+    openLocation: () => local(() => localDirectory.open()),
+    exportLocal: () => local(async () => {
+      const raw = makeLocalBackup(projectBusinessRecords(await storage.read(), true), await deviceId());
+      return localDirectory.save('business', raw);
+    }),
+    exportProject: raw => local(async () => {
+      if (backupKind(raw) !== 'project') throw new Error('Berkas proyek ACS tidak valid.');
+      const { _acsBackup: header, ...data } = JSON.parse(raw);
+      if (typeof data.name !== 'string' || !data.name.trim() ||
+          header?.appId !== 'com.alco.creative.system' || header.schemaVersion !== 1 || header.backupFormatVersion !== 1 ||
+          header.checksum !== sha256(JSON.stringify(data)) || JSON.stringify(stripLocalSecrets(data)) !== JSON.stringify(data)) {
+        throw new Error('Metadata, checksum, atau isi backup proyek tidak valid.');
+      }
+      return localDirectory.save('project', raw);
+    }),
     backupDrive: key => enqueue(async () => {
+      requireDrive();
       try {
         const selectedKey = key || settings.autoKey;
         try { await uploadBackup(selectedKey, false); }
@@ -371,20 +402,39 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
       }
       catch (error) { verifiedLast = undefined; errorMessage = error.message; if (error.retryable) schedule(retryMs); throw error; }
     }),
-    listDrive: legacy => enqueue(() => drive.list(mustBeConnected(), legacy === true ? undefined : mustHaveDirectory())),
+    listDrive: legacy => enqueue(() => {
+      const refresh = mustBeConnected();
+      return drive.list(refresh, legacy === true ? undefined : mustHaveDirectory());
+    }),
     previewFile: key => local(async () => {
       restore.cancel();
-      recoveryKey(key);
+      selectedArchive = undefined;
       const file = await dialogs.open();
-      return file ? restore.preview(await readBackupFile(file), key) : null;
+      if (!file) return null;
+      const raw = await readBackupFile(file);
+      const kind = backupKind(raw);
+      if (kind === 'project') return { kind, raw };
+      if (kind === 'encrypted' && key === undefined) {
+        selectedArchive = { raw, expires: Date.now() + 5 * 60_000 };
+        return { kind };
+      }
+      return restore.preview(raw, key);
+    }),
+    unlockFile: key => local(async () => {
+      restore.cancel();
+      if (!selectedArchive || selectedArchive.expires <= Date.now()) throw new Error('Pilih ulang backup terenkripsi ACS.');
+      const preview = await restore.preview(selectedArchive.raw, key);
+      selectedArchive = undefined;
+      return preview;
     }),
     previewDrive: (id, key, legacy) => enqueue(async () => {
+      const refresh = mustBeConnected();
       await local(() => restore.cancel());
       recoveryKey(key);
-      const raw = await drive.download(mustBeConnected(), id, legacy === true ? undefined : mustHaveDirectory());
+      const raw = await drive.download(refresh, id, legacy === true ? undefined : mustHaveDirectory());
       return local(() => restore.preview(raw, key));
     }),
-    cancelRestore: () => local(() => restore.cancel()),
+    cancelRestore: () => local(() => { selectedArchive = undefined; restore.cancel(); }),
     restore: id => local(async () => { await restore.apply(id); schedule(); })
   };
 }

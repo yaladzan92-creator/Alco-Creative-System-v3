@@ -220,14 +220,19 @@ export default function Dashboard() {
   const [pendingImport, setPendingImport] = React.useState<any[] | null>(null);
   const [restoring, setRestoring] = React.useState(false);
 
+  const previewProjectImport = async (raw: string) => {
+    const projects = await parseProjectBackup(raw);
+    setPendingImport(projects.map(normalizeProject));
+  };
+
   const handleImportProjectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
 
     try {
-      const projects = await parseProjectBackup(await file.text());
-      setPendingImport(projects.map(normalizeProject));
+      if (file.size > 128 * 1024 * 1024) throw new Error("Ukuran backup proyek melebihi batas 128 MiB.");
+      await previewProjectImport(await file.text());
     } catch (error) {
       toast.error("Impor dibatalkan.", { description: error instanceof Error ? error.message : "Berkas tidak dapat dibaca." });
     }
@@ -285,23 +290,28 @@ export default function Dashboard() {
     }
   };
 
+  const writeProjectBackup = async (project: any) => {
+    const backup = await makeProjectBackup(project, await getBackupDeviceId());
+    if (window.acsBusinessBackup) return window.acsBusinessBackup.exportProject(JSON.stringify(backup));
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
+    const downloadAnchor = document.createElement("a");
+    downloadAnchor.href = url;
+    downloadAnchor.download = `${project.name.toLowerCase().replace(/\s+/g, "_")}_backup.json`;
+    document.body.appendChild(downloadAnchor);
+    downloadAnchor.click();
+    downloadAnchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    toast.info("Unduhan backup dimulai. Periksa berkas di folder unduhan.");
+  };
+
   const handleExportProject = async (project: any, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     setActiveMenuProjectId(null);
     try {
-      const backup = await makeProjectBackup(project, await getBackupDeviceId());
-      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" }));
-      const downloadAnchor = document.createElement("a");
-      downloadAnchor.href = url;
-      downloadAnchor.download = `${project.name.toLowerCase().replace(/\s+/g, "_")}_backup.json`;
-      document.body.appendChild(downloadAnchor);
-      downloadAnchor.click();
-      downloadAnchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      toast.info("Unduhan backup dimulai. Periksa berkas di folder unduhan.");
+      const saved = await writeProjectBackup(project);
+      if (saved) toast.success("Backup proyek tersimpan.", { description: saved });
     } catch (err) {
-      console.error(err);
-      toast.error("Gagal membuat backup proyek.");
+      toast.error("Gagal membuat backup proyek.", { description: err instanceof Error ? err.message : undefined });
     }
   };
 
@@ -663,7 +673,7 @@ export default function Dashboard() {
 
         {/* Primary CTA + Secondary Import */}
         <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto shrink-0">
-          <BusinessBackupDialog />
+          <BusinessBackupDialog projects={projects} onExportProject={writeProjectBackup} onImportProject={previewProjectImport} />
           <Button 
             variant="outline"
             onClick={() => fileInputRef.current?.click()}

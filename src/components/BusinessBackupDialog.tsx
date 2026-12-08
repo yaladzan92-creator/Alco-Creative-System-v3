@@ -4,6 +4,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 import { Input } from "@/components/ui/input";
 
 interface BackupStatus {
+  googleDriveEnabled: boolean;
   configured: boolean;
   secure: boolean;
   connected: boolean;
@@ -12,6 +13,11 @@ interface BackupStatus {
   lastAt?: string;
   lastUnconfirmed?: boolean;
   error?: string;
+}
+
+interface BackupLocation {
+  location: string;
+  state: "first" | "ready" | "missing" | "inaccessible";
 }
 
 interface DriveBackup {
@@ -29,6 +35,11 @@ interface RestorePreview {
 
 interface BackupBridge {
   status(): Promise<BackupStatus>;
+  locationStatus(): Promise<BackupLocation>;
+  openLocation(): Promise<void>;
+  recreateLocation(): Promise<string>;
+  exportLocal(): Promise<string>;
+  exportProject(raw: string): Promise<string>;
   newKey(): Promise<string>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
@@ -39,7 +50,8 @@ interface BackupBridge {
   exportFile(key: string): Promise<boolean>;
   backupDrive(key?: string): Promise<{ completedAt: string }>;
   listDrive(legacy?: boolean): Promise<DriveBackup[]>;
-  previewFile(key: string): Promise<RestorePreview | null>;
+  previewFile(): Promise<RestorePreview | { kind: "project"; raw: string } | { kind: "encrypted" } | null>;
+  unlockFile(key: string): Promise<RestorePreview>;
   previewDrive(id: string, key: string, legacy?: boolean): Promise<RestorePreview>;
   cancelRestore(): Promise<void>;
   restore(id: string): Promise<void>;
@@ -49,7 +61,13 @@ declare global {
   interface Window { acsBusinessBackup?: BackupBridge }
 }
 
-export function BusinessBackupDialog() {
+interface BackupDialogProps {
+  projects: { id: string; name: string }[];
+  onExportProject: (project: { id: string; name: string }) => Promise<string | undefined>;
+  onImportProject: (raw: string) => Promise<void>;
+}
+
+export function BusinessBackupDialog({ projects, onExportProject, onImportProject }: BackupDialogProps) {
   const bridge = window.acsBusinessBackup;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -57,6 +75,10 @@ export function BusinessBackupDialog() {
   const [key, setKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [status, setStatus] = useState<BackupStatus>();
+  const [location, setLocation] = useState<BackupLocation>();
+  const [confirmRecreate, setConfirmRecreate] = useState(false);
+  const [projectId, setProjectId] = useState("");
+  const [encrypted, setEncrypted] = useState(false);
   const [driveFiles, setDriveFiles] = useState<DriveBackup[]>([]);
   const [folderPlan, setFolderPlan] = useState<{ needsCreation: boolean } | null>(null);
   const [checkedMyDrive, setCheckedMyDrive] = useState(false);
@@ -69,7 +91,10 @@ export function BusinessBackupDialog() {
 
   useEffect(() => {
     if (!open || !bridge) return;
-    const refresh = () => { void bridge.status().then(setStatus).catch(() => {}); };
+    const refresh = () => {
+      void bridge.status().then(setStatus).catch(() => {});
+      void bridge.locationStatus().then(setLocation).catch(() => setLocation(undefined));
+    };
     refresh();
     const timer = window.setInterval(refresh, 3_000);
     return () => window.clearInterval(timer);
@@ -77,6 +102,8 @@ export function BusinessBackupDialog() {
 
   if (!bridge) return null;
   const hasKey = key.trim().length > 0;
+  const project = projects.find(item => item.id === projectId) ?? projects[0];
+  const locationBlocked = !location || location.state === "missing" || location.state === "inaccessible";
 
   async function loadFiles(legacy: boolean) {
     setDriveFiles([]);
@@ -103,6 +130,7 @@ export function BusinessBackupDialog() {
       setFailure(error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': Error: /, "") :
         "Operasi backup gagal.");
     } finally {
+      await bridge!.locationStatus().then(setLocation).catch(() => setLocation(undefined));
       setBusy(false);
       setDismissible(false);
     }
@@ -111,8 +139,10 @@ export function BusinessBackupDialog() {
   function close() {
     if (busy && !dismissible) return;
     if (restored) { window.location.reload(); return; }
-    if (preview) void bridge!.cancelRestore().catch(() => {});
+    if (preview || encrypted) void bridge!.cancelRestore().catch(() => {});
     setPreview(null);
+    setEncrypted(false);
+    setConfirmRecreate(false);
     setOpen(false);
     setKey("");
     setShowKey(false);
@@ -129,8 +159,9 @@ export function BusinessBackupDialog() {
         <DialogContent showCloseButton={false} className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
           <DialogTitle>Backup & Pulihkan Data Bisnis</DialogTitle>
           <DialogDescription>
-            Simpan backup terenkripsi ke berkas lokal atau Google Drive. Simpan kunci pemulihan secara terpisah untuk membuka backup di perangkat lain.
+            Backup baru tidak terenkripsi. Checksum mendeteksi kerusakan dan tidak mengautentikasi perubahan yang disengaja.
           </DialogDescription>
+          <p className="text-sm font-semibold">Jangan hapus folder backup. Menghapus folder ini dapat menyebabkan kehilangan cadangan data Anda.</p>
 
           {restored ? (
             <p role="status">Pemulihan berhasil diverifikasi. Muat ulang untuk membuka data yang dipulihkan.</p>
@@ -153,31 +184,71 @@ export function BusinessBackupDialog() {
             </div>
           ) : (
             <div className="space-y-4">
-              <fieldset disabled={busy} className="space-y-2">
+              {(encrypted || status?.googleDriveEnabled) && <fieldset disabled={busy} className="space-y-2">
                 <label htmlFor="acs-recovery-key" className="text-sm font-semibold">Kunci pemulihan</label>
                 <Input id="acs-recovery-key" type={showKey ? "text" : "password"} autoComplete="off"
                   spellCheck={false} value={key} onChange={event => setKey(event.target.value)} />
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" onClick={() => setShowKey(value => !value)}>{showKey ? "Sembunyikan" : "Tampilkan"} Kunci</Button>
-                  <Button size="sm" variant="outline" disabled={hasKey} onClick={() => void run(async () => {
+                  {encrypted && <Button size="sm" disabled={!hasKey} onClick={() => void run(async () => {
+                    setPreview(await bridge.unlockFile(key));
+                    setEncrypted(false);
+                    setKey("");
+                  })}>Buka Backup Lama</Button>}
+                  {status?.googleDriveEnabled && <Button size="sm" variant="outline" disabled={hasKey} onClick={() => void run(async () => {
                     setKey(await bridge.newKey());
                     setShowKey(true);
                     setNotice("Salin kunci ini ke tempat aman sebelum membuat backup. Kunci lama tetap diperlukan untuk backup lama.");
-                  })}>Buat Kunci Baru</Button>
+                  })}>Buat Kunci Baru</Button>}
                 </div>
-              </fieldset>
+              </fieldset>}
               <fieldset disabled={busy} className="space-y-2 border-t pt-3">
                 <legend className="text-sm font-semibold">Berkas lokal</legend>
+                {location && <p className="break-all text-sm">{location.location}</p>}
+                {location?.state === "first" && <p className="text-sm">Folder akan dibuat saat pertama kali digunakan.</p>}
+                {location?.state === "inaccessible" && <p role="alert">Lokasi backup tidak dapat diakses. Periksa izin atau kondisi penyimpanan.</p>}
+                {location?.state === "missing" && <div className="space-y-2">
+                  <p role="alert">Folder backup sebelumnya hilang. Membuat ulang folder tidak memulihkan file lama.</p>
+                  {confirmRecreate ? <div className="flex gap-2">
+                    <Button variant="outline" onClick={() => setConfirmRecreate(false)}>Batal</Button>
+                    <Button onClick={() => void run(async () => {
+                      await bridge.recreateLocation();
+                      setConfirmRecreate(false);
+                      setNotice("Folder backup dibuat ulang.");
+                    })}>Konfirmasi Buat Ulang</Button>
+                  </div> : <Button variant="outline" onClick={() => setConfirmRecreate(true)}>Buat Ulang Folder</Button>}
+                </div>}
+                {project && <label className="block text-sm">
+                  <span className="sr-only">Proyek yang dicadangkan</span>
+                  <select className="w-full rounded border bg-background p-2" value={project.id}
+                    onChange={event => setProjectId(event.target.value)}>
+                    {projects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>}
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" disabled={!hasKey} onClick={() => void run(async () => {
-                    if (await bridge.exportFile(key)) setNotice("Berkas backup berhasil disimpan dan diverifikasi.");
-                  })}>Simpan Backup</Button>
-                  <Button variant="outline" disabled={!hasKey} onClick={() => void run(async () => {
-                    setPreview(await bridge.previewFile(key));
-                  })}>Pilih Berkas Pemulihan</Button>
+                  <Button variant="outline" disabled={locationBlocked} onClick={() => void run(() => bridge.openLocation())}>Buka Lokasi Backup</Button>
+                  <Button variant="outline" disabled={!project || locationBlocked} onClick={() => void run(async () => {
+                    if (project) setNotice("Backup proyek tersimpan di " + await onExportProject(project));
+                  })}>Backup Proyek</Button>
+                  <Button variant="outline" disabled={locationBlocked} onClick={() => void run(async () => {
+                    setNotice("Backup keseluruhan tersimpan di " + await bridge.exportLocal());
+                  })}>Backup Keseluruhan</Button>
+                  <Button variant="outline" onClick={() => void run(async () => {
+                    setEncrypted(false);
+                    setKey("");
+                    const result = await bridge.previewFile();
+                    if (!result) return;
+                    if ("kind" in result) {
+                      if (result.kind === "encrypted") setEncrypted(true);
+                      else {
+                        await onImportProject(result.raw);
+                        setOpen(false);
+                      }
+                    } else setPreview(result);
+                  })}>Pulihkan Backup</Button>
                 </div>
               </fieldset>
-              <fieldset disabled={busy} className="space-y-2 border-t pt-3">
+              {status?.googleDriveEnabled && <fieldset disabled={busy} className="space-y-2 border-t pt-3">
                 <legend className="text-sm font-semibold">Google Drive (opsional)</legend>
                 <p className="text-sm text-muted-foreground">
                   {status?.connected ? "Akun tersambung." : "Akun belum tersambung."}
@@ -252,7 +323,7 @@ export function BusinessBackupDialog() {
                     })}>Tinjau Pemulihan Drive</Button>
                   </div>
                 )}
-              </fieldset>
+              </fieldset>}
             </div>
           )}
           {busy && <p role="status" className="text-sm">Memproses…</p>}

@@ -2,6 +2,27 @@
 
 Baseline pilot Picker `787e01e`. Kontrak [ALCO STORAGE STANDARD V1.1](https://chatgpt.com/library?file_id=libfile_c9b38e16d69481919b006e74fa5c6c3a&account_id=personal).
 
+## Rilis sementara backup lokal
+
+Baseline `07aaa9b`. Keputusan rilis ini menyediakan ekspor proyek JSON dan backup bisnis `.acsb` versi 2 tanpa enkripsi atau Recovery Key. Format bisnis memakai appId `alco-creative-system`, schemaVersion 1, ID perangkat pseudonim, ID backup, waktu UTC dan checksum SHA-256 atas metadata dan proyeksi bisnis. Checksum mendeteksi kerusakan. Pihak yang mengubah isi dapat menghitung ulang checksum, sehingga checksum bukan autentikasi. Rilis ini sengaja menangguhkan Google Drive dan menjaga kompatibilitas baca format bisnis terenkripsi versi 1. Standar induk tidak berubah.
+
+Lokasi backup desktop berasal dari Documents yang dikembalikan Electron.
+
+```text
+Aladzan Corpora Apps/
+  BACA SAYA - PENTING.txt
+  ALCO Creative System/
+    Backups/
+      Projects/
+      Full Backup/
+```
+
+- Folder dibuat ketika pengguna membuka lokasi atau menyimpan backup pertama. Aplikasi menggunakan nama unik, pembuatan file eksklusif, flush dan pembacaan kembali sebelum melaporkan sukses. Aplikasi tidak menimpa backup atau catatan yang sudah ada. Penanda di userData membedakan penggunaan pertama, folder hilang, serta kesalahan izin atau I/O. Pembuatan ulang membutuhkan konfirmasi dan tidak mengembalikan file lama. Database aktif tetap di userData. Tidak ada pemindahan backup, perubahan ACL, atau perubahan konfigurasi uninstall. Lokasi backup berada di luar direktori instalasi.
+- **Pulihkan Backup** menerima file lokal JSON proyek serta `.acsb` bisnis versi 1 dan 2 sampai 128 MiB. Proyek melewati alur import-as-copy dan konfirmasi yang sudah ada. Backup bisnis versi 1 meminta key setelah file dikenali dan checksum ciphertext diperiksa. Versi 2 diverifikasi langsung. Restore bisnis memakai preview, konfirmasi, snapshot, verifikasi tulis, rollback dan perlindungan rekaman lokal sebagaimana sebelumnya.
+- Export proyek mempertahankan data proyek yang tersimpan dan media tertanam. Referensi URL publik tetap berupa referensi, bukan salinan berkas remote. Draf eksternal dalam koleksi bisnis terpisah dicakup oleh full backup. Ekspor lokal menyaring kolom kredensial terstruktur dan URL autentikasi yang dikenali. Lisensi, token, konfigurasi Drive, serta API key lokal berada di luar proyeksi. Rahasia yang sengaja ditulis di teks bebas atau disematkan di media tidak dapat dikenali dengan andal.
+- HOLD dikendalikan oleh `electron/releaseConfig.cjs`. Saat HOLD, client Drive tidak dibuat, startup tidak membuka konfigurasi Drive, scheduler tidak aktif, UI Drive tersembunyi dan IPC cloud ditolak. Pengaturan, token, folder mapping, dan antrean lama tetap di tempatnya. Catatan Drive di bawah mendeskripsikan implementasi yang ditangguhkan.
+- Web tetap memakai alur unduh dan impor proyek existing. Folder Documents dan backup keseluruhan tersedia di Electron.
+
 ## Penyimpanan dan kompatibilitas
 
 - Sumber data aktif desktop adalah `userData/acs-storage/projects-v1.json`. IPC hanya menerima frame utama dari origin loopback aplikasi. Penulisan memakai antrean, perbandingan data sebelumnya, file sementara, flush, penggantian atomik, dan baca ulang. Kegagalan verifikasi memicu rollback yang turut diverifikasi.
@@ -12,11 +33,11 @@ Baseline pilot Picker `787e01e`. Kontrak [ALCO STORAGE STANDARD V1.1](https://ch
 ## Backup data bisnis desktop
 
 - Buka **Dashboard Proyek → Backup Bisnis**. Backup meliputi proyek dan media yang tersimpan di proyek, produk beserta angle, penawaran dan copy, niche, konfigurasi merek, profil bisnis, UGC Character Library, draf Landing Builder, pointer proyek aktif, dan URL Content Engine yang bebas kredensial dan parameter URL. Snapshot, identitas internal, token, API key, lisensi, dan arsip migrasi dikecualikan. Kredensial admin, konfigurasi prompt AI, feature flags, dan histori rollback pengaturan tetap lokal saat pemulihan konfigurasi merek.
-- Berkas `.acsb` memuat app ID, versi skema dan format, timestamp UTC, ID perangkat acak, ID backup, serta SHA-256 ciphertext. AES-256-GCM mengautentikasi header dan isi. Batas file 128 MiB setelah pengodean. Ekspor lokal memakai dialog native dan verifikasi baca ulang. Nama berkas tujuan harus baru.
-- Kunci pemulihan acak 256-bit dibuat di aplikasi. Simpan kode terpisah dari backup dan masukkan kembali di perangkat tujuan. Kunci yang salah atau hilang membuat berkas tidak dapat dibuka. Cadangan lama tetap memerlukan kunci yang dipakai saat dibuat. Kunci untuk mode otomatis dan refresh token Drive disimpan dengan Electron safeStorage. Konfigurasi dan token tidak diekspor.
+- Format bisnis terenkripsi versi 1 yang masih dapat dipulihkan memuat app ID, versi skema dan format, timestamp UTC, ID perangkat acak, ID backup, serta SHA-256 ciphertext. AES-256-GCM mengautentikasi header dan isi. Batas file 128 MiB setelah pengodean. Ekspor lokal memakai dialog native dan verifikasi baca ulang. Nama berkas tujuan harus baru.
+- Pada implementasi terenkripsi sebelumnya, aplikasi membuat kunci pemulihan acak 256-bit. Simpan kode terpisah dari backup dan masukkan kembali di perangkat tujuan. Kunci yang salah atau hilang membuat berkas tidak dapat dibuka. Cadangan lama tetap memerlukan kunci yang dipakai saat dibuat. Kunci untuk mode otomatis dan refresh token Drive disimpan dengan Electron safeStorage. Konfigurasi dan token tidak diekspor.
 - Pemulihan berkas atau Drive memeriksa versi, checksum, autentikasi, dan skema sebelum menampilkan ringkasan. Konfirmasi eksplisit mengganti koleksi bisnis yang tercakup, dengan arsip migrasi dan data luar cakupan tetap lokal. Perubahan sejak pratinjau membatalkan restore. Aplikasi membuat snapshot sebelum menulis dan memverifikasi hasil. Jika verifikasi gagal setelah penggantian, aplikasi mencoba rollback dan memverifikasi hasilnya. Muat ulang aplikasi setelah pemulihan berhasil.
 
-## Google Drive opsional
+## Google Drive opsional (ditangguhkan)
 
 Lihat [Panduan konfigurasi dan uji live OAuth Desktop](ACS_GOOGLE_DRIVE_OAUTH_SETUP.md).
 
@@ -58,17 +79,13 @@ File yang terkonfirmasi berada di sampah dapat diganti memakai ID baru. Respons 
 - Kehilangan perangkat sebelum unggahan terverifikasi dapat menghilangkan edit yang masih berada di antrean. Snapshot restore berada pada perangkat yang sama. Cadangan Drive dan berkas offline tetap memerlukan kunci pemulihan.
 - Batas 128 MiB berlaku per berkas terenkripsi. Pengujian dengan data besar dari penggunaan produksi masih diperlukan. Penyaringan rahasia memeriksa nama kolom dan format URL. Rahasia yang dimasukkan ke teks bebas atau media pengguna ikut tercakup sebagai konten bisnis.
 
-## Verifikasi
+## Verifikasi rilis lokal
 
 | Status | Bukti |
 | --- | --- |
-| PASS | Suite Node 28/28, termasuk 29 pemeriksaan lisensi dalam suite lisensi. Mencakup verifikasi berkala, deduplikasi setelah restart, file di sampah, 404 ambigu, penolakan akses, gangguan jaringan, retry dengan ID tetap, serta regresi backup dan restore. |
-| PASS | Google OAuth dan Drive dengan respons tiruan. Scope, PKCE, state, callback Native Picker, pembuatan dengan reservasi persisten, konflik 409, refresh token, retry manual dan otomatis, pemulihan antrean setelah restart, ID stabil, pemeriksaan checksum remote, serta ekspor lokal saat koneksi Drive tertahan. |
-| PASS | Electron 44.1.1 pada Windows mengenkripsi fixture dengan safeStorage dan mendekripsinya setelah proses Electron dimulai ulang. |
-| PASS | Harness Electron 44.1.1 pada profil sintetis: `seed`, `verify`, `restart`. Chromium Local Storage lintas origin, preload dan IPC asli, backup/list/restore dengan Drive tiruan, kunci salah, pembatalan, rollback akibat gagal baca ulang, dan persistensi setelah proses baru. Runtime diagnostik memakai GPU dalam proses dan sandbox renderer dinonaktifkan khusus fixture. |
-| FAIL | Mode sandbox normal pada host pengujian: Chromium renderer `launch-failed`, exit code 49 sebelum seed. Mode aplikasi tetap memakai konfigurasi keamanan semula. |
-| NOT RUN | Penerimaan GD-10 pada dua produk dengan akun Drive live, grant nyata folder induk lintas OAuth client, perangkat fisik kedua, dialog interaktif dan upgrade installer. OAuth client Desktop belum dikonfigurasi di lingkungan uji. Native Picker dan grant lintas client belum diuji live. |
+| PASS | 33/33 tes Node dan 29/29 pemeriksaan lisensi. Mencakup proyek JSON lama, dua format bisnis, penyaringan kredensial, file rusak, checksum salah, konfirmasi, snapshot, folder hilang, izin dan I/O, serta konfigurasi dan antrean Drive lama yang dipertahankan saat HOLD. |
+| PASS | Harness Electron 44.1.1 diagnostik `seed → verify → restart` menggunakan profil sementara. IPC berotorisasi, penolakan operasi Drive, tujuan tetap untuk shell.openPath, ekspor dan restore versi 2, cancel, rollback, dan restart. Dialog dan panggilan shell ditirukan. |
+| FAIL | Renderer pada host pengujian gagal mulai di mode sandbox normal dengan exit code 49. Hanya fixture diagnostik memakai renderer tanpa sandbox. |
+| NOT RUN | Dialog Windows dan File Explorer interaktif serta upgrade dan uninstall installer nyata. Drive live ditunda dan GD-10 tetap terbuka. |
 
-Renderer migrasi sekarang memuat `about:blank` sebelum mengaktifkan perintah DevTools. Inisialisasi DevTools dan pembacaan masing-masing origin memiliki batas waktu. Jika gagal, startup mencatat kegagalan migrasi dan tetap membuka aplikasi dengan sumber lama utuh.
-
-Status rilis **IMPLEMENTED, verifikasi rilis masih terbuka**.
+Status **IMPLEMENTED**. Sebelum rilis komersial, verifikasi alur pada Windows dengan sandbox normal dan jalankan smoke test upgrade dan uninstall yang memeriksa cadangan di Documents.

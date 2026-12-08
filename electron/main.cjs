@@ -112,23 +112,31 @@ ipcMain.handle('alco-license-remove', async () => {
 const projectStorage = createProjectStorage(path.join(app.getPath('userData'), 'acs-storage'));
 const { createBackupService } = require('./backupService.cjs');
 const { createGoogleDrive } = require('./googleDrive.cjs');
-const backupFilters = [{ name: 'ACS Business Backup', extensions: ['acsb'] }];
+const { googleDriveEnabled } = require('./releaseConfig.cjs');
+const { createLocalBackupDirectory } = require('./localBackupDirectory.cjs');
+const backupDirectory = path.join(app.getPath('userData'), 'acs-storage', 'backup');
+const localDirectory = createLocalBackupDirectory({
+  documents: app.getPath('documents'), internal: backupDirectory, openPath: dir => shell.openPath(dir)
+});
+const backupFilters = [{ name: 'Backup ACS', extensions: ['acsb', 'json'] }];
 const businessBackup = createBackupService({
   storage: projectStorage,
-  directory: path.join(app.getPath('userData'), 'acs-storage', 'backup'),
+  directory: backupDirectory, localDirectory, googleDriveEnabled,
   safeStorage,
-  drive: createGoogleDrive({
+  drive: googleDriveEnabled ? createGoogleDrive({
     clientId: process.env.ACS_GOOGLE_DESKTOP_CLIENT_ID,
     clientSecret: process.env.ACS_GOOGLE_DESKTOP_CLIENT_SECRET,
     openExternal: url => shell.openExternal(url)
-  }),
+  }) : null,
   dialogs: {
     async save(defaultPath) {
       const result = await dialog.showSaveDialog(mainWindow, { defaultPath, filters: backupFilters });
       return result.canceled ? null : result.filePath;
     },
     async open() {
-      const result = await dialog.showOpenDialog(mainWindow, { filters: backupFilters, properties: ['openFile'] });
+      const { location, state } = await localDirectory.inspect();
+      const result = await dialog.showOpenDialog(mainWindow, { filters: backupFilters, properties: ['openFile'],
+        ...(state === 'ready' ? { defaultPath: location } : {}) });
       return result.canceled ? null : result.filePaths[0];
     }
   }
@@ -177,11 +185,13 @@ ipcMain.handle('acs-storage-write', async (event, expected, raw, snapshot) => {
   await projectStorage.write(expected, raw, snapshot === true);
   if (expected !== raw) businessBackup.changed();
 });
-for (const action of ['status', 'newKey', 'connect', 'disconnect', 'bindDirectory', 'pickDirectory', 'confirmDirectory',
-  'cancelDirectory', 'automatic', 'exportFile', 'backupDrive',
-  'listDrive', 'previewFile', 'previewDrive', 'cancelRestore', 'restore']) {
+const cloudBackupActions = ['newKey', 'connect', 'disconnect', 'bindDirectory', 'pickDirectory', 'confirmDirectory',
+  'cancelDirectory', 'automatic', 'exportFile', 'backupDrive', 'listDrive', 'previewDrive'];
+for (const action of ['status', 'locationStatus', 'recreateLocation', 'openLocation', 'exportLocal', 'exportProject',
+  'previewFile', 'unlockFile', 'cancelRestore', 'restore', ...cloudBackupActions]) {
   ipcMain.handle('acs-backup-' + action, (event, ...args) => {
     assertStorageSender(event);
+    if (!googleDriveEnabled && cloudBackupActions.includes(action)) throw new Error('Google Drive dinonaktifkan pada rilis ini.');
     return businessBackup[action](...args);
   });
 }

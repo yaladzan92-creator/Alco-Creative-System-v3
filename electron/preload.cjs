@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('acsStorage', {
 
 contextBridge.exposeInMainWorld('acsBusinessBackup', {
   status: () => ipcRenderer.invoke('acs-backup-status'),
+  locationStatus: () => ipcRenderer.invoke('acs-backup-locationStatus'),
+  openLocation: () => ipcRenderer.invoke('acs-backup-openLocation'),
+  recreateLocation: () => ipcRenderer.invoke('acs-backup-recreateLocation'),
+  exportLocal: () => ipcRenderer.invoke('acs-backup-exportLocal'),
+  exportProject: raw => ipcRenderer.invoke('acs-backup-exportProject', raw),
+  unlockFile: key => ipcRenderer.invoke('acs-backup-unlockFile', key),
   newKey: () => ipcRenderer.invoke('acs-backup-newKey'),
   connect: () => ipcRenderer.invoke('acs-backup-connect'),
   disconnect: () => ipcRenderer.invoke('acs-backup-disconnect'),
