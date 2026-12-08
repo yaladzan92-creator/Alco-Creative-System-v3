@@ -1,3 +1,4 @@
+import { ForgeProductionAction } from "./ForgeProductionAction";
 import React from "react";
 import { 
   Sparkles, 
@@ -27,7 +28,6 @@ import {
   Printer,
   Sparkle,
   Compass,
-  Hammer,
   Code2
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -733,35 +733,7 @@ ${campaignPack.policy_flags.map(p => `- [!] ${p}`).join("\n")}
               </Button>
             </div>
 
-            {/* 2. TOMBOL KEDUA: LANJUT KE PRODUCT FORGE */}
-            <div className="p-4 rounded-2xl bg-gradient-to-br from-purple-950/70 via-slate-900 to-purple-900/40 border border-purple-500/40 shadow-lg flex flex-col justify-between gap-3 text-left">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="w-5 h-5 rounded-full bg-purple-500/20 text-purple-400 font-black text-[10px] flex items-center justify-center">2</span>
-                  <span className="text-[10px] font-black uppercase tracking-wider text-purple-400">Pengembangan Produk</span>
-                </div>
-                <h4 className="text-sm font-heading font-black text-white">Lanjut ke Product Forge</h4>
-                <p className="text-[11px] text-slate-300 font-sans leading-snug">
-                  Bangun produk, offer, modul, pricing, dan aset produk.
-                </p>
-              </div>
-              <Button
-                onClick={() => {
-                  const success = downloadEcosystemBlueprint(project);
-                  if (success) {
-                    toast.success("Blueprint ALCO diunduh! Buka Product Forge dan import file ini.", {
-                      description: "File alco_ecosystem_blueprint.json siap diunggah ke Product Forge."
-                    });
-                  }
-                }}
-                className="h-10 w-full bg-gradient-to-r from-purple-600 via-fuchsia-600 to-purple-600 hover:from-purple-500 hover:to-fuchsia-500 text-white font-black text-xs uppercase tracking-wider rounded-xl shadow-md border-none flex items-center justify-center gap-2 cursor-pointer transition-transform hover:scale-[1.02]"
-                id="btn-goto-product-forge"
-              >
-                <Hammer className="w-4 h-4 text-purple-200" />
-                <span>Lanjut ke Product Forge</span>
-                <ArrowRight className="w-3.5 h-3.5 text-purple-200 ml-auto" />
-              </Button>
-            </div>
+            <ForgeProductionAction project={project} />
 
             {/* 3. TOMBOL KETIGA: DOWNLOAD BLUEPRINT ALCO */}
             <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-950/70 via-slate-900 to-emerald-900/40 border border-emerald-500/40 shadow-lg flex flex-col justify-between gap-3 text-left">

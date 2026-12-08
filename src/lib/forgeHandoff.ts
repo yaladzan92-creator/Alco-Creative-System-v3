@@ -21,12 +21,17 @@ function at(value: unknown, path: string): unknown {
 }
 
 function strategy(project: unknown) {
+  const express = !!at(project, "initialProductData.productTopic") &&
+    typeof at(project, "offerData.output") === "object";
   const provenance: Record<string, { sourcePath: string; status: "source" | "unverified" }> = {};
   function pick(field: string, paths: string[], all = false) {
     for (const path of paths) {
-      const value = all ? list(at(project, path)) : text(at(project, path));
+      const raw = at(project, path);
+      const value = all ? list(raw) : field === "offer.priceText" && typeof raw === "number" && Number.isFinite(raw) ? String(raw) : text(raw);
       if (!value.length) continue;
-      provenance[field] = { sourcePath: path, status: path.startsWith("brandIntelligence.offers.") ? "unverified" : "source" };
+      if (path.startsWith("brandIntelligence.") && typeof value === "string" &&
+          ["Proyek Digital", "Digital Marketing", "Calon Pembeli Ideal", "Rp 299.000 (Early Bird Access)"].includes(value.trim())) continue;
+      provenance[field] = { sourcePath: path, status: path.startsWith("brandIntelligence.") || path.includes(".output.") ? "unverified" : "source" };
       return value;
     }
     return all ? [] : "";
@@ -37,15 +42,15 @@ function strategy(project: unknown) {
   const old = (field: string) => "brandIntelligence.offers.0." + field;
   const offer = {
     title: s("offer.title", ...selected("product_name"), "initialProductData.productName", old("product_name")),
-    mainOffer: s("offer.mainOffer", ...selected("main_offer"), ...selected("name"), old("main_offer")),
-    promise: s("offer.promise", ...selected("promise"), old("promise")),
+    mainOffer: s("offer.mainOffer", ...selected("main_offer"), ...selected("name"), "offerData.output.offerName", "offerData.input.offerName", old("main_offer")),
+    promise: s("offer.promise", ...selected("promise"), "initialProductData.mainBenefit", old("promise")),
     mechanism: s("offer.mechanism", ...selected("mechanism_or_solution")),
-    priceText: s("offer.priceText", ...selected("pricing_strategy"), ...selected("price"), old("pricing_strategy")),
+    priceText: s("offer.priceText", ...selected("pricing_strategy"), ...selected("price"), "offerData.output.price", "offerData.input.price", "initialProductData.price", old("pricing_strategy")),
     bonuses: a("offer.bonuses", ...selected("bonuses")),
     upsell: s("offer.upsell", ...selected("upsell")),
     guarantee: s("offer.guarantee", "offerData.selectedOption.guarantees.0.title", "offerData.selectedOffer.guarantees.0.title"),
     constraints: a("offer.constraints", ...selected("constraints")),
-    productType: s("offer.productType", ...selected("product_type"), "initialProductData.productType"),
+    productType: s("offer.productType", ...selected("product_type"), "initialProductData.productType", "initialProductData.productFormat"),
   };
   if (!productTypes.has(offer.productType)) {
     offer.productType = "";
@@ -54,36 +59,53 @@ function strategy(project: unknown) {
   return {
     sourceProject: { id: text(at(project, "id")), name: text(at(project, "name")) },
     brand: {
-      name: s("brand.name", "brandFoundationData.brandName", "brandIntelligence.brandIdentity.brandName"),
-      niche: s("brand.niche", "nicheData.selectedOption.niche_name", "nicheData.selectedOption.name", "brandIntelligence.brandIdentity.niche"),
+      name: s("brand.name", "brandFoundationData.brandName", "brandFoundationData.input.brandName", "initialProductData.brandName", ...(!express ? ["brandIntelligence.brandIdentity.brandName"] : [])),
+      niche: s("brand.niche", "nicheData.selectedOption.niche_name", "nicheData.selectedOption.name", "initialProductData.productTopic", "nicheData.input.niche", "brandIntelligence.brandIdentity.niche"),
     },
     audience: {
-      primary: s("audience.primary", "audienceData.selectedOption.persona_name", "brandIntelligence.audience.primaryAudience"),
-      painPoints: a("audience.painPoints", "painPointData.selectedOption.top_pain_points", "painPointData.selectedPainPoints", "brandIntelligence.audience.painPoints"),
-      goals: a("audience.goals", "audienceData.selectedOption.desires", "brandIntelligence.audience.desires"),
+      primary: s("audience.primary", "audienceData.selectedOption.persona_name", "initialProductData.targetMarket", "audienceData.input.targetAudience", "brandIntelligence.audience.primaryAudience"),
+      painPoints: a("audience.painPoints", "painPointData.selectedOption.top_pain_points", "painPointData.selectedOption.profitable_problem", "painPointData.selectedPainPoints", "initialProductData.audiencePainPoint", ...(!express ? ["brandIntelligence.audience.painPoints"] : [])),
+      goals: a("audience.goals", "audienceData.selectedOption.desires", "audienceData.input.desires", "brandIntelligence.audience.desires"),
     },
     usp: a("usp", "positioningData.selectedOption.USP", "positioningData.selectedOption.usp", "brandIntelligence.brandIdentity.usp"),
     positioning: s("positioning", "positioningData.selectedOption.positioning_statement", "positioningData.selectedOption.positioning", "brandIntelligence.brandIdentity.positioning"),
     toneOfVoice: s("toneOfVoice", "copyDirection.selectedOption.tone", "brandIntelligence.messaging.toneOfVoice.tone"),
     offer, provenance,
+    benefits: a("context.benefits", ...selected("benefits")),
   };
 }
 
 const present = (object: Record<string, string | string[]>) =>
   Object.fromEntries(Object.entries(object).filter(([, value]) => value.length > 0));
 
-export async function exportOfferHandoff(project: unknown) {
+export function getForgeReadiness(project: unknown) {
   const result = strategy(project);
-  const { sourceProject, brand, audience, offer, provenance } = result;
-  const required = { "sourceProject.id": sourceProject.id, "sourceProject.name": sourceProject.name,
+  const { sourceProject, brand, audience, offer, benefits } = result;
+  const required = {
+    "sourceProject.id": sourceProject.id, "sourceProject.name": sourceProject.name,
     "brand.name": brand.name, "brand.niche": brand.niche, "audience.primary": audience.primary,
-    "offer.title": offer.title, "offer.mainOffer": offer.mainOffer };
+    "audience.painPoints": audience.painPoints.length, "offer.title": offer.title,
+    "offer.mainOffer": offer.mainOffer, "offer.priceText": offer.priceText,
+    "offer.promise/context.benefits": offer.promise || benefits.length,
+  };
   const missing = Object.entries(required).filter(([, value]) => !value).map(([key]) => key);
-  if (missing.length) throw new Error("Lengkapi strategi proyek: " + missing.join(", "));
+  const eligible = at(project, "productStatus") === "no_product";
+  const completed = Object.values(record(at(project, "productionHandoffs")))
+    .some(entry => !!text(record(entry).confirmedAt));
+  return { eligible, completed, missing, ready: eligible && !completed && missing.length === 0, result };
+}
+
+export async function exportOfferHandoff(project: unknown) {
+  const { eligible, completed, missing, result } = getForgeReadiness(project);
+  if (!eligible) throw new Error("Produksi APF hanya untuk proyek yang belum memiliki produk.");
+  if (completed) throw new Error("Produk proyek ini sudah dikonfirmasi selesai.");
+  if (missing.length) throw new Error("Lengkapi data produksi: " + missing.join(", "));
+  const { sourceProject, brand, audience, offer, provenance, benefits } = result;
   const envelope = {
     type: "alco.offer-to-forge", version: "1.0.0", handoffId: crypto.randomUUID(),
     sourceApp: ACS, targetApp: APF, createdAt: new Date().toISOString(),
     payload: { sourceProject, brand, audience, offer: present(offer), provenance,
+      ...(benefits.length ? { context: { benefits } } : {}),
       ...present({ usp: result.usp, positioning: result.positioning, toneOfVoice: result.toneOfVoice }) },
   };
   const raw = JSON.stringify({ envelope, checksum: await digest(envelope) });
@@ -154,7 +176,7 @@ export function compareForgeOffer(project: unknown, completion: ForgeCompletion)
   });
 }
 
-export function acceptForgeResult(project: Fields, completion: ForgeCompletion, expected: unknown) {
+export function acceptForgeResult(project: Fields, completion: ForgeCompletion, expected: unknown, confirmedAt?: string) {
   const records = record(project.productionHandoffs);
   const previous = record(records[completion.key]);
   for (const entry of Object.values(records)) {
@@ -163,12 +185,14 @@ export function acceptForgeResult(project: Fields, completion: ForgeCompletion, 
     if (checksum !== completion.checksum || entry !== records[completion.key]) {
       throw new Error("UUID completion sudah dipakai untuk isi berbeda.");
     }
-    return project;
+    if (!confirmedAt || previous.confirmedAt) return project;
+    if (previous.fingerprint !== completion.fingerprint) throw new Error("Konfirmasi hanya berlaku untuk hasil produksi terbaru.");
+    return { ...project, productionHandoffs: { ...records, [completion.key]: { ...previous, confirmedAt } } };
   }
   if (previous.fingerprint !== completion.fingerprint &&
       JSON.stringify(records[completion.key] ?? null) !== JSON.stringify(expected ?? null)) {
     throw new Error("Hasil berubah setelah preview. Buka kembali completion.");
   }
-  const accepted = { ...completion, receipts: { ...record(previous.receipts), [completion.handoffId]: completion.checksum } };
+  const accepted = { ...completion, ...(confirmedAt || previous.confirmedAt ? { confirmedAt: confirmedAt || previous.confirmedAt } : {}), receipts: { ...record(previous.receipts), [completion.handoffId]: completion.checksum } };
   return { ...project, productionHandoffs: { ...records, [completion.key]: accepted } };
 }

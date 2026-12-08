@@ -1,3 +1,4 @@
+import { ForgeProductionAction } from "@/components/workflow/ForgeProductionAction";
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Card, CardContent, CardHeader } from "../components/ui/card";
@@ -41,7 +42,7 @@ import { saveUserConfig, getUserConfig } from "../services/aiService";
 import { makeProjectBackup, parseProjectBackup } from "@/lib/projectBackup";
 import { BusinessBackupDialog } from "@/components/BusinessBackupDialog";
 import { normalizeProject } from "@/lib/projectSchema";
-import { compareForgeOffer, exportOfferHandoff, handoffLimit, readForgeCompletion, type ForgeCompletion } from "@/lib/forgeHandoff";
+import { compareForgeOffer, handoffLimit, readForgeCompletion, type ForgeCompletion } from "@/lib/forgeHandoff";
 import { downloadEcosystemBlueprint } from "@/lib/ecosystemBlueprint";
 import { downloadMetaAdsCampaignPack } from "@/lib/metaAdsCampaignPack";
 import { downloadContentEngineBlueprint } from "@/lib/contentEngineBlueprint";
@@ -223,6 +224,7 @@ export default function Dashboard() {
 
   const completionFileRef = React.useRef<HTMLInputElement>(null);
   const [completion, setCompletion] = React.useState<ForgeCompletion | null>(null);
+  const [confirmProductFinished, setConfirmProductFinished] = React.useState(false);
   const [completionTarget, setCompletionTarget] = React.useState("");
   const [completionProject, setCompletionProject] = React.useState<any>(null);
   const [savingCompletion, setSavingCompletion] = React.useState(false);
@@ -252,6 +254,7 @@ export default function Dashboard() {
     try {
       if (file.size > handoffLimit) throw new Error("Handoff melebihi batas 10 MiB.");
       const result = await readForgeCompletion(await file.text());
+      setConfirmProductFinished(false);
       setCompletion(result);
       await selectCompletionTarget(result.targetProjectId);
     } catch (error) {
@@ -264,10 +267,10 @@ export default function Dashboard() {
     setSavingCompletion(true);
     try {
       await saveForgeResult(completionTarget, completion, completionProject.productionHandoffs?.[completion.key],
-        compareForgeOffer(completionProject, completion));
+        compareForgeOffer(completionProject, completion), confirmProductFinished);
       const saved = await getDoc(doc(db, "projects", completionTarget));
       const result = saved.data()?.productionHandoffs?.[completion.key];
-      if (result?.receipts?.[completion.handoffId] !== completion.checksum) {
+      if (result?.receipts?.[completion.handoffId] !== completion.checksum || (confirmProductFinished && !result.confirmedAt)) {
         throw new Error("Hasil belum dapat diverifikasi. Buka kembali completion untuk memeriksa status.");
       }
       setCompletion(null);
@@ -276,21 +279,6 @@ export default function Dashboard() {
       toast.error(error instanceof Error ? error.message : "Hasil produksi gagal disimpan.");
     } finally {
       setSavingCompletion(false);
-    }
-  }
-
-  async function downloadOffer(project: unknown) {
-    try {
-      const raw = await exportOfferHandoff(project);
-      const href = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
-      const anchor = document.createElement("a");
-      anchor.href = href;
-      anchor.download = "alco-offer-to-forge.json";
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(href), 1000);
-      setActiveMenuProjectId(null);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Offer tidak dapat diekspor.");
     }
   }
 
@@ -755,6 +743,9 @@ export default function Dashboard() {
             </label>
             {completionProject && compareForgeOffer(completionProject, completion).map(conflict =>
               <p key={conflict.field}>{conflict.field}: ACS {conflict.current || "kosong"} · APF {conflict.proposed}</p>)}
+            <label className="flex items-center gap-2"><input type="checkbox" checked={confirmProductFinished}
+              disabled={savingCompletion} onChange={event => setConfirmProductFinished(event.target.checked)} />
+              Saya mengonfirmasi produk ini sudah selesai.</label>
             <p>Hasil disimpan di proyek tujuan. Strategi dan kampanye aktif tetap tersedia.</p>
           </div>}
           <DialogFooter>
@@ -1102,8 +1093,7 @@ export default function Dashboard() {
                                   <FileDown className="w-3.5 h-3.5 text-emerald-500" />
                                   <span>Unduh Blueprint Ekosistem (.JSON)</span>
                                 </button>
-                                <button type="button" onClick={() => void downloadOffer(project)}
-                                  className="w-full px-3 py-2 text-xs text-left hover:bg-secondary rounded-xl">Unduh Offer APF (.JSON)</button>
+                                <ForgeProductionAction project={project} />
 
                                 <button
                                   type="button"

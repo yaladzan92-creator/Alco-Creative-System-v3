@@ -98,7 +98,7 @@ test('APF completion saves a separate result, survives reopening and rejects a m
   const core = require('../src/lib/forgeHandoff.ts');
   const api = (await renderer(memoryStorage(), memoryStorage(), createProjectStorage(dir))).api;
   const ref = api.doc(api.db, 'projects', 'ACS:01');
-  const active = { name: 'Proyek', offerData: { selectedOption: { pricing_strategy: 'IDR 79000' } },
+  const active = { name: 'Proyek', productStatus: 'no_product', offerData: { selectedOption: { pricing_strategy: 'IDR 79000' } },
     angleData: { index: 1 }, campaign: { id: 'campaign' } };
   await api.setDoc(ref, active);
   const envelope = { type: 'alco.forge-to-creative', version: '1.0.0',
@@ -122,4 +122,55 @@ test('APF completion saves a separate result, survives reopening and rejects a m
   assert.deepEqual(preserved, active);
   assert.equal(Object.keys(productionHandoffs).length, 1);
   assert.equal(productionHandoffs[completion.key].receipts[completion.handoffId], checksum);
+  assert.equal(core.getForgeReadiness(saved).completed, false);
+  await reopened.saveForgeResult('ACS:01', completion, undefined, conflicts, true);
+  const restarted = (await renderer(memoryStorage(), memoryStorage(), createProjectStorage(dir))).api;
+  const confirmed = (await restarted.getDoc(ref)).data();
+  assert.equal(confirmed.productStatus, 'no_product');
+  assert.equal(core.getForgeReadiness(confirmed).completed, true);
+  assert.equal(Object.keys(confirmed.productionHandoffs).length, 1);
+});
+
+test('production gate uses actual Express and regular workflow fields and rejects incomplete or existing products', async () => {
+  const { exportOfferHandoff, getForgeReadiness } = require('../src/lib/forgeHandoff.ts');
+  const express = {
+    id: 'CaseSensitive:Express', name: 'Proyek Express', productStatus: 'no_product',
+    initialProductData: { brandName: 'Brand Asli', productName: 'Panduan Nyata', productTopic: 'Literasi',
+      productFormat: 'Ebook PDF Guide', mainBenefit: 'Anak lancar membaca', targetMarket: 'Orang tua',
+      price: 'IDR 79000', audiencePainPoint: 'Anak sulit memahami kata' },
+    sharedBusinessContext: { brandName: 'Panduan Nyata', primaryPainPoint: 'Kesulitan dalam Literasi' },
+    offerData: { input: { offerName: 'Panduan Nyata', price: 'IDR 79000' },
+      output: { offerName: 'Panduan Nyata', price: 'IDR 79000', selectedOption: { title: 'Paket Hemat' } } },
+  };
+  const regular = {
+    id: 'CaseSensitive:Regular', name: 'Proyek Reguler', productStatus: 'no_product',
+    nicheData: { selectedOption: { name: 'Edukasi' } },
+    audienceData: { selectedOption: { persona_name: 'Wali Murid' } },
+    painPointData: { selectedOption: { top_pain_points: ['Sulit memahami bahan ajar'] } },
+    brandFoundationData: { brandName: 'Brand Reguler' },
+    offerData: { selectedOption: { product_name: 'Produk Reguler', main_offer: 'Paket Reguler',
+      pricing_strategy: 'Harga Promo Rp 79.000 (Normal Rp 99.000)', benefits: ['Orang tua lebih siap'] } },
+  };
+  const existing = { ...express, productStatus: 'has_product' };
+  assert.equal(getForgeReadiness(existing).ready, false);
+  await assert.rejects(exportOfferHandoff(existing), /belum memiliki produk/);
+  const incomplete = { ...express, initialProductData: { ...express.initialProductData, audiencePainPoint: '' } };
+  assert.deepEqual(getForgeReadiness(incomplete).missing, ['audience.painPoints']);
+  await assert.rejects(exportOfferHandoff(incomplete), /audience.painPoints/);
+  const offer = JSON.parse(await exportOfferHandoff(express)).envelope.payload;
+  assert.equal(offer.sourceProject.id, express.id);
+  assert.equal(offer.sourceProject.name, express.name);
+  assert.equal(offer.brand.name, 'Brand Asli');
+  assert.equal(offer.offer.priceText, 'IDR 79000');
+  assert.equal(offer.offer.title, 'Panduan Nyata');
+  assert.equal(offer.offer.productType, undefined);
+  assert.equal(offer.provenance['offer.priceText'].status, 'unverified');
+  const restored = JSON.parse(JSON.stringify(regular));
+  assert.equal(getForgeReadiness(restored).ready, true);
+  const fromRegular = JSON.parse(await exportOfferHandoff(restored)).envelope.payload;
+  assert.equal(fromRegular.offer.priceText, regular.offerData.selectedOption.pricing_strategy);
+  assert.deepEqual(fromRegular.context.benefits, ['Orang tua lebih siap']);
+  assert.equal(getForgeReadiness({ ...restored, productStatus: undefined }).ready, false);
+  assert.equal(getForgeReadiness({ ...restored, productionHandoffs: { result: { readiness: { content: true } } } }).ready, true);
+  assert.equal(getForgeReadiness({ ...restored, productionHandoffs: { result: { confirmedAt: '2026-12-08T10:00:00Z' } } }).ready, false);
 });

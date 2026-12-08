@@ -1,3 +1,5 @@
+import { downloadForgeOffer } from "@/components/workflow/ForgeProductionAction";
+import { getForgeReadiness } from "@/lib/forgeHandoff";
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
@@ -220,7 +222,7 @@ export default function WorkflowWizard() {
     }
   };
 
-  const handleEntryGatewayComplete = async (payload: any) => {
+  const handleEntryGatewayComplete = async (payload: any, exportProduction = false) => {
     if (!projectId) return;
     try {
       const docRef = doc(db, "projects", projectId);
@@ -230,7 +232,7 @@ export default function WorkflowWizard() {
         updatedAt: serverTimestamp(),
       };
 
-      if (payload.initialProductData?.productName) {
+      if (payload.productStatus === "has_product" && payload.initialProductData?.productName) {
         updates.name = payload.initialProductData.productName;
       }
 
@@ -238,7 +240,20 @@ export default function WorkflowWizard() {
       const biUpdate = mergeWorkflowResult(simulatedProject);
       updates.brandIntelligence = biUpdate;
 
+      if (exportProduction && !getForgeReadiness(simulatedProject).ready) throw new Error("Data produksi belum siap.");
       await updateDoc(docRef, updates);
+      if (exportProduction) {
+        const snap = await getDoc(docRef);
+        const saved = { ...snap.data(), id: snap.id };
+        if (!snap.exists() || snap.id !== projectId ||
+            JSON.stringify(getForgeReadiness(saved).result) !== JSON.stringify(getForgeReadiness({ ...simulatedProject, brandIntelligence: biUpdate }).result)) {
+          throw new Error("Data produksi tersimpan belum dapat diverifikasi.");
+        }
+        setProject(saved);
+        setActiveProject(saved);
+        await downloadForgeOffer(saved);
+        return;
+      }
       const updatedProj = { ...project, ...updates };
       setProject(updatedProj);
       setActiveProject(updatedProj);
@@ -247,6 +262,7 @@ export default function WorkflowWizard() {
       navigateToStep(destStep);
       toast.success(destStep === 10 ? "Campaign Pack Siap!" : "Data Produk Disimpan!");
     } catch (err) {
+      if (exportProduction) throw err;
       console.error(err);
       toast.error("Gagal menyimpan data produk.");
     }

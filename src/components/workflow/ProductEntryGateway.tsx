@@ -1,3 +1,4 @@
+import { ForgeProductionAction } from "./ForgeProductionAction";
 import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -48,6 +49,8 @@ export interface InitialProductData {
   productCategory?: "digital" | "non_digital";
   productTopic?: string;
   productIdeaReasoning?: string;
+  brandName?: string;
+  audiencePainPoint?: string;
 }
 
 const DIGITAL_FORMAT_PRESETS = [
@@ -87,7 +90,7 @@ interface ProductEntryGatewayProps {
     adsInputState?: any;
     adsRecommendationsState?: any;
     adsGeneratedAngles?: any;
-  }) => void;
+  }, exportProduction?: boolean) => void | Promise<void>;
   onSkip?: () => void;
 }
 
@@ -213,6 +216,8 @@ export default function ProductEntryGateway({ project, onComplete, onSkip }: Pro
   // Express Auto-Draft Pipeline States
   const [isGeneratingExpressDraft, setIsGeneratingExpressDraft] = React.useState(false);
   const [expressProgressText, setExpressProgressText] = React.useState("");
+  const [productionPain, setProductionPain] = React.useState("");
+  const [exportingProduction, setExportingProduction] = React.useState(false);
   const [expressDraftResult, setExpressDraftResult] = React.useState<any | null>(null);
 
   // Sync state if project already has data
@@ -724,15 +729,24 @@ Return ONLY JSON adhering to this structure:
     toast.success("Produk berhasil didaftarkan! Melanjutkan ke Workflow Campaign Meta Ads...");
   };
 
+  const productionDraft = expressDraftResult?.payload ? {
+    ...expressDraftResult.payload,
+    initialProductData: {
+      ...expressDraftResult.payload.initialProductData,
+      brandName: userProfile?.brandName,
+      audiencePainPoint: productionPain.trim(),
+    },
+  } : null;
+
   // Submit Gateway NO PRODUCT with explicit Target Step choice
   const handleFinalizeNoProductSelection = (targetStep: number) => {
-    if (!expressDraftResult?.payload) {
+    if (!productionDraft) {
       toast.error("Silakan generate draf campaign terlebih dahulu.");
       return;
     }
 
     const finalPayload = {
-      ...expressDraftResult.payload,
+      ...productionDraft,
       targetStep: targetStep
     };
 
@@ -1501,6 +1515,18 @@ Return ONLY JSON adhering to this structure:
                     </Button>
                   </div>
                 </div>
+
+                {productionDraft && <div className="space-y-2 border-t border-border pt-4">
+                  <label htmlFor="forge-production-pain" className="text-xs font-semibold">Masalah audiens untuk produksi APF</label>
+                  <Input id="forge-production-pain" value={productionPain}
+                    onChange={event => setProductionPain(event.target.value)} />
+                  <ForgeProductionAction project={{ ...project, ...productionDraft }} disabled={exportingProduction}
+                    onExport={async () => {
+                      setExportingProduction(true);
+                      try { await onComplete(productionDraft, true); }
+                      finally { setExportingProduction(false); }
+                    }} />
+                </div>}
 
                 {/* TWO CLEAR DESTINATION CHOICES (REQUIREMENT 4) */}
                 <div className="pt-2 border-t border-border flex flex-col sm:flex-row items-center justify-end gap-3">

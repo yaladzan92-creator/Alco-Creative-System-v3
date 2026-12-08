@@ -390,7 +390,7 @@ export function updateDoc(docRef: DocumentReference, data: any) {
 }
 
 export async function saveForgeResult(projectId: string, completion: ForgeCompletion, expected: unknown,
-  expectedConflicts: ReturnType<typeof compareForgeOffer>) {
+  expectedConflicts: ReturnType<typeof compareForgeOffer>, confirmFinished = false) {
   if (!projectId || projectId.includes("/")) throw new Error("ID proyek ACS tidak valid.");
   const path = "projects/" + projectId;
   const verified = await mutateDatabase(dbState => {
@@ -399,7 +399,7 @@ export async function saveForgeResult(projectId: string, completion: ForgeComple
     if (JSON.stringify(compareForgeOffer(project, completion)) !== JSON.stringify(expectedConflicts)) {
       throw new Error("Strategi berubah setelah preview. Buka kembali completion.");
     }
-    const result = acceptForgeResult(project, completion, expected);
+    const result = acceptForgeResult(project, completion, expected, confirmFinished ? new Date().toISOString() : undefined);
     dbState[path] = result;
     return result;
   });

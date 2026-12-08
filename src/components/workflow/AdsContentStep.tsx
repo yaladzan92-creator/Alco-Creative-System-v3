@@ -1,3 +1,4 @@
+import { ForgeProductionAction } from "./ForgeProductionAction";
 import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React from "react";
 import { 
@@ -1907,6 +1908,8 @@ Important rules:
           </div>
         </div>
       )}
+
+      <ForgeProductionAction project={project} />
 
       {/* CREATIVE AD FORMAT SELECTOR HUB - 5 MASTER CREATOR STUDIOS */}
       <div className="space-y-2.5">

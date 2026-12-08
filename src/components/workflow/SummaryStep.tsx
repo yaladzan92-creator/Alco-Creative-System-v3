@@ -1,3 +1,4 @@
+import { ForgeProductionAction } from "./ForgeProductionAction";
 import React from "react";
 import { 
   ClipboardList, 
@@ -366,32 +367,7 @@ export default function SummaryStep({ project, onSave, onNext }: SummaryStepProp
                 </Button>
               </Card>
 
-              <Card className="rounded-3xl border border-border p-5 space-y-3 bg-secondary/20 hover:border-purple-500/40 transition-all">
-                <div className="flex items-center justify-between">
-                  <span className="px-2.5 py-1 bg-purple-500/10 text-purple-500 rounded-lg text-[9px] font-black uppercase tracking-widest">
-                    LANGKAH 2 — PRODUK
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-purple-500" />
-                </div>
-                <div>
-                  <h4 className="text-base font-black text-foreground">Lanjut ke Product Forge</h4>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Bangun produk, offer, modul, pricing, dan aset produk.
-                  </p>
-                </div>
-                <Button 
-                  onClick={() => {
-                    const success = downloadEcosystemBlueprint(project);
-                    if (success) {
-                      toast.success("Blueprint ALCO siap diimpor ke ALCO Product Forge!");
-                    }
-                  }}
-                  variant="outline"
-                  className="w-full rounded-xl h-10 text-[10px] font-black uppercase tracking-wider border-purple-500/30 text-purple-600 hover:bg-purple-500/10 gap-2 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" /> Unduh Blueprint & Lanjut
-                </Button>
-              </Card>
+              <ForgeProductionAction project={project} />
             </div>
 
             {/* Advanced / Backup Collapsible Section */}
