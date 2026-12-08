@@ -103,6 +103,11 @@ test('listing and direct downloads isolate apps and retain legacy root access', 
   assert.deepEqual((await drive.list('grant')).map(file => file.id), ['legacy']);
   assert.equal(await drive.download('grant', 'legacy'), payload);
   assert.equal(await drive.download('grant', 'current', mapping), payload);
+  files.get('current').trashed = true;
+  await assert.rejects(drive.verify('grant', 'current', sha256(payload), mapping), error => error.reason === 'trashed');
+  await assert.rejects(drive.verify('grant', 'current', 'wrong-checksum', mapping),
+    error => error.reason !== 'trashed' && /Checksum/.test(error.message));
+  files.get('current').trashed = false;
   const reads = operations.filter(op => op.search.get('alt') === 'media').length;
   await assert.rejects(drive.download('grant', 'other', mapping), /namespace/);
   await assert.rejects(drive.download('grant', 'other-in-acs-folder', mapping), /namespace/);

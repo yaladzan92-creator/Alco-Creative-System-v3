@@ -327,7 +327,12 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
 
   async function verify(refresh, id, hash, mapping) {
     const file = await metadata(refresh, id);
-    if (file.trashed) throw new DriveError('Backup sudah berada di sampah Drive.', 404);
+    if (file.trashed && (!mapping || (file.id === id &&
+        isAcsFile({ ...file, trashed: false }, mapping.backupId, false) && file.sha256Checksum === hash))) {
+      const error = new DriveError('Backup sudah berada di sampah Drive.', 404);
+      error.reason = 'trashed';
+      throw error;
+    }
     if (file.id !== id || !(await permittedFile(refresh, file, mapping)) || file.sha256Checksum !== hash) {
       throw new DriveError('Checksum atau namespace berkas Drive berbeda dari backup ACS.');
     }

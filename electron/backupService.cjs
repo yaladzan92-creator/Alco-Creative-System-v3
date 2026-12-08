@@ -16,12 +16,15 @@ function createQueue() {
   };
 }
 
-function createBackupService({ storage, directory, safeStorage, drive, dialogs, debounceMs = 30_000, retryMs = 15_000 }) {
+function createBackupService({ storage, directory, safeStorage, drive, dialogs, debounceMs = 30_000, retryMs = 15_000,
+  verifyMs = 15 * 60_000 }) {
   const settingsFile = path.join(directory, 'drive-settings.enc');
   const pendingFile = path.join(directory, 'drive-pending.acsb');
   const deviceFile = path.join(directory, 'backup-device-id');
   const restore = createRestore(storage);
   let settings = {};
+  let verifiedLast;
+  let verifiedUntil = 0;
   let loadError;
   let timer;
   let retries = 0;
@@ -114,6 +117,16 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
     return settings.driveDirectory;
   }
 
+  function isLastVerified() {
+    return Boolean(settings.last && settings.last === verifiedLast && settings.last.folderId === settings.driveDirectory?.backupId &&
+      Date.now() < verifiedUntil);
+  }
+
+  function markLastVerified() {
+    verifiedLast = settings.last;
+    verifiedUntil = Date.now() + verifyMs;
+  }
+
   async function finishUpload(refresh) {
     const { id, name, hash, digest } = settings.upload;
     let mapping = settings.upload.mapping;
@@ -131,6 +144,7 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
     if (mapping) await drive.upload(refresh, id, name, raw, mapping);
     const last = { id, name, hash, digest, folderId: mapping?.backupId, completedAt: new Date().toISOString() };
     await setSettings({ ...settings, upload: undefined, last });
+    if (mapping) markLastVerified();
     await fs.rm(pendingFile, { force: true }).catch(() => {});
     return last;
   }
@@ -146,12 +160,17 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
     assertNonempty(data);
     const digest = fingerprint(data, key);
     if (settings.last?.digest === digest && settings.last.folderId === mapping.backupId) {
-      if (automatic) return settings.last;
+      if (automatic && isLastVerified()) return settings.last;
+      verifiedLast = undefined;
       try {
         await drive.verify(refresh, settings.last.id, settings.last.hash, mapping);
+        markLastVerified();
         return settings.last;
       } catch (error) {
         if (error.status !== 404) throw error;
+        if (automatic && error.reason !== 'trashed') {
+          throw new Error('Backup terakhir tidak tersedia atau aksesnya berubah. Periksa di Drive, lalu gunakan Backup ke Drive untuk membuat pengganti.');
+        }
       }
     }
     const raw = encryptBackup(data, key, await deviceId());
@@ -172,7 +191,9 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
         try {
           await uploadBackup(settings.autoKey, true);
           retries = 0;
+          schedule(Math.max(1, verifiedUntil - Date.now()));
         } catch (error) {
+          verifiedLast = undefined;
           errorMessage = error.message;
           if (error.retryable) schedule(Math.min(retryMs * 2 ** Math.min(retries++, 6), 15 * 60_000));
         }
@@ -193,12 +214,17 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
   });
 
   return {
-    initialize, changed: schedule,
+    initialize,
+    changed() {
+      const delay = verifiedLast ? Math.min(debounceMs, Math.max(1, verifiedUntil - Date.now())) : debounceMs;
+      schedule(delay);
+    },
     stop() { stopped = true; clearTimeout(timer); },
     status() {
       return { configured: drive.configured, secure: secureAvailable(), connected: Boolean(settings.refresh),
         automatic: Boolean(settings.autoKey && settings.driveDirectory), directoryConfigured: Boolean(settings.driveDirectory),
-        lastAt: settings.last?.completedAt, error: loadError || errorMessage };
+        lastAt: isLastVerified() ? settings.last.completedAt : undefined,
+        lastUnconfirmed: Boolean(settings.last) && !isLastVerified(), error: loadError || errorMessage };
     },
     newKey: newRecoveryKey,
     connect: () => enqueue(async () => {
@@ -333,14 +359,17 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
     backupDrive: key => enqueue(async () => {
       try {
         const selectedKey = key || settings.autoKey;
-        try { return await uploadBackup(selectedKey, false); }
+        try { await uploadBackup(selectedKey, false); }
         catch (error) {
+          verifiedLast = undefined;
           if (!error.retryable) throw error;
           await delay(Math.min(retryMs, 1_000));
-          return await uploadBackup(selectedKey, false);
+          await uploadBackup(selectedKey, false);
         }
+        schedule(Math.max(1, verifiedUntil - Date.now()));
+        return settings.last;
       }
-      catch (error) { errorMessage = error.message; if (error.retryable) schedule(retryMs); throw error; }
+      catch (error) { verifiedLast = undefined; errorMessage = error.message; if (error.retryable) schedule(retryMs); throw error; }
     }),
     listDrive: legacy => enqueue(() => drive.list(mustBeConnected(), legacy === true ? undefined : mustHaveDirectory())),
     previewFile: key => local(async () => {

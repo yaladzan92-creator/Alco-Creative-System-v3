@@ -399,3 +399,60 @@ test('Desktop OAuth uses drive.file and PKCE, and Drive conflict retry verifies 
   rejectUploadUrl = true;
   await assert.rejects(client.upload(refresh, id, 'first.acsb', 'verified payload', mapping), /Sesi upload Drive tidak valid/);
 });
+
+test('unchanged automatic backup revalidates, stops on ambiguous 404, and manual action replaces it once', async t => {
+  const dir = await temporary(t);
+  let allocations = 0;
+  let checks = 0;
+  let reason;
+  const storage = createProjectStorage(path.join(dir, 'active'));
+  await storage.write(null, database);
+  const drive = {
+    configured: true, authorize: async () => 'grant',
+    bindDirectory: async (_refresh, id) => ({ backupId: id }), validateDirectory: async () => {},
+    allocate: async () => 'backup-' + ++allocations, upload: async () => {},
+    async verify() {
+      checks++;
+      if (reason) throw Object.assign(new Error('fixture unavailable'), reason);
+    }
+  };
+  const make = () => createBackupService({ storage, directory: path.join(dir, 'cloud'), drive,
+    safeStorage: testSafeStorage(), dialogs: {}, verifyMs: 120, debounceMs: 10, retryMs: 10 });
+  async function until(predicate) {
+    const deadline = Date.now() + 8000;
+    while (!predicate() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(predicate(), 'periodic verification did not reach expected state');
+  }
+  const first = make();
+  t.after(() => first.stop());
+  await first.initialize(); await first.connect(); await first.bindDirectory('folder');
+  await first.backupDrive(key);
+  assert.ok(first.status().lastAt);
+  first.stop();
+  const second = make();
+  t.after(() => second.stop());
+  await second.initialize();
+  assert.equal(second.status().lastAt, undefined);
+  assert.equal(second.status().lastUnconfirmed, true);
+  await second.automatic(true, key);
+  await until(() => checks > 0 && second.status().lastAt);
+  assert.equal(allocations, 1);
+
+  reason = { status: 404, reason: 'trashed' };
+  await until(() => allocations === 2 && second.status().lastAt);
+  reason = { status: 404 };
+  await until(() => second.status().error?.includes('aksesnya berubah'));
+  assert.equal(second.status().lastAt, undefined);
+  assert.equal(allocations, 2);
+  await second.backupDrive(key);
+  assert.equal(allocations, 3);
+  assert.ok(second.status().lastAt);
+
+  for (const failure of [{ status: 403 }, { retryable: true }, { status: 0 }]) {
+    reason = failure;
+    await assert.rejects(second.backupDrive(key), /fixture unavailable/);
+    assert.equal(second.status().lastUnconfirmed, true);
+    assert.equal(second.status().lastAt, undefined);
+    assert.equal(allocations, 3);
+  }
+});

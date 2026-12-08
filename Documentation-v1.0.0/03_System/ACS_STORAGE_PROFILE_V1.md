@@ -26,6 +26,10 @@ Lihat [Panduan konfigurasi dan uji live OAuth Desktop](ACS_GOOGLE_DRIVE_OAUTH_SE
 - Mode otomatis perlu diaktifkan secara eksplisit dengan kunci pemulihan. Debounce 30 detik setelah penyimpanan, dengan deduplikasi isi bisnis. Pemilihan proyek aktif saja tidak menghasilkan versi baru. Retry otomatis mulai dari 15 detik dan dibatasi 15 menit per jeda. Tombol backup manual mencoba kembali sekali untuk kegagalan sementara. Antrean menyimpan ciphertext dan ID file Drive yang sama untuk menghindari duplikat, termasuk setelah restart. Backup otomatis berjalan saat Electron aktif. Pemakaian dan penyimpanan lokal tetap tersedia saat offline.
 - Referensi implementasi [OAuth Desktop](https://developers.google.com/identity/protocols/oauth2/native-app), [Drive resumable upload](https://developers.google.com/workspace/drive/api/guides/manage-uploads), [Drive file IDs](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/generateIds), dan [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
 
+Pemeriksaan backup terakhir memakai ID, parent, metadata ACS dan SHA-256 dari Drive. Pada mode otomatis, hasil verifikasi berlaku hingga 15 menit dalam proses berjalan. Pemeriksaan dijadwalkan lagi setelah berhasil, termasuk tanpa perubahan data, dan restart memulai dengan status belum terkonfirmasi. Backup manual selalu memverifikasi ulang sebelum memakai cadangan dengan fingerprint sama.
+
+File yang terkonfirmasi berada di sampah dapat diganti memakai ID baru. Respons 404 tanpa bukti tersebut berarti file tidak tersedia atau izin baca berubah. Mode otomatis menahan unggahan pengganti sampai pengguna memeriksa Drive dan meminta backup manual. Jika izin ditolak, checksum berbeda atau jaringan bermasalah, status valid dihapus. Gangguan sementara dijadwalkan ulang. Retry unggahan tetap memakai ID dan ciphertext yang tercatat pada antrean.
+
 ## Google Drive Directory Standard V1.1
 
 | ID | Gap baseline dan perilaku pilot |
@@ -58,7 +62,7 @@ Lihat [Panduan konfigurasi dan uji live OAuth Desktop](ACS_GOOGLE_DRIVE_OAUTH_SE
 
 | Status | Bukti |
 | --- | --- |
-| PASS | Suite Node 27/27, termasuk 29 pemeriksaan lisensi dalam suite lisensi. Mencakup pengikatan direktori, isolasi dua namespace, pembacaan backup legacy, penggunaan ulang ID antrean lama, dan regresi enkripsi, restore, rollback serta pemulihan offline. |
+| PASS | Suite Node 28/28, termasuk 29 pemeriksaan lisensi dalam suite lisensi. Mencakup verifikasi berkala, deduplikasi setelah restart, file di sampah, 404 ambigu, penolakan akses, gangguan jaringan, retry dengan ID tetap, serta regresi backup dan restore. |
 | PASS | Google OAuth dan Drive dengan respons tiruan. Scope, PKCE, state, callback Native Picker, pembuatan dengan reservasi persisten, konflik 409, refresh token, retry manual dan otomatis, pemulihan antrean setelah restart, ID stabil, pemeriksaan checksum remote, serta ekspor lokal saat koneksi Drive tertahan. |
 | PASS | Electron 44.1.1 pada Windows mengenkripsi fixture dengan safeStorage dan mendekripsinya setelah proses Electron dimulai ulang. |
 | PASS | Harness Electron 44.1.1 pada profil sintetis: `seed`, `verify`, `restart`. Chromium Local Storage lintas origin, preload dan IPC asli, backup/list/restore dengan Drive tiruan, kunci salah, pembatalan, rollback akibat gagal baca ulang, dan persistensi setelah proses baru. Runtime diagnostik memakai GPU dalam proses dan sandbox renderer dinonaktifkan khusus fixture. |

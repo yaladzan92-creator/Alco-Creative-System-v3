@@ -10,6 +10,7 @@ interface BackupStatus {
   directoryConfigured: boolean;
   automatic: boolean;
   lastAt?: string;
+  lastUnconfirmed?: boolean;
   error?: string;
 }
 
@@ -183,6 +184,7 @@ export function BusinessBackupDialog() {
                   {status?.connected && (status.directoryConfigured ? " Folder Backups terikat." : " Tetapkan folder Backups ACS.")}
                   {status?.automatic && " Backup otomatis aktif saat aplikasi berjalan."}
                   {status?.lastAt && " Backup terverifikasi terakhir " + new Date(status.lastAt).toLocaleString() + "."}
+                  {status?.lastUnconfirmed && " Backup terakhir belum terkonfirmasi di Drive."}
                 </p>
                 {status && !status.configured && <p className="text-sm">OAuth Desktop Google belum dikonfigurasi.</p>}
                 {status && !status.secure && <p className="text-sm">Penyimpanan aman sistem operasi tidak tersedia.</p>}
@@ -203,8 +205,7 @@ export function BusinessBackupDialog() {
                       {status.automatic ? "Matikan Backup Otomatis" : "Aktifkan Backup Otomatis"}
                     </Button>
                     <Button size="sm" variant="outline" disabled={!status.directoryConfigured || (!hasKey && !status.automatic)} onClick={() => void run(async () => {
-                      const result = await bridge.backupDrive(key || undefined);
-                      setNotice("Backup Drive terverifikasi pada " + new Date(result.completedAt).toLocaleString() + ".");
+                      await bridge.backupDrive(key || undefined);
                     }, true)}>Backup ke Drive</Button>
                     <Button size="sm" variant="outline" disabled={!status.directoryConfigured}
                       onClick={() => void run(() => loadFiles(false), true)}>Lihat Backup Drive</Button>
