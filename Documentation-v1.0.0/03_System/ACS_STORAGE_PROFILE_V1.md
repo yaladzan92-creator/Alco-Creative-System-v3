@@ -1,6 +1,6 @@
 # ACS Storage Profile V1
 
-Baseline integrasi `fe133df`. Verifikasi Google Drive dimulai dari `12406c3`. Kontrak [ALCO STORAGE STANDARD V1](https://chatgpt.com/library?file_id=libfile_941779fef370819181937115a35c7ade&account_id=personal).
+Baseline direktori `16943c7`. Kontrak [ALCO STORAGE STANDARD V1.1](https://chatgpt.com/library?file_id=libfile_c9b38e16d69481919b006e74fa5c6c3a&account_id=personal).
 
 ## Penyimpanan dan kompatibilitas
 
@@ -22,9 +22,24 @@ Lihat [Panduan konfigurasi dan uji live OAuth Desktop](ACS_GOOGLE_DRIVE_OAUTH_SE
 
 - Aktifkan Drive API di proyek Google Cloud. Siapkan OAuth client bertipe **Desktop app** dan jalankan Electron dengan environment `ACS_GOOGLE_DESKTOP_CLIENT_ID` serta `ACS_GOOGLE_DESKTOP_CLIENT_SECRET` jika client mengharuskannya. Konfigurasi ini dibaca proses Electron. Gunakan OAuth client yang sama pada perangkat yang akan melihat arsip melalui Drive. File `.acsb` yang sudah diunduh dapat dibuka secara lokal tanpa OAuth.
 - Otorisasi memakai browser sistem, callback loopback, PKCE dan state, serta scope `drive.file`. Putuskan akun untuk menghapus konfigurasi dan token lokal. Berkas yang sudah ada di Drive serta data bisnis lokal tetap tersedia.
-- Cadangan baru dibuat sebagai file privat bernama `ACS-Business-*.acsb` di My Drive. Tidak ada penghapusan atau rotasi otomatis. Aplikasi memverifikasi SHA-256 Drive sebelum menandai sukses. Backup kosong ditolak. Template awal sendiri tidak dihitung sebagai data bisnis. Konfigurasi merek dapat dicadangkan meski belum ada proyek. Versi yang sudah tersimpan tidak ditimpa.
+- Cadangan baru bernama `ACS-Business-*.acsb` ditulis hanya ke `My Drive/Aladzan Corpora Apps/ALCO Creative System/Backups`. Periksa izin berbagi yang diwarisi folder tujuan. Tidak ada penghapusan atau rotasi otomatis. Aplikasi memverifikasi parent, identitas produk, dan SHA-256 Drive sebelum menandai sukses. Backup kosong ditolak. Template awal sendiri tidak dihitung sebagai data bisnis. Konfigurasi merek dapat dicadangkan meski belum ada proyek. Versi yang sudah tersimpan tidak ditimpa.
 - Mode otomatis perlu diaktifkan secara eksplisit dengan kunci pemulihan. Debounce 30 detik setelah penyimpanan, dengan deduplikasi isi bisnis. Pemilihan proyek aktif saja tidak menghasilkan versi baru. Retry otomatis mulai dari 15 detik dan dibatasi 15 menit per jeda. Tombol backup manual mencoba kembali sekali untuk kegagalan sementara. Antrean menyimpan ciphertext dan ID file Drive yang sama untuk menghindari duplikat, termasuk setelah restart. Backup otomatis berjalan saat Electron aktif. Pemakaian dan penyimpanan lokal tetap tersedia saat offline.
 - Referensi implementasi [OAuth Desktop](https://developers.google.com/identity/protocols/oauth2/native-app), [Drive resumable upload](https://developers.google.com/workspace/drive/api/guides/manage-uploads), [Drive file IDs](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/generateIds), dan [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage).
+
+## Google Drive Directory Standard V1.1
+
+| ID | Gap baseline dan perilaku pilot |
+| --- | --- |
+| GD-01 | Sebelumnya tanpa induk bersama. ACS memeriksa ID induk yang terlihat langsung di root My Drive, menolak nama kembar yang terlihat saat pengikatan, dan tidak membuat atau mengedit induk. |
+| GD-02 | Sebelumnya semua backup ditulis ke root. File baru ditulis ke subfolder ACS dan Backups terikat. Pengikatan memvalidasi ketiga nama, tipe folder, relasi parent dan kemampuan menambah file. |
+| GD-03 | Sebelumnya hanya marker file privat. Pemetaan menyimpan ID Drive ketiga folder, ID root akun, `permissionId` akun, serta appId `alco-creative-system`, di pengaturan safeStorage yang ada. Folder produk dan Backups ditandai dengan `properties.alcoAppId` dan `properties.alcoDirectory`; folder induk tetap netral. |
+| GD-04 | Sebelumnya tanpa resolusi folder. Restart menggunakan pemetaan persisten dan memvalidasi ulang. Setelah disconnect, masuk ulang atau pada perangkat baru, tetapkan kembali ID yang sama. Binding ulang terhadap folder bertanda benar tidak menulis ulang metadata. Kandidat ambigu, folder dipindah, atau folder tersembunyi oleh scope menghentikan operasi baru. |
+| GD-05 | Sebelumnya listing menggunakan marker privat tanpa parent. Upload, daftar dan unduh baru memeriksa parent dan metadata ACS. Restore memverifikasi checksum Drive serta appId, versi, autentikasi, dan integritas dari berkas. |
+| GD-06 | Scope tetap `drive.file`. Mengetahui ID, memberi akses kepada akun Google, atau memakai proyek Cloud bersama tidak membuktikan ACS mendapat akses. Ketiga folder harus terlihat dan berstatus `isAppAuthorized` untuk ACS. Picker belum terintegrasi, sehingga folder yang belum diberi akses untuk client ACS menjadi blocker. |
+| GD-07 | **Lihat Backup Lama** membaca backup ACS bertanda lama di root secara terpisah, tanpa folder baru. Backup lama yang pernah dipindahkan dapat diunduh di Drive lalu dibuka lewat **Pilih Berkas Pemulihan**. Antrean lama memeriksa dulu apakah ID sudah tersimpan di root. Jika berkas belum ada, antrean hanya boleh ditulis ke folder ACS, dengan ID semula. |
+| GD-08 | ACS tidak membuat, memindahkan, atau menghapus folder. Pengikatan eksplisit hanya dapat menambahkan dua atribut pada folder produk ACS dan Backups yang terpilih. Backup versi lain, folder induk dan folder produk lain tidak diedit. Retensi otomatis tetap nonaktif. |
+| GD-09 | Akun Drive tetap opsional. Disconnect menghapus pengaturan akun/ikatan lokal tanpa menghapus backup cloud atau data bisnis. Token, lisensi dan Gemini API key tidak diekspor. |
+| GD-10 | Dua namespace produk, izin, ID tetap lintas sesi, duplikasi terlihat, akses file lama, verifikasi checksum dan isolasi unduhan diuji dengan respons Drive tiruan. Pengujian dua produk dengan akun Google live dan perangkat/profil baru tetap menjadi gerbang rilis. |
 
 ## Audit cakupan dan risiko
 
@@ -43,12 +58,12 @@ Lihat [Panduan konfigurasi dan uji live OAuth Desktop](ACS_GOOGLE_DRIVE_OAUTH_SE
 
 | Status | Bukti |
 | --- | --- |
-| PASS | Suite Node 20/20, termasuk 29 pemeriksaan lisensi dalam suite lisensi. Enkripsi dan checksum, kunci salah, backup kosong, verifikasi restore, snapshot, konflik, rollback, serta ekspor dan pemulihan offline pada dua profil berbeda. |
+| PASS | Suite Node 24/24, termasuk 29 pemeriksaan lisensi dalam suite lisensi. Mencakup pengikatan direktori, isolasi dua namespace, pembacaan backup legacy, penggunaan ulang ID antrean lama, dan regresi enkripsi, restore, rollback serta pemulihan offline. |
 | PASS | Google OAuth dan Drive dengan respons tiruan. Scope dan PKCE, refresh token, retry manual dan otomatis, pemulihan antrean setelah restart, ID stabil, pemeriksaan checksum remote, serta ekspor lokal saat koneksi Drive tertahan. |
 | PASS | Electron 44.1.1 pada Windows mengenkripsi fixture dengan safeStorage dan mendekripsinya setelah proses Electron dimulai ulang. |
 | PASS | Harness Electron 44.1.1 pada profil sintetis: `seed`, `verify`, `restart`. Chromium Local Storage lintas origin, preload dan IPC asli, backup/list/restore dengan Drive tiruan, kunci salah, pembatalan, rollback akibat gagal baca ulang, dan persistensi setelah proses baru. Runtime diagnostik memakai GPU dalam proses dan sandbox renderer dinonaktifkan khusus fixture. |
-| FAIL | Mode sandbox normal pada host pengujian: Chromium renderer `launch-failed`, exit code 49 sebelum seed. Mode aplikasi tetap memakai konfigurasi keamanan semula. Eksekusi awal regresi retry otomatis juga pernah timeout, lalu pengujian tunggal dan ulang suite penuh lulus. |
-| NOT RUN | Dialog interaktif, Google OAuth/Drive live, upgrade installer, dan uji perangkat fisik kedua. OAuth client Desktop belum dikonfigurasi di lingkungan uji. |
+| FAIL | Mode sandbox normal pada host pengujian: Chromium renderer `launch-failed`, exit code 49 sebelum seed. Mode aplikasi tetap memakai konfigurasi keamanan semula. |
+| NOT RUN | Penerimaan GD-10 pada dua produk dengan akun Drive live, grant nyata folder induk lintas OAuth client, perangkat fisik kedua, dialog interaktif dan upgrade installer. OAuth client Desktop belum dikonfigurasi di lingkungan uji dan Picker belum disediakan ACS. |
 
 Renderer migrasi sekarang memuat `about:blank` sebelum mengaktifkan perintah DevTools. Inisialisasi DevTools dan pembacaan masing-masing origin memiliki batas waktu. Jika gagal, startup mencatat kegagalan migrasi dan tetap membuka aplikasi dengan sumber lama utuh.
 

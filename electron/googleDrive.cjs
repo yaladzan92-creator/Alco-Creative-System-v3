@@ -1,11 +1,16 @@
 const http = require('node:http');
 const { once } = require('node:events');
 const { createHash, randomBytes } = require('node:crypto');
-const { maxBackupBytes, sha256 } = require('./businessBackup.cjs');
+const { appId, maxBackupBytes, sha256 } = require('./businessBackup.cjs');
 
 const scope = 'https://www.googleapis.com/auth/drive.file';
 const api = 'https://www.googleapis.com/drive/v3';
 const marker = 'acs-business-v1';
+const folderMime = 'application/vnd.google-apps.folder';
+const fileFields = 'id,name,mimeType,parents,trashed,driveId,properties,appProperties,isAppAuthorized,capabilities(canAddChildren,canEdit),createdTime,size,sha256Checksum';
+const rootName = 'Aladzan Corpora Apps';
+const productName = 'ALCO Creative System';
+const idPattern = /^[\w-]{1,150}$/;
 
 class DriveError extends Error {
   constructor(message, status = 0, retryable = false) {
@@ -124,21 +129,135 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
   }
 
   function fileUrl(id, query) {
-    if (typeof id !== 'string' || !/^[\w-]{1,150}$/.test(id)) throw new DriveError('ID backup Drive tidak valid.');
+    if (typeof id !== 'string' || !idPattern.test(id)) throw new DriveError('ID berkas atau folder Drive tidak valid.');
     return api + '/files/' + id + '?' + new URLSearchParams(query);
   }
 
-  async function verify(refresh, id, hash) {
-    const result = await drive(refresh, fileUrl(id, { fields: 'id,sha256Checksum,appProperties,trashed' }));
-    const file = await result.json();
+  function metadata(refresh, id) {
+    return drive(refresh, fileUrl(id, { fields: fileFields })).then(result => result.json());
+  }
+
+  async function listFiles(refresh, q, orderBy = 'createdTime desc') {
+    const params = new URLSearchParams({
+      q: 'trashed = false and (' + q + ')', spaces: 'drive', orderBy,
+      fields: 'nextPageToken,incompleteSearch,files(' + fileFields + ')', pageSize: '100'
+    });
+    const files = [];
+    let response;
+    do {
+      response = await (await drive(refresh, api + '/files?' + params)).json();
+      if (response.incompleteSearch) throw new DriveError('Pencarian Drive tidak lengkap. Coba lagi.', 0, true);
+      files.push(...(response.files || []));
+      if (response.nextPageToken) params.set('pageToken', response.nextPageToken);
+    } while (response.nextPageToken);
+    return files;
+  }
+
+  function validateFolder(folder, name, parent, needsWrite) {
+    if (!folder || !idPattern.test(folder.id || '') || folder.name !== name || folder.mimeType !== folderMime ||
+        folder.trashed || folder.driveId || folder.parents?.length !== 1 || folder.parents[0] !== parent ||
+        folder.isAppAuthorized !== true || (needsWrite && !folder.capabilities?.canAddChildren)) {
+      throw new DriveError('Struktur, parent, atau izin folder ACS tidak sesuai. Periksa folder dan akses drive.file.');
+    }
+  }
+
+  function checkProductMetadata(folder, role, binding) {
+    const props = folder.properties || {};
+    const matches = props.alcoAppId === appId && props.alcoDirectory === role;
+    if (matches) return true;
+    if (binding && props.alcoAppId === undefined && props.alcoDirectory === undefined && folder.capabilities?.canEdit) return false;
+    throw new DriveError('Metadata folder tidak cocok dengan ALCO Creative System.');
+  }
+
+  async function inspectDirectory(refresh, backupId, expected, needsWrite) {
+    const about = await drive(refresh, api + '/about?fields=user(permissionId)').then(result => result.json());
+    const accountId = about.user?.permissionId;
+    if (typeof accountId !== 'string' || !accountId ||
+        (expected && (expected.appId !== appId || expected.accountId !== accountId))) {
+      throw new DriveError('Pemetaan folder Drive berasal dari akun atau aplikasi lain.');
+    }
+    const backup = await metadata(refresh, backupId);
+    const product = await metadata(refresh, backup.parents?.[0]);
+    const root = await metadata(refresh, product.parents?.[0]);
+    const roots = await listFiles(refresh, "'root' in parents and mimeType = '" + folderMime + "' and name = '" + rootName + "'");
+    const myDriveId = roots.find(item => item.id === root.id)?.parents?.[0];
+    if (!myDriveId || !idPattern.test(myDriveId) || (expected && expected.myDriveId !== myDriveId)) {
+      throw new DriveError('Folder induk tidak terlihat di root My Drive untuk OAuth ACS.');
+    }
+    validateFolder(root, rootName, myDriveId, false);
+    validateFolder(product, productName, root.id, false);
+    validateFolder(backup, 'Backups', product.id, needsWrite);
+    const mapping = { accountId, myDriveId, appId, rootId: root.id, productId: product.id, backupId: backup.id };
+    if (backup.id !== backupId || (expected && ['rootId', 'productId', 'backupId'].some(key => expected[key] !== mapping[key]))) {
+      throw new DriveError('Folder Drive berpindah atau ID folder berubah. Periksa pemetaan.');
+    }
+    return { mapping, chain: [root, product, backup], roots };
+  }
+
+  async function bindDirectory(refresh, id) {
+    const { mapping, chain, roots } = await inspectDirectory(refresh, id, undefined, true);
+    const roles = ['product', 'backups'];
+    const tagged = chain.slice(1).map((folder, index) => checkProductMetadata(folder, roles[index], true));
+    if (chain[0].properties?.alcoAppId || chain[0].properties?.alcoDirectory) {
+      throw new DriveError('Folder induk memiliki metadata khusus produk dan tidak dapat digunakan sebagai induk bersama.');
+    }
+    if (roots.some(root => root.id !== mapping.rootId)) {
+      throw new DriveError('Folder induk Drive ambigu. Selesaikan folder bernama sama sebelum mengikat folder ACS.');
+    }
+    for (const folder of chain.slice(1)) {
+      const name = folder.name.replace(/'/g, "\\'");
+      const matches = await listFiles(refresh,
+        "'" + folder.parents[0] + "' in parents and mimeType = '" + folderMime + "' and name = '" + name + "'");
+      if (matches.some(candidate => candidate.id !== folder.id)) {
+        throw new DriveError('Folder Drive ambigu. Selesaikan folder bernama sama sebelum mengikat folder ACS.');
+      }
+    }
+    for (const [index, folder] of chain.slice(1).entries()) {
+      if (tagged[index]) continue;
+      await drive(refresh, fileUrl(folder.id, { fields: 'id' }), {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ properties: { alcoAppId: appId, alcoDirectory: roles[index] } })
+      });
+    }
+    await validateDirectory(refresh, mapping, true);
+    return mapping;
+  }
+
+  async function validateDirectory(refresh, mapping, needsWrite) {
+    if (!mapping) throw new DriveError('Tetapkan folder Backups ACS terlebih dahulu. Backup lokal tetap tersedia.');
+    const { chain } = await inspectDirectory(refresh, mapping.backupId, mapping, needsWrite);
+    if (chain[0].properties?.alcoAppId || chain[0].properties?.alcoDirectory) throw new DriveError('Metadata folder induk bersama tidak sesuai.');
+    checkProductMetadata(chain[1], 'product', false);
+    checkProductMetadata(chain[2], 'backups', false);
+  }
+
+  function isAcsFile(file, parent, legacy) {
+    if (!file || typeof parent !== 'string' || file.trashed || file.driveId || file.mimeType !== 'application/octet-stream' ||
+        file.parents?.length !== 1 || file.parents[0] !== parent || file.isAppAuthorized !== true ||
+        file.appProperties?.alcoBackup !== marker) return false;
+    return legacy ? !file.properties?.alcoAppId && !file.properties?.alcoDirectory :
+      file.properties?.alcoAppId === appId && file.properties?.alcoDirectory === 'backup';
+  }
+
+  const legacyFiles = refresh => listFiles(refresh,
+    "'root' in parents and appProperties has { key='alcoBackup' and value='" + marker + "' }");
+
+  async function permittedFile(refresh, file, mapping) {
+    if (mapping) return isAcsFile(file, mapping.backupId, false);
+    const member = (await legacyFiles(refresh)).find(item => item.id === file.id);
+    return Boolean(member && isAcsFile(file, member.parents?.[0], true));
+  }
+
+  async function verify(refresh, id, hash, mapping) {
+    const file = await metadata(refresh, id);
     if (file.trashed) throw new DriveError('Backup sudah berada di sampah Drive.', 404);
-    if (file.id !== id || file.sha256Checksum !== hash || file.appProperties?.alcoBackup !== marker) {
-      throw new DriveError('Checksum berkas Drive berbeda dari backup ACS.');
+    if (file.id !== id || !(await permittedFile(refresh, file, mapping)) || file.sha256Checksum !== hash) {
+      throw new DriveError('Checksum atau namespace berkas Drive berbeda dari backup ACS.');
     }
   }
 
   return {
-    configured, authorize,
+    configured, authorize, bindDirectory, validateDirectory,
     disconnect() { access = undefined; },
     async allocate(refresh) {
       const response = await drive(refresh, api + '/files/generateIds?count=1&space=drive');
@@ -147,9 +266,11 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
       return id;
     },
     verify,
-    async upload(refresh, id, name, raw) {
+    async upload(refresh, id, name, raw, mapping) {
+      await validateDirectory(refresh, mapping, true);
       const mimeType = 'application/octet-stream';
-      const metadata = JSON.stringify({ id, name, mimeType, appProperties: { alcoBackup: marker } });
+      const metadata = JSON.stringify({ id, name, mimeType, parents: [mapping.backupId],
+        appProperties: { alcoBackup: marker }, properties: { alcoAppId: appId, alcoDirectory: 'backup' } });
       try {
         const start = await drive(refresh, 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id', {
           method: 'POST', headers: { 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': mimeType,
@@ -165,27 +286,25 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
       } catch (error) {
         if (error.status !== 409) throw error;
       }
-      try { await verify(refresh, id, sha256(raw)); }
+      try { await verify(refresh, id, sha256(raw), mapping); }
       catch (error) {
         if (error.status === 404) throw new DriveError('Drive belum mengonfirmasi berkas backup.', 404, true);
         throw error;
       }
     },
-    async list(refresh) {
-      const params = new URLSearchParams({
-        q: "trashed = false and appProperties has { key='alcoBackup' and value='" + marker + "' }",
-        spaces: 'drive', orderBy: 'createdTime desc', fields: 'nextPageToken,files(id,name,createdTime,size)', pageSize: '100'
-      });
-      const files = [];
-      let response;
-      do {
-        response = await (await drive(refresh, api + '/files?' + params)).json();
-        files.push(...(response.files || []));
-        if (response.nextPageToken) params.set('pageToken', response.nextPageToken);
-      } while (response.nextPageToken);
+    async list(refresh, mapping) {
+      if (mapping) await validateDirectory(refresh, mapping, false);
+      const files = mapping ? (await listFiles(refresh, "'" + mapping.backupId + "' in parents and appProperties has { key='alcoBackup' and value='" +
+        marker + "' }")).filter(file => isAcsFile(file, mapping.backupId, false)) :
+        (await legacyFiles(refresh)).filter(file => isAcsFile(file, file.parents?.[0], true));
       return files.map(({ id, name, createdTime, size }) => ({ id, name, createdTime, size }));
     },
-    async download(refresh, id) {
+    async download(refresh, id, mapping) {
+      if (mapping) await validateDirectory(refresh, mapping, false);
+      const file = await metadata(refresh, id);
+      if (file.id !== id || !(await permittedFile(refresh, file, mapping)) || !/^[a-f0-9]{64}$/.test(file.sha256Checksum || '')) {
+        throw new DriveError('Berkas berada di luar namespace backup ACS atau checksum Drive tidak tersedia.');
+      }
       const response = await drive(refresh, fileUrl(id, { alt: 'media' }), {}, 120_000);
       let size = 0;
       const parts = [];
@@ -194,7 +313,9 @@ function createGoogleDrive({ clientId, clientSecret, openExternal, fetcher = fet
         if (size > maxBackupBytes) throw new DriveError('Ukuran backup Drive melebihi batas ACS.');
         parts.push(part);
       }
-      return Buffer.concat(parts).toString('utf8');
+      const bytes = Buffer.concat(parts);
+      if (sha256(bytes) !== file.sha256Checksum) throw new DriveError('Checksum unduhan Drive gagal diverifikasi.');
+      return bytes.toString('utf8');
     }
   };
 }

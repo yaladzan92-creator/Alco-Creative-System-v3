@@ -175,6 +175,8 @@ test('automatic Drive backup debounces, retries one persisted ID after restart, 
   const drive = {
     configured: true,
     authorize: async () => 'fixture-refresh-token',
+    bindDirectory: async (_refresh, id) => ({ backupId: id }),
+    validateDirectory: async () => {},
     disconnect() {},
     allocate: async () => 'test-id-' + ++allocations,
     async upload(_refresh, id, name, raw) {
@@ -202,6 +204,8 @@ test('automatic Drive backup debounces, retries one persisted ID after restart, 
   t.after(() => first.stop());
   await first.initialize();
   await first.connect();
+  await assert.rejects(first.backupDrive(key), /Tetapkan folder/);
+  await first.bindDirectory('fixture-backups');
   await first.automatic(true, key);
   first.changed();
   const next = JSON.stringify({ ...example, 'projects/example': { name: 'Latest autosaved edit' } });
@@ -221,6 +225,7 @@ test('automatic Drive backup debounces, retries one persisted ID after restart, 
   const second = make();
   t.after(() => second.stop());
   await second.initialize();
+  assert.equal(second.status().directoryConfigured, true);
   await until(() => second.status().lastAt !== undefined);
   assert.equal(allocations, 1);
   assert.equal(await second.listDrive().then(files => files.length), 1);
@@ -245,6 +250,8 @@ test('manual Drive backup retries a temporary failure without enabling automatic
   const release = Promise.withResolvers();
   const drive = {
     configured: true, authorize: async () => 'refresh', allocate: async () => 'manual-id',
+    bindDirectory: async (_refresh, id) => ({ backupId: id }),
+    validateDirectory: async () => {},
     async upload(_refresh, id, _name, raw) {
       attempts.push({ id, raw });
       if (attempts.length === 1) {
@@ -260,6 +267,7 @@ test('manual Drive backup retries a temporary failure without enabling automatic
   t.after(() => service.stop());
   await service.initialize();
   await service.connect();
+  await service.bindDirectory('fixture-backups');
   const cloud = service.backupDrive(key);
   await started.promise;
   let timeout;
@@ -277,6 +285,38 @@ test('manual Drive backup retries a temporary failure without enabling automatic
   assert.equal(service.status().automatic, false);
 });
 
+test('pre-standard pending backup keeps its ID and is only uploaded to the bound folder', async t => {
+  const dir = await temporary(t);
+  const storage = createProjectStorage(path.join(dir, 'active'));
+  await storage.write(null, database);
+  const vault = testSafeStorage();
+  const raw = archive();
+  const { fingerprint } = require('../electron/businessBackup.cjs');
+  const upload = { id: 'old-reservation', name: 'pending.acsb', hash: sha256(raw), digest: fingerprint(records, key) };
+  await fs.writeFile(path.join(dir, 'drive-settings.enc'), vault.encryptString(JSON.stringify({ refresh: 'fixture', upload })));
+  await fs.writeFile(path.join(dir, 'drive-pending.acsb'), raw);
+  const uploads = [];
+  const drive = {
+    configured: true, bindDirectory: async (_refresh, id) => ({ backupId: id }), async validateDirectory() {},
+    async verify(_refresh, _id, _hash, mapping) {
+      if (!mapping) throw Object.assign(new Error('No existing root file'), { status: 404 });
+    },
+    async upload(_refresh, id, _name, bytes, mapping) { uploads.push({ id, bytes, folder: mapping.backupId }); },
+    allocate() { assert.fail('An existing reservation must be reused'); },
+    async list(_refresh, mapping) { return mapping ? [] : [{ id: 'existing-legacy-backup' }]; }
+  };
+  const service = createBackupService({ storage, directory: dir, safeStorage: vault, drive, dialogs: {} });
+  t.after(() => service.stop());
+  await service.initialize();
+  assert.deepEqual(await service.listDrive(true), [{ id: 'existing-legacy-backup' }]);
+  await assert.rejects(service.backupDrive(key), /Tetapkan folder/);
+  assert.equal(uploads.length, 0);
+  await service.bindDirectory('bound-folder');
+  assert.equal((await service.backupDrive(key)).id, upload.id);
+  assert.deepEqual(uploads.map(item => ({ id: item.id, hash: sha256(item.bytes), folder: item.folder })),
+    [{ id: upload.id, hash: upload.hash, folder: 'bound-folder' }]);
+});
+
 test('Desktop OAuth uses drive.file and PKCE, and Drive conflict retry verifies the original SHA-256', async () => {
   let uploadCount = 0;
   let expectedHash = '';
@@ -285,6 +325,13 @@ test('Desktop OAuth uses drive.file and PKCE, and Drive conflict retry verifies 
   let challenge;
   let callbackUri;
   let rejectUploadUrl = false;
+  const folder = (id, name, parent, properties = {}) => ({ id, name, parents: [parent], properties,
+    mimeType: 'application/vnd.google-apps.folder', isAppAuthorized: true, capabilities: { canAddChildren: true } });
+  const root = folder('alco-root', 'Aladzan Corpora Apps', 'my-drive');
+  const product = folder('product', 'ALCO Creative System', root.id, { alcoAppId: 'alco-creative-system', alcoDirectory: 'product' });
+  const backups = folder('backup-folder', 'Backups', product.id, { alcoAppId: 'alco-creative-system', alcoDirectory: 'backups' });
+  const mapping = { accountId: 'fixture-account', appId: 'alco-creative-system', myDriveId: 'my-drive',
+    rootId: root.id, productId: product.id, backupId: backups.id };
   const client = createGoogleDrive({
     clientId: 'fixture', clientSecret: 'fixture', async openExternal(target) {
       const auth = new URL(target);
@@ -318,8 +365,14 @@ test('Desktop OAuth uses drive.file and PKCE, and Drive conflict retry verifies 
         if (!refreshes) return new Response(null, { status: 401 });
         return Response.json({ ids: ['fixture-id'] });
       }
+      if (url.pathname.endsWith('/about')) return Response.json({ user: { permissionId: mapping.accountId } });
+      if (url.pathname === '/drive/v3/files') return Response.json({ files: [root] });
+      const match = [root, product, backups].find(item => url.pathname.endsWith('/' + item.id));
+      if (match) return Response.json(match);
       if (url.pathname === '/upload/drive/v3/files' && options.method === 'POST') {
-        assert.equal(JSON.parse(options.body).id, 'fixture-id');
+        const metadata = JSON.parse(options.body);
+        assert.equal(metadata.id, 'fixture-id');
+        assert.deepEqual(metadata.parents, [backups.id]);
         if (rejectUploadUrl) return new Response(null, { headers: { location: 'https://invalid.test/upload/drive/v3/files' } });
         if (uploadCount) return new Response(null, { status: 409 });
         return new Response(null, { headers: { location: 'https://www.googleapis.com/upload/drive/v3/files?upload_id=fixture' } });
@@ -330,17 +383,19 @@ test('Desktop OAuth uses drive.file and PKCE, and Drive conflict retry verifies 
         expectedHash = sha256(options.body);
         return Response.json({ id: 'fixture-id' });
       }
-      return Response.json({ id: 'fixture-id', sha256Checksum: expectedHash, appProperties: { alcoBackup: 'acs-business-v1' } });
+      return Response.json({ id: 'fixture-id', sha256Checksum: expectedHash, parents: [backups.id],
+        mimeType: 'application/octet-stream', isAppAuthorized: true,
+        appProperties: { alcoBackup: 'acs-business-v1' }, properties: { alcoAppId: 'alco-creative-system', alcoDirectory: 'backup' } });
     }
   });
   const refresh = await client.authorize();
   assert.equal(refresh, 'refresh');
   const id = await client.allocate(refresh);
   assert.equal(refreshes, 1);
-  await client.upload(refresh, id, 'first.acsb', 'verified payload');
-  await client.upload(refresh, id, 'first.acsb', 'verified payload');
+  await client.upload(refresh, id, 'first.acsb', 'verified payload', mapping);
+  await client.upload(refresh, id, 'first.acsb', 'verified payload', mapping);
   assert.equal(uploadCount, 1);
-  await assert.rejects(client.verify(refresh, id, 'wrong'), /Checksum/);
+  await assert.rejects(client.verify(refresh, id, 'wrong', mapping), /Checksum/);
   rejectUploadUrl = true;
-  await assert.rejects(client.upload(refresh, id, 'first.acsb', 'verified payload'), /Sesi upload Drive tidak valid/);
+  await assert.rejects(client.upload(refresh, id, 'first.acsb', 'verified payload', mapping), /Sesi upload Drive tidak valid/);
 });

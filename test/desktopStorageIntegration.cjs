@@ -59,6 +59,8 @@ function mockDrive() {
   driveModule.createGoogleDrive = () => ({
     configured: true,
     authorize: async () => 'fixture-refresh-token',
+    bindDirectory: async (_refresh, id) => ({ backupId: id }),
+    validateDirectory: async () => {},
     allocate: async () => 'fixture-id',
     async upload(_refresh, id, name, raw) { files.set(id, { id, name, raw }); },
     async verify(_refresh, id) { assert.ok(files.has(id)); },
@@ -139,6 +141,8 @@ async function verify() {
           );
           assert.equal((await backup('status')).connected, false);
           await backup('connect');
+          await backup('bindDirectory', 'fixture-backups');
+          assert.equal((await backup('status')).directoryConfigured, true);
           const key = await backup('newKey');
           await backup('backupDrive', key);
           const files = await backup('listDrive');

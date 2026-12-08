@@ -177,7 +177,7 @@ ipcMain.handle('acs-storage-write', async (event, expected, raw, snapshot) => {
   await projectStorage.write(expected, raw, snapshot === true);
   if (expected !== raw) businessBackup.changed();
 });
-for (const action of ['status', 'newKey', 'connect', 'disconnect', 'automatic', 'exportFile', 'backupDrive',
+for (const action of ['status', 'newKey', 'connect', 'disconnect', 'bindDirectory', 'automatic', 'exportFile', 'backupDrive',
   'listDrive', 'previewFile', 'previewDrive', 'cancelRestore', 'restore']) {
   ipcMain.handle('acs-backup-' + action, (event, ...args) => {
     assertStorageSender(event);

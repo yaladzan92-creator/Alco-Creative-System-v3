@@ -7,6 +7,7 @@ interface BackupStatus {
   configured: boolean;
   secure: boolean;
   connected: boolean;
+  directoryConfigured: boolean;
   automatic: boolean;
   lastAt?: string;
   error?: string;
@@ -30,12 +31,13 @@ interface BackupBridge {
   newKey(): Promise<string>;
   connect(): Promise<void>;
   disconnect(): Promise<void>;
+  bindDirectory(id: string): Promise<void>;
   automatic(enabled: boolean, key?: string): Promise<void>;
   exportFile(key: string): Promise<boolean>;
   backupDrive(key?: string): Promise<{ completedAt: string }>;
-  listDrive(): Promise<DriveBackup[]>;
+  listDrive(legacy?: boolean): Promise<DriveBackup[]>;
   previewFile(key: string): Promise<RestorePreview | null>;
-  previewDrive(id: string, key: string): Promise<RestorePreview>;
+  previewDrive(id: string, key: string, legacy?: boolean): Promise<RestorePreview>;
   cancelRestore(): Promise<void>;
   restore(id: string): Promise<void>;
 }
@@ -53,6 +55,8 @@ export function BusinessBackupDialog() {
   const [showKey, setShowKey] = useState(false);
   const [status, setStatus] = useState<BackupStatus>();
   const [driveFiles, setDriveFiles] = useState<DriveBackup[]>([]);
+  const [folderId, setFolderId] = useState("");
+  const [legacyFiles, setLegacyFiles] = useState(false);
   const [selected, setSelected] = useState("");
   const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [notice, setNotice] = useState("");
@@ -69,6 +73,17 @@ export function BusinessBackupDialog() {
 
   if (!bridge) return null;
   const hasKey = key.trim().length > 0;
+
+  async function loadFiles(legacy: boolean) {
+    setDriveFiles([]);
+    setFolderId("");
+    setSelected("");
+    const files = await bridge!.listDrive(legacy);
+    setLegacyFiles(legacy);
+    setDriveFiles(files);
+    setSelected(files[0]?.id ?? "");
+    if (!files.length) setNotice(legacy ? "Belum ada backup lama ACS di root My Drive." : "Belum ada backup di folder Backups ACS.");
+  }
 
   async function run(action: () => Promise<void>, canClose = false) {
     setBusy(true);
@@ -160,6 +175,7 @@ export function BusinessBackupDialog() {
                 <legend className="text-sm font-semibold">Google Drive (opsional)</legend>
                 <p className="text-sm text-muted-foreground">
                   {status?.connected ? "Akun tersambung." : "Akun belum tersambung."}
+                  {status?.connected && (status.directoryConfigured ? " Folder Backups terikat." : " Tetapkan folder Backups ACS.")}
                   {status?.automatic && " Backup otomatis aktif saat aplikasi berjalan."}
                   {status?.lastAt && " Backup terverifikasi terakhir " + new Date(status.lastAt).toLocaleString() + "."}
                 </p>
@@ -177,22 +193,31 @@ export function BusinessBackupDialog() {
                       onClick={() => void run(() => bridge.connect(), true)}>Hubungkan Google Drive</Button>
                   )}
                   {status?.connected && <>
-                    <Button size="sm" variant="outline" disabled={!status.automatic && !hasKey}
+                    <Button size="sm" variant="outline" disabled={!status.directoryConfigured || (!status.automatic && !hasKey)}
                       onClick={() => void run(() => bridge.automatic(!status.automatic, key))}>
                       {status.automatic ? "Matikan Backup Otomatis" : "Aktifkan Backup Otomatis"}
                     </Button>
-                    <Button size="sm" variant="outline" disabled={!hasKey && !status.automatic} onClick={() => void run(async () => {
+                    <Button size="sm" variant="outline" disabled={!status.directoryConfigured || (!hasKey && !status.automatic)} onClick={() => void run(async () => {
                       const result = await bridge.backupDrive(key || undefined);
                       setNotice("Backup Drive terverifikasi pada " + new Date(result.completedAt).toLocaleString() + ".");
                     }, true)}>Backup ke Drive</Button>
-                    <Button size="sm" variant="outline" onClick={() => void run(async () => {
-                      const files = await bridge.listDrive();
-                      setDriveFiles(files);
-                      setSelected(files[0]?.id ?? "");
-                      if (!files.length) setNotice("Belum ada backup ACS di Drive.");
-                    }, true)}>Lihat Backup Drive</Button>
+                    <Button size="sm" variant="outline" disabled={!status.directoryConfigured}
+                      onClick={() => void run(() => loadFiles(false), true)}>Lihat Backup Drive</Button>
+                    <Button size="sm" variant="outline" onClick={() => void run(() => loadFiles(true), true)}>Lihat Backup Lama</Button>
                   </>}
                 </div>
+                {status?.connected && <div className="space-y-2">
+                  <label htmlFor="acs-drive-folder" className="text-sm">ID folder Backups ACS</label>
+                  <Input id="acs-drive-folder" value={folderId} onChange={event => setFolderId(event.target.value)} />
+                  <p className="text-sm text-muted-foreground">Gunakan Aladzan Corpora Apps / ALCO Creative System / Backups di My Drive.</p>
+                  <Button size="sm" variant="outline" disabled={!folderId.trim()} onClick={() => void run(async () => {
+                    await bridge.bindDirectory(folderId);
+                    setFolderId("");
+                    setSelected("");
+                    setDriveFiles([]);
+                    setNotice("Jalur dan akses folder Backups ACS terverifikasi.");
+                  })}>Tetapkan Folder</Button>
+                </div>}
                 {driveFiles.length > 0 && (
                   <div className="flex flex-col gap-2">
                     <label htmlFor="acs-drive-backup" className="text-sm">Pilih backup Drive</label>
@@ -203,7 +228,7 @@ export function BusinessBackupDialog() {
                       </option>)}
                     </select>
                     <Button size="sm" variant="outline" disabled={!hasKey || !selected} onClick={() => void run(async () => {
-                      setPreview(await bridge.previewDrive(selected, key));
+                      setPreview(await bridge.previewDrive(selected, key, legacyFiles));
                     })}>Tinjau Pemulihan Drive</Button>
                   </div>
                 )}

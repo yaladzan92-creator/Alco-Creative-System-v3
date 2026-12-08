@@ -42,10 +42,19 @@ if (!(Test-Path -LiteralPath $acsExe -PathType Leaf)) { throw 'Executable ACS ti
 
 Jika dijalankan dari shortcut, atur variabel lingkungan Windows pada akun pengguna sebelum peluncuran dan pastikan proses peluncur menerima environment terbaru. Jangan menaruh client secret di argumen shortcut, source, atau log. Setelah selesai menguji lewat PowerShell, tutup aplikasi sebelum mengakhiri sesi atau membersihkan variabel tersebut.
 
+## Tetapkan direktori Google Drive V1.1
+
+1. Buka **My Drive** di browser sebagai akun yang dihubungkan ke ACS. Gunakan folder `Aladzan Corpora Apps` yang sudah ada. Jika langkah ini dilakukan pertama kali, periksa dulu tidak ada duplikat, lalu buat folder yang belum ada hingga jalur `Aladzan Corpora Apps / ALCO Creative System / Backups`. Gunakan folder sungguhan di My Drive. Shared Drives dan shortcut tidak cocok dengan jalur ini.
+2. Buka folder Backups dan salin ID sesudah `/folders/` pada alamat Drive. Tinjau izin berbagi yang diwarisi. Buka **Dashboard Proyek → Backup Bisnis**, hubungkan akun, masukkan ID, lalu klik **Tetapkan Folder**.
+3. ACS membaca ketiga folder memakai token `drive.file`, memeriksa parent, identitas akun dan kemampuan menambah file, serta menandai dua folder khusus ACS. Aplikasi tidak mengubah induk bersama. ID tersimpan sampai akun diputus. Pada profil baru atau setelah login ulang, gunakan ID Backups yang sama untuk mengikat ulang.
+4. Jika muncul `403`, `404`, atau folder tidak terlihat, pastikan OAuth client ACS memang memiliki grant per folder. ID saja dan berbagi folder ke alamat email tidak memberikan grant aplikasi. Grant folder yang sudah ada dapat diberikan melalui alur Google Picker yang menggunakan proyek/client yang sesuai. ACS pilot belum menyediakan Picker sendiri. Bila grant tersebut belum tersedia, hentikan alur Drive dan gunakan **Simpan Backup**. Jangan membuat struktur kedua atau menaikkan scope sebagai jalan pintas. [Scope Drive](https://developers.google.com/workspace/drive/api/guides/api-specific-auth) dan [Google Picker](https://developers.google.com/workspace/drive/picker/guides/web-picker).
+5. **Lihat Backup Lama** tetap tersedia tanpa ikatan folder. Untuk backup lama yang telah dipindahkan dari root, unduh berkas `.acsb` dari Drive lalu gunakan **Pilih Berkas Pemulihan**.
+
 ## Uji live dengan akun dan profil uji
 
 - Buka **Dashboard Proyek → Backup Bisnis**. Hubungkan Drive dan konfirmasi izin Google. Buat proyek sintetis dengan teks dan media. Buat recovery key dan simpan secara terpisah.
-- Buat backup manual. Periksa status terverifikasi, lihat daftar backup di ACS, dan pastikan file baru muncul di My Drive. Buat edit kedua lalu uji backup otomatis setelah debounce. Ulangi dengan koneksi sengaja terputus dan periksa data lokal masih dapat diakses serta backup berhasil setelah koneksi pulih.
+- Ikat folder dan buat backup manual. Periksa status terverifikasi, daftar ACS, dan pastikan file baru muncul di folder Backups ACS. Buat edit kedua lalu uji backup otomatis setelah debounce. Ulangi dengan koneksi sengaja terputus dan periksa data lokal masih dapat diakses serta backup berhasil setelah koneksi pulih.
+- Dari produk ALCO kedua, validasi ID induk yang sama dengan OAuth client produk itu. Periksa ID folder produk dan Backups berbeda. Ulangi setelah login ulang dan pada profil baru. Uji akses ditolak, nama kembar, dan ID folder produk lain. Pastikan pencarian serta restore ACS hanya menerima backup ACS. Bagian ini masih perlu akun dan dua produk yang dapat diuji live.
 - Buka backup di profil atau perangkat uji kedua dengan akun dan client yang sama. Uji kunci salah, batalkan pratinjau yang benar, lalu konfirmasi restore. Bandingkan isi proyek dan media setelah reload. Uji pula file `.acsb` lokal tanpa akun Google.
 - Jika OAuth menolak akses, periksa tipe client, akun test user, status publikasi, dan kebijakan administrator Workspace. Jika refresh token kedaluwarsa, putuskan koneksi lokal lalu sambungkan kembali. Putuskan koneksi lokal tidak mencabut grant di akun Google. Cabut akses di akun Google jika ingin menghentikan otorisasi di sana.
 

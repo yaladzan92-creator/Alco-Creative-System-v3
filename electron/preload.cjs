@@ -26,12 +26,13 @@ contextBridge.exposeInMainWorld('acsBusinessBackup', {
   newKey: () => ipcRenderer.invoke('acs-backup-newKey'),
   connect: () => ipcRenderer.invoke('acs-backup-connect'),
   disconnect: () => ipcRenderer.invoke('acs-backup-disconnect'),
+  bindDirectory: id => ipcRenderer.invoke('acs-backup-bindDirectory', id),
   automatic: (enabled, key) => ipcRenderer.invoke('acs-backup-automatic', enabled, key),
   exportFile: key => ipcRenderer.invoke('acs-backup-exportFile', key),
   backupDrive: key => ipcRenderer.invoke('acs-backup-backupDrive', key),
-  listDrive: () => ipcRenderer.invoke('acs-backup-listDrive'),
+  listDrive: legacy => ipcRenderer.invoke('acs-backup-listDrive', legacy),
   previewFile: key => ipcRenderer.invoke('acs-backup-previewFile', key),
-  previewDrive: (id, key) => ipcRenderer.invoke('acs-backup-previewDrive', id, key),
+  previewDrive: (id, key, legacy) => ipcRenderer.invoke('acs-backup-previewDrive', id, key, legacy),
   cancelRestore: () => ipcRenderer.invoke('acs-backup-cancelRestore'),
   restore: id => ipcRenderer.invoke('acs-backup-restore', id)
 });

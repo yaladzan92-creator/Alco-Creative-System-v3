@@ -108,12 +108,27 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
     return settings.refresh;
   }
 
+  function mustHaveDirectory() {
+    if (!settings.driveDirectory) throw new Error('Tetapkan folder Backups ACS sebelum mengirim backup Drive.');
+    return settings.driveDirectory;
+  }
+
   async function finishUpload(refresh) {
     const { id, name, hash, digest } = settings.upload;
+    let mapping = settings.upload.mapping;
     const raw = await readBackupFile(pendingFile);
     if (sha256(raw) !== hash) throw new Error('Berkas antrean Drive rusak. Hubungkan ulang Drive untuk mengatur ulang antrean.');
-    await drive.upload(refresh, id, name, raw);
-    const last = { id, name, hash, digest, completedAt: new Date().toISOString() };
+    if (!mapping) {
+      // A pre-standard retry may already exist in My Drive. Verify it without moving it.
+      try { await drive.verify(refresh, id, hash); }
+      catch (error) {
+        if (error.status !== 404) throw error;
+        mapping = mustHaveDirectory();
+        await setSettings({ ...settings, upload: { ...settings.upload, mapping } });
+      }
+    }
+    if (mapping) await drive.upload(refresh, id, name, raw, mapping);
+    const last = { id, name, hash, digest, folderId: mapping?.backupId, completedAt: new Date().toISOString() };
     await setSettings({ ...settings, upload: undefined, last });
     await fs.rm(pendingFile, { force: true }).catch(() => {});
     return last;
@@ -123,14 +138,16 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
     errorMessage = null;
     recoveryKey(key);
     const refresh = mustBeConnected();
+    const mapping = mustHaveDirectory();
+    await drive.validateDirectory(refresh, mapping, true);
     if (settings.upload) await finishUpload(refresh);
     const data = projectBusinessRecords(await storage.read());
     assertNonempty(data);
     const digest = fingerprint(data, key);
-    if (settings.last?.digest === digest) {
+    if (settings.last?.digest === digest && settings.last.folderId === mapping.backupId) {
       if (automatic) return settings.last;
       try {
-        await drive.verify(refresh, settings.last.id, settings.last.hash);
+        await drive.verify(refresh, settings.last.id, settings.last.hash, mapping);
         return settings.last;
       } catch (error) {
         if (error.status !== 404) throw error;
@@ -141,12 +158,12 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
     const id = await drive.allocate(refresh);
     const name = 'ACS-Business-' + createdAt.replace(/[:.]/g, '-') + '-' + backupId + '.acsb';
     await atomicReplace(pendingFile, Buffer.from(raw));
-    await setSettings({ ...settings, upload: { id, name, hash: sha256(raw), digest } });
+    await setSettings({ ...settings, upload: { id, name, hash: sha256(raw), digest, mapping } });
     return finishUpload(refresh);
   }
 
   function schedule(delay = debounceMs) {
-    if (stopped || !settings.autoKey || !settings.refresh || !drive.configured) return;
+    if (stopped || !settings.autoKey || !settings.refresh || !settings.driveDirectory || !drive.configured) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       void enqueue(async () => {
@@ -179,7 +196,8 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
     stop() { stopped = true; clearTimeout(timer); },
     status() {
       return { configured: drive.configured, secure: secureAvailable(), connected: Boolean(settings.refresh),
-        automatic: Boolean(settings.autoKey), lastAt: settings.last?.completedAt, error: loadError || errorMessage };
+        automatic: Boolean(settings.autoKey && settings.driveDirectory), directoryConfigured: Boolean(settings.driveDirectory),
+        lastAt: settings.last?.completedAt, error: loadError || errorMessage };
     },
     newKey: newRecoveryKey,
     connect: () => enqueue(async () => {
@@ -199,9 +217,23 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
       drive.disconnect();
       await fs.rm(pendingFile, { force: true }).catch(() => {});
     }),
+    bindDirectory: id => enqueue(async () => {
+      const folderId = typeof id === 'string' ? id.trim() : '';
+      if (settings.upload?.mapping && settings.upload.mapping.backupId !== folderId) {
+        throw new Error('Selesaikan antrean backup pada folder yang terikat sebelum mengganti folder.');
+      }
+      const mapping = await drive.bindDirectory(mustBeConnected(), folderId);
+      await setSettings({ ...settings, driveDirectory: mapping });
+      errorMessage = null;
+      retries = 0;
+      schedule();
+    }),
     automatic: (enabled, key) => enqueue(async () => {
       mustBeConnected();
-      if (enabled) recoveryKey(key);
+      if (enabled) {
+        mustHaveDirectory();
+        recoveryKey(key);
+      }
       await setSettings({ ...settings, autoKey: enabled ? key.trim() : undefined });
       retries = 0;
       errorMessage = null;
@@ -237,17 +269,17 @@ function createBackupService({ storage, directory, safeStorage, drive, dialogs, 
       }
       catch (error) { errorMessage = error.message; if (error.retryable) schedule(retryMs); throw error; }
     }),
-    listDrive: () => enqueue(() => drive.list(mustBeConnected())),
+    listDrive: legacy => enqueue(() => drive.list(mustBeConnected(), legacy === true ? undefined : mustHaveDirectory())),
     previewFile: key => local(async () => {
       restore.cancel();
       recoveryKey(key);
       const file = await dialogs.open();
       return file ? restore.preview(await readBackupFile(file), key) : null;
     }),
-    previewDrive: (id, key) => enqueue(async () => {
+    previewDrive: (id, key, legacy) => enqueue(async () => {
       await local(() => restore.cancel());
       recoveryKey(key);
-      const raw = await drive.download(mustBeConnected(), id);
+      const raw = await drive.download(mustBeConnected(), id, legacy === true ? undefined : mustHaveDirectory());
       return local(() => restore.preview(raw, key));
     }),
     cancelRestore: () => local(() => restore.cancel()),
