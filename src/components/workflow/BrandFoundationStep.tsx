@@ -1,3 +1,4 @@
+import { brandStrategyContext, mergeBrandRecommendation, readBrandDraft } from "@/lib/workflowData";
 import React from "react";
 import { 
   Palette, 
@@ -65,21 +66,9 @@ const VISUAL_DIRECTIONS = [
 
 export default function BrandFoundationStep({ project, onSave, onSaveProject }: BrandFoundationStepProps) {
   const [loading, setLoading] = React.useState(false);
-  const [formData, setFormData] = React.useState({
-    brandName: project?.name || "",
-    brandPersonality: ["Modern", "Professional"],
-    communicationStyle: ["Direct Response", "Empathetic"],
-    visualDirection: "Modern Tech",
-    colors: {
-      primary: "#2563eb",
-      secondary: "#f1f5f9",
-      accent: "#f59e0b"
-    },
-    brandFeel: "",
-    companyName: "",
-    collaborations: "",
-    advertiserFigure: ""
-  });
+  const [formData, setFormData] = React.useState(() => readBrandDraft(project));
+  const strategy = brandStrategyContext(project);
+  const [saving, setSaving] = React.useState(false);
 
   const [aiAnalysis, setAiAnalysis] = React.useState<any>(null);
 
@@ -128,12 +117,16 @@ export default function BrandFoundationStep({ project, onSave, onSaveProject }: 
 
       const prompt = `
         Berdasarkan seluruh data strategi pemasaran yang telah dibuat sebelumnya:
-        - Niche Pasar: ${JSON.stringify(project?.nicheData?.selectedOption || project?.nicheData?.input || {})}
-        - Target Audiens: ${JSON.stringify(project?.audienceData?.selectedOption || project?.audienceData?.input || {})}
-        - Masalah Utama: ${JSON.stringify(project?.painPointData?.selectedOption || {})}
-        - Positioning: ${JSON.stringify(project?.positioningData?.selectedOption || {})}
-        - Paket Penawaran: ${JSON.stringify(project?.offerData?.selectedOption || {})}
+        - Niche Pasar: ${JSON.stringify(strategy.nicheData || {})}
+        - Target Audiens: ${JSON.stringify(strategy.audienceData || {})}
+        - Masalah Utama: ${JSON.stringify(strategy.painPointData || {})}
+        - Positioning: ${JSON.stringify(strategy.positioningData || {})}
+        - Paket Penawaran: ${JSON.stringify(strategy.offerData || {})}
         
+        - Produk aktual: ${JSON.stringify(strategy.product)}
+        - Marketing Angles: ${JSON.stringify(strategy.marketingAngles || {})}
+        - Gaya Copy: ${JSON.stringify(strategy.copyDirection || {})}
+
         PENTING: Pengguna telah mengisi sebagian atau seluruh nilai formulir Brand Foundation saat ini sebagai berikut:
         ${JSON.stringify(activeInputs)}
 
@@ -166,24 +159,7 @@ export default function BrandFoundationStep({ project, onSave, onSaveProject }: 
       const cleanText = response.text.replace(/```json\n?|```/g, "").trim();
       const data = JSON.parse(cleanText);
       
-      const updatedData = {
-         brandName: data.brandName || formData.brandName || project?.name || "",
-         brandPersonality: data.brandPersonality || formData.brandPersonality || ["Modern", "Professional"],
-         communicationStyle: data.communicationStyle || formData.communicationStyle || ["Direct Response", "Empathetic"],
-         visualDirection: data.visualDirection || formData.visualDirection || "Modern Tech",
-         colors: data.colors || formData.colors || {
-           primary: "#2563eb",
-           secondary: "#f1f5f9",
-           accent: "#f59e0b"
-         },
-         brandFeel: data.brandFeel || formData.brandFeel || "",
-         companyName: data.companyName || formData.companyName || "",
-         collaborations: data.collaborations || formData.collaborations || "",
-         advertiserFigure: data.advertiserFigure || formData.advertiserFigure || ""
-      };
-
-      setFormData(updatedData);
-      onSave(updatedData, false);
+      setFormData(previous => mergeBrandRecommendation(previous, data));
       toast.success("AI berhasil menyelaraskan dan melengkapi pondasi brand terbaik untuk strategi ads Anda!");
     } catch (err) {
       console.error(err);
@@ -194,28 +170,10 @@ export default function BrandFoundationStep({ project, onSave, onSaveProject }: 
   };
 
   React.useEffect(() => {
-    if (project?.brandFoundationData) {
-      const saved = project.brandFoundationData;
-      setFormData({
-        brandName: saved.brandName || project?.name || "",
-        brandPersonality: saved.brandPersonality || ["Modern", "Professional"],
-        communicationStyle: saved.communicationStyle || ["Direct Response", "Empathetic"],
-        visualDirection: saved.visualDirection || "Modern Tech",
-        colors: saved.colors || {
-          primary: "#2563eb",
-          secondary: "#f1f5f9",
-          accent: "#f59e0b"
-        },
-        brandFeel: saved.brandFeel || "",
-        companyName: saved.companyName || "",
-        collaborations: saved.collaborations || "",
-        advertiserFigure: saved.advertiserFigure || ""
-      });
-      if (saved.aiAnalysis) {
-        setAiAnalysis(saved.aiAnalysis);
-      }
-    }
-  }, [project]);
+    const saved = project?.brandFoundationData;
+    setFormData(readBrandDraft(project));
+    setAiAnalysis(saved?.draft?.aiAnalysis ?? saved?.aiAnalysis ?? null);
+  }, [project?.id, project?.brandFoundationData, project?.initialProductData]);
 
   const togglePersonality = (item: string) => {
     setFormData(prev => {
@@ -261,13 +219,14 @@ export default function BrandFoundationStep({ project, onSave, onSaveProject }: 
         stepName: "Step 9: Brand Foundation & Identity",
         defaultContext: `
         Proyek: ${project?.name}
-        Niche: ${JSON.stringify(project?.nicheData?.selectedOption || {})}
-        Target Audiens: ${JSON.stringify(project?.audienceData?.selectedOption || {})}
-        Pain Point Utama: ${JSON.stringify(project?.painPointData?.selectedOption || {})}
-        Product Positioning: ${JSON.stringify(project?.positioningData?.selectedOption || {})}
-        Offer Stack: ${JSON.stringify(project?.offerData?.selectedOption || {})}
-        Marketing Angles: ${JSON.stringify(project?.marketingAngles?.selectedOption || {})}
-        Gaya Copy: ${JSON.stringify(project?.copyDirection?.selectedOption || {})}
+        Niche: ${JSON.stringify(strategy.nicheData || {})}
+        Target Audiens: ${JSON.stringify(strategy.audienceData || {})}
+        Pain Point Utama: ${JSON.stringify(strategy.painPointData || {})}
+        Product Positioning: ${JSON.stringify(strategy.positioningData || {})}
+        Offer Stack: ${JSON.stringify(strategy.offerData || {})}
+        Marketing Angles: ${JSON.stringify(strategy.marketingAngles || {})}
+        Gaya Copy: ${JSON.stringify(strategy.copyDirection || {})}
+        Produk aktual: ${JSON.stringify(strategy.product)}
         
         PILIHAN BRANDING USER SAAT INI:
         Brand Name: ${formData.brandName}
@@ -302,10 +261,6 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
       const data = JSON.parse(cleanText);
       
       setAiAnalysis(data);
-      onSave({ 
-        ...formData, 
-        aiAnalysis: data 
-      }, false);
       toast.success("AI Optimizer berhasil menyelaraskan identitas brand Anda!");
     } catch (error: any) {
       console.error(error);
@@ -329,13 +284,20 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
     }
   };
 
-  const handleFixAndContinue = () => {
-    // Save current step data and proceed
-    onSave({
-      ...formData,
-      aiAnalysis
-    }, true);
-  };
+  async function saveBrand(approve: boolean) {
+    if (saving) return;
+    if (approve && !formData.brandName.trim()) {
+      toast.error("Isi nama brand sebelum menyetujui.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const draft = { ...formData, aiAnalysis };
+      await onSave(approve ? { ...draft, draft: null } : { draft }, approve);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
     <div className="space-y-8">
@@ -361,11 +323,11 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
         onApplyAll={(newVals) => {
           setFormData(prev => ({
             ...prev,
-            brandName: newVals.brandName || prev.brandName,
-            companyName: newVals.companyName || prev.companyName,
-            collaborations: newVals.collaborations || prev.collaborations,
-            advertiserFigure: newVals.advertiserFigure || prev.advertiserFigure,
-            brandFeel: newVals.brandFeel || prev.brandFeel
+            brandName: prev.brandName || newVals.brandName,
+            companyName: prev.companyName || newVals.companyName,
+            collaborations: prev.collaborations || newVals.collaborations,
+            advertiserFigure: prev.advertiserFigure || newVals.advertiserFigure,
+            brandFeel: prev.brandFeel || newVals.brandFeel
           }));
         }}
       />
@@ -511,7 +473,7 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
                     <span className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">Primary</span>
                     <input 
                       type="color" 
-                      value={formData.colors.primary} 
+                      value={formData.colors.primary || "#000000"}
                       onChange={(e) => handleColorChange('primary', e.target.value)}
                       className="w-10 h-10 rounded-lg cursor-pointer border border-border overflow-hidden bg-transparent"
                     />
@@ -528,7 +490,7 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
                     <span className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">Secondary</span>
                     <input 
                       type="color" 
-                      value={formData.colors.secondary} 
+                      value={formData.colors.secondary || "#000000"}
                       onChange={(e) => handleColorChange('secondary', e.target.value)}
                       className="w-10 h-10 rounded-lg cursor-pointer border border-border overflow-hidden bg-transparent"
                     />
@@ -545,7 +507,7 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
                     <span className="text-[9px] font-black uppercase tracking-wider text-muted-foreground">Accent</span>
                     <input 
                       type="color" 
-                      value={formData.colors.accent} 
+                      value={formData.colors.accent || "#000000"}
                       onChange={(e) => handleColorChange('accent', e.target.value)}
                       className="w-10 h-10 rounded-lg cursor-pointer border border-border overflow-hidden bg-transparent"
                     />
@@ -771,10 +733,11 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
 
       {/* Control Actions Area (StepWrapper interface) */}
       <StepWrapper
-        loading={loading}
+        loading={loading || saving}
         onGenerate={handleGenerateAIRecommendations}
-        onFixAndContinue={handleFixAndContinue}
-        hasResult={!!aiAnalysis}
+        onFixAndContinue={() => void saveBrand(true)}
+        onSaveProject={() => void saveBrand(false)}
+        hasResult={!!aiAnalysis || !!formData.brandName.trim()}
         activeStep={9}
       >
         <div className="p-4 bg-indigo-500/5 hover:bg-indigo-500/10 border border-indigo-500/10 rounded-2xl flex gap-3 items-start transition-all">
@@ -782,7 +745,7 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
           <div className="space-y-1 text-left">
             <span className="text-[10px] font-black uppercase text-indigo-400 tracking-wider">Consistency Guard Rule</span>
             <p className="text-xs text-muted-foreground leading-relaxed font-semibold">
-              Setelah branding di atas disetujui, **SEMUA output berikutnya** (termasuk Iklan Gambar, Carousel, Video, Landing Page Utama, dan Landing Page Checkout) akan otomatis disesuaikan agar persis mengikuti nilai visual & nada komunikasi brand yang serentak diatur di sini.
+              Simpan sebagai draft untuk dilanjutkan nanti. Setelah branding disetujui, periksa kembali hasil iklan dan landing page yang terdampak.
             </p>
           </div>
         </div>

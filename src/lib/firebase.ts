@@ -389,6 +389,20 @@ export function updateDoc(docRef: DocumentReference, data: any) {
   return setDoc(docRef, data, { merge: true });
 }
 
+// Exact workflow field updates use the existing serialized database writer.
+export async function saveWorkflowProject(projectId: string, change: (project: any) => any) {
+  const path = "projects/" + projectId;
+  const verified = await mutateDatabase(dbState => {
+    const project = dbState[path];
+    if (!project) throw new Error("Proyek tidak ditemukan.");
+    const next = change({ ...project, id: projectId });
+    dbState[path] = next;
+    return next;
+  });
+  triggerSnapshot(path, verified);
+  return verified;
+}
+
 export async function saveForgeResult(projectId: string, completion: ForgeCompletion, expected: unknown,
   expectedConflicts: ReturnType<typeof compareForgeOffer>, confirmFinished = false) {
   if (!projectId || projectId.includes("/")) throw new Error("ID proyek ACS tidak valid.");

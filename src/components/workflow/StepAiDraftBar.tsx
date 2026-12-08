@@ -43,11 +43,11 @@ export default function StepAiDraftBar({
       // 1. Gather confirmed context from prior steps & project using correct approved state fields
       const initProd = project?.initialProductData || {};
       const niche = project?.nicheData?.selectedOption || project?.nicheData?.input || {};
-      const audience = project?.audienceData?.selectedPersona || project?.audienceData?.selectedOption || project?.audienceData?.input || {};
+      const audience = project?.audienceData?.selectedOption || project?.audienceData?.selectedPersona || project?.audienceData?.input || {};
       const problem = project?.painPointData?.selectedOption || project?.painPointData?.input || {};
       const validation = project?.validationData?.selectedOption || project?.validationData?.input || {};
-      const positioning = project?.positioningData?.selectedPromise || project?.positioningData?.selectedOption || project?.positioningData?.input || {};
-      const offer = project?.offerData?.selectedOffer || project?.offerData?.input || {};
+      const positioning = project?.positioningData?.selectedOption || project?.positioningData?.selectedPromise || project?.positioningData?.input || {};
+      const offer = project?.offerData?.selectedOption || project?.offerData?.selectedOffer || project?.offerData?.input || {};
       const angles = project?.marketingAngles?.selectedAngles || project?.marketingAngles?.selectedOption || project?.marketingAngles?.input || {};
       const copy = project?.copyDirection?.selectedCopy || project?.copyDirection?.selectedOption || project?.copyDirection?.input || {};
       const brand = project?.brandFoundationData || {};

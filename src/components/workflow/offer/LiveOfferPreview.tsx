@@ -66,12 +66,12 @@ export default function LiveOfferPreview({
   }, [singleTotalMain, singleTotalBonus]);
 
   const singleSavings = React.useMemo(() => {
-    const baseline = singleTotalValue > 0 ? singleTotalValue : pricing.normalPrice;
+    const baseline = pricing.normalPrice;
     return Math.max(0, baseline - pricing.finalPrice);
   }, [singleTotalValue, pricing.normalPrice, pricing.finalPrice]);
 
   const singleSavingsPercent = React.useMemo(() => {
-    const baseline = singleTotalValue > 0 ? singleTotalValue : pricing.normalPrice;
+    const baseline = pricing.normalPrice;
     if (baseline <= 0) return 0;
     return Math.min(100, Math.round((singleSavings / baseline) * 100));
   }, [singleSavings, singleTotalValue, pricing.normalPrice]);
@@ -202,7 +202,7 @@ export default function LiveOfferPreview({
 
               <div className="p-4 bg-emerald-500/10 rounded-2xl border border-emerald-500/30 space-y-1">
                 <p className="text-xs font-black uppercase tracking-wider text-emerald-700">
-                  Investasi Promo Final Hari Ini:
+                  Harga jual:
                 </p>
                 <div className="flex items-baseline justify-center gap-2">
                   <span className="text-xs text-muted-foreground line-through font-bold">

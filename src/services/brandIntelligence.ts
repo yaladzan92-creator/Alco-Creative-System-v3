@@ -151,7 +151,7 @@ export function createDefaultBrandIntelligence(project: any = {}): BrandIntellig
  * MERGE WORKFLOW RESULT - Primary engine that turns flat project step outcomes into Brand Intelligence
  */
 export function mergeWorkflowResult(project: any): BrandIntelligence {
-  const bi = project?.brandIntelligence ? { ...createDefaultBrandIntelligence(project), ...project.brandIntelligence } : createDefaultBrandIntelligence(project);
+  const bi = project?.brandIntelligence ? { ...createDefaultBrandIntelligence(project), ...structuredClone(project.brandIntelligence) } : createDefaultBrandIntelligence(project);
 
   // Synchronize dynamic updates back over metadata
   bi.projectInfo.projectId = project?.id || bi.projectInfo.projectId;
@@ -161,8 +161,8 @@ export function mergeWorkflowResult(project: any): BrandIntelligence {
   // 1. STEP 1: Riset Niche Pasar -> Map to Brand Identity
   if (project?.initialProductData) {
     const ip = project.initialProductData;
-    bi.brandIdentity.brandName = bi.brandIdentity.brandName || ip.productName || "";
-    bi.brandIdentity.niche = project?.nicheData?.selectedOption?.name || ip.productName || bi.brandIdentity.niche;
+    bi.brandIdentity.brandName = ip.brandName || bi.brandIdentity.brandName || "";
+    bi.brandIdentity.niche = project?.nicheData?.selectedOption?.name || ip.productTopic || bi.brandIdentity.niche;
     bi.brandIdentity.industry = ip.productCategory === 'non_digital' ? 'Non-Digital / Retail / Jasa' : 'Digital Products';
     bi.brandIdentity.subNiche = ip.productFormat || bi.brandIdentity.subNiche;
     bi.brandIdentity.usp = ip.mainBenefit || bi.brandIdentity.usp;
@@ -239,13 +239,10 @@ export function mergeWorkflowResult(project: any): BrandIntelligence {
   if (project?.offerData) {
     const selectedOffer = project.offerData.selectedOption;
     if (selectedOffer) {
-      // Find and merge/update rather than appending duplicatively
-      const existingOfferIdx = bi.offers.findIndex((o: any) => o.id === selectedOffer.id || o.main_offer === selectedOffer.main_offer);
-      if (existingOfferIdx >= 0) {
-        bi.offers[existingOfferIdx] = selectedOffer;
-      } else {
-        bi.offers.push(selectedOffer);
-      }
+      const active = { ...selectedOffer, workflowActive: true };
+      bi.offers = [active, ...bi.offers.filter(offer => !offer?.workflowActive &&
+        !((selectedOffer.id && offer?.id === selectedOffer.id) ||
+          (selectedOffer.main_offer && offer?.main_offer === selectedOffer.main_offer)))];
     }
   }
 
@@ -258,13 +255,13 @@ export function mergeWorkflowResult(project: any): BrandIntelligence {
       const newAngles = angles.map((a: any) => a.title || a.angle_set_title).filter(Boolean);
       const newCtas = angles.map((a: any) => a.cta).filter(Boolean);
 
-      bi.contentStrategy.contentAngles = Array.from(new Set([...bi.contentStrategy.contentAngles, ...newAngles]));
-      bi.contentStrategy.ctaFrameworks = Array.from(new Set([...bi.contentStrategy.ctaFrameworks, ...newCtas]));
+      bi.contentStrategy.contentAngles = Array.from(new Set([...newAngles, ...bi.contentStrategy.contentAngles]));
+      bi.contentStrategy.ctaFrameworks = Array.from(new Set([...newCtas, ...bi.contentStrategy.ctaFrameworks]));
       bi.contentStrategy.contentThemes = [selectedAngleSet.angle_set_title || "Creative Angles Set"];
 
       // Collect Hooks directly into Generated Assets
       const newHooks = angles.map((a: any) => a.hook).filter(Boolean);
-      bi.generatedAssets.hooks = Array.from(new Set([...bi.generatedAssets.hooks, ...newHooks]));
+      bi.generatedAssets.hooks = Array.from(new Set([...newHooks, ...bi.generatedAssets.hooks]));
     }
   }
 

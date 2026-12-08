@@ -1,3 +1,4 @@
+import { createExpressWorkflow } from "@/lib/workflowData";
 import { ForgeProductionAction } from "./ForgeProductionAction";
 import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React from "react";
@@ -191,7 +192,7 @@ export default function ProductEntryGateway({ project, onComplete, onSkip }: Pro
   // --- SUB-FLOW NO PRODUCT STATES (Express Ideation & Auto-Draft Flow) ---
   const [noProductNicheQuery, setNoProductNicheQuery] = React.useState("");
   const [preferredFormat, setPreferredFormat] = React.useState("Ebook PDF Guide (Prioritas Utama)");
-  const [preferredPrice, setPreferredPrice] = React.useState("Rp 99.000");
+  const [preferredPrice, setPreferredPrice] = React.useState("");
   
   const [isGeneratingIdeas, setIsGeneratingIdeas] = React.useState(false);
   const [generatedIdeas, setGeneratedIdeas] = React.useState<Array<{
@@ -435,193 +436,16 @@ Return ONLY JSON adhering to this structure:
       const rawRes = await generateAIContent(prompt, sysPrompt);
       const parsed = safeParseJSON(rawRes.text || rawRes, null);
 
-      const usp = parsed?.usp || idea.mainPromise;
-      const bonuses = parsed?.bonuses || [
-        `Bonus #1: Checklist & Action Plan ${idea.topic}`,
-        `Bonus #2: Template Siap Pakai 2026`,
-        `Bonus #3: Panduan Eksekusi Cepat 24 Jam`
-      ];
-      const guarantee = parsed?.guarantee || "100% Garansi Akses Produk Digital Instan & Kepuasan Pembeli";
-      const angles = parsed?.angles || [
-        {
-          id: "A",
-          name: "Sudut Pandang Emosional (Pain to Relief)",
-          visualStrategy: `Visual studio fotorealistis pembaca ${idea.targetMarket} yang puas membaca Ebook`,
-          finalPrompt: `Template Prompt Meta Ads: High quality commercial photography of ${idea.title}...`
-        },
-        {
-          id: "B",
-          name: "Sudut Pandang Solusi Masalah Praktis",
-          visualStrategy: `Mockup 3D Ebook ${idea.title} di layar iPad dan laptop`,
-          finalPrompt: `Template Prompt Meta Ads: 3D High quality digital product mockup of ${idea.title}...`
-        }
-      ];
-
-      const hooks = parsed?.copywriting?.hooks || [
-        `Ingin hasil nyata tanpa teori pusing? Baca ini...`,
-        `Solusi praktis ${idea.topic} untuk ${idea.targetMarket}`
-      ];
-      const headlines = parsed?.copywriting?.headlines || [
-        `${idea.title} - Kit Praktis 2026`,
-        `Dapatkan ${idea.mainPromise} Sekarang`
-      ];
-      const primaryTexts = parsed?.copywriting?.primaryTexts || [
-        `Dapatkan ${idea.title} sekarang dan wujudkan ${idea.mainPromise}. Cocok untuk ${idea.targetMarket}. Klik untuk pesan!`
-      ];
-      const ctas = parsed?.copywriting?.ctas || ["Beli Sekarang", "Dapatkan Akses Instan"];
-
-      // Construct Full Initial Campaign Payload
-      const fullPayload = {
-        initialSetupCompleted: true,
-        productStatus: "no_product" as const,
-        initialProductData: {
-          productStatus: "no_product" as const,
-          productName: idea.title,
-          productFormat: idea.format || "Ebook PDF Guide",
-          price: idea.priceRange || preferredPrice,
-          mainBenefit: idea.mainPromise,
-          targetMarket: idea.targetMarket,
-          productTopic: idea.topic,
-          productIdeaReasoning: idea.reasoning
-        },
-        sharedBusinessContext: {
-          brandName: idea.title,
-          coreOffer: idea.title,
-          pricingStrategy: idea.priceRange || preferredPrice,
-          targetAudience: idea.targetMarket,
-          primaryPainPoint: `Kesulitan dalam ${idea.topic}`,
-          uniqueSellingProposition: usp,
-          niche: idea.topic,
-          brandTone: "Edukatif, Empatis & Solutif"
-        },
-        nicheData: {
-          input: { niche: idea.topic, country: "Indonesia" },
-          output: {
-            niche: idea.topic,
-            summary: idea.mainPromise,
-            selectedOption: {
-              title: idea.title,
-              marketDemand: "Sangat Tinggi",
-              monetizationPotential: "Rp 10jt - 50jt/bln",
-              competitionLevel: "Sedang",
-              recommendedAngle: "Ebook Panduan Praktis Siap Pakai"
-            }
-          }
-        },
-        audienceData: {
-          input: { targetAudience: idea.targetMarket },
-          output: {
-            avatarName: idea.targetMarket,
-            demographics: {
-              age: "24-45 Tahun",
-              gender: "Pria & Wanita",
-              location: "Indonesia"
-            },
-            interests: [idea.topic, "Pengembangan Diri", "Bisnis Online"],
-            selectedPersona: {
-              name: `Calon Pembeli ${idea.topic}`,
-              role: "Pemula Marketer / Pembeli Digital",
-              frustrations: `Belum menemukan panduan langkah-demi-langkah tentang ${idea.topic}`
-            }
-          }
-        },
-        painPointData: {
-          input: { extraContext: idea.topic },
-          output: {
-            selectedOption: {
-              painPoint: `Frustrasi cara menguasai ${idea.topic} tanpa buang waktu dan modal`,
-              emotionalTrigger: "Keinginan mendapatkan hasil cepat dan terstruktur",
-              urgencyLevel: "Tinggi (Urgent Needs)"
-            }
-          }
-        },
-        validationData: {
-          input: { marketName: idea.topic },
-          output: {
-            selectedOption: {
-              validationScore: 92,
-              demandVolume: "High Search Interest",
-              willingnessToPay: "Tinggi untuk Ebook & Kit Praktis",
-              competitorGap: "Minim panduan praktis siap pakai"
-            }
-          }
-        },
-        positioningData: {
-          input: { usp: usp },
-          output: {
-            selectedOption: {
-              usp: usp,
-              positioningStatement: `Satu-satunya panduan ${idea.format} yang memberikan langkah praktis ${idea.topic}.`,
-              categoryLeadership: "Kit Praktis 2026"
-            }
-          }
-        },
-        offerData: {
-          input: { offerName: idea.title, price: idea.priceRange || preferredPrice },
-          output: {
-            offerName: idea.title,
-            price: idea.priceRange || preferredPrice,
-            selectedOption: {
-              title: `Paket Hemat ${idea.title}`,
-              price: idea.priceRange || preferredPrice,
-              bonuses: bonuses,
-              guarantee: guarantee
-            }
-          }
-        },
-        marketingAngles: { output: { angles: angles } },
-        adsGeneratedAngles: angles,
-        copyDirection: {
-          output: {
-            hooks: hooks,
-            headlines: headlines,
-            adCopies: primaryTexts,
-            ctas: ctas
-          }
-        },
-        adsInputState: {
-          headlines: headlines,
-          adCopies: primaryTexts,
-          ctas: ctas,
-          generatedVideoDirections: [
-            {
-              id: "v1",
-              title: `UGC Review ${idea.title}`,
-              persona: "Kreator Pemula Jujur",
-              hookScript: hooks[0] || `Akhirnya nemu ebook ${idea.topic} yang paling praktis!`,
-              visualPacing: "Fast jump cuts 1.5s",
-              fullScript: `0-3s: Hook (${hooks[0]})... 3-10s: Tunjukkan masalah... 10-20s: Buka ebook di iPad... 20-30s: Tunjukkan bonus & panggil aksi!`
-            }
-          ],
-          generatedCarousel: [
-            {
-              id: "car_1",
-              title: "5 Slide Conversion Deck",
-              slides: [
-                { slideNumber: 1, title: headlines[0] || idea.title, visualNote: "Slide Hook Utama" },
-                { slideNumber: 2, title: "Alasan Cara Lama Gagal", visualNote: "Visual masalah pembeli" },
-                { slideNumber: 3, title: idea.mainPromise, visualNote: "Visual isi produk Ebook" },
-                { slideNumber: 4, title: "Tumpukan Bonus Exclusif", visualNote: bonuses.join(", ") },
-                { slideNumber: 5, title: "Pesan Sekarang - Diskon 50%", visualNote: "Tombol CTA Instan" }
-              ]
-            }
-          ]
-        },
-        adsRecommendationsState: {
-          tracking: ["Meta Pixel Verified", "Conversions API (CAPI)", "Custom Conversion Event"],
-          policy: ["Bebas Klaim Berlebihan", "Cantumkan Link Syarat & Ketentuan", "Gunakan Tampilan Produk Asli"]
-        }
-      };
-
+      const fullPayload = createExpressWorkflow(idea, parsed, preferredPrice);
       setExpressDraftResult({
         idea,
         payload: fullPayload,
         preview: {
-          usp,
-          bonuses,
-          guarantee,
-          headline: headlines[0],
-          primaryText: primaryTexts[0]
+          usp: parsed?.usp,
+          bonuses: fullPayload.offerData.draft.bonuses.map((bonus: { name: string }) => bonus.name),
+          guarantee: fullPayload.offerData.draft.guarantees[0]?.title,
+          headline: fullPayload.adsInputState.headlines[0] || "",
+          primaryText: fullPayload.adsInputState.adCopies[0] || "",
         }
       });
 
@@ -648,6 +472,7 @@ Return ONLY JSON adhering to this structure:
     const initialProductData: InitialProductData = {
       productStatus: "has_product",
       productName: productNameTrimmed,
+      brandName: userProfile?.brandName,
       productFormat: finalFormat,
       productCategory: productCategory,
       price: hasProductPrice.trim() || "Rp 99.000",
@@ -737,6 +562,11 @@ Return ONLY JSON adhering to this structure:
       audiencePainPoint: productionPain.trim(),
     },
   } : null;
+  if (productionDraft && productionPain.trim()) {
+    productionDraft.painPointData = { input: { extraContext: productionPain.trim() }, options: [{
+      id: "express-problem", profitable_problem: productionPain.trim(), top_pain_points: [productionPain.trim()],
+    }] };
+  }
 
   // Submit Gateway NO PRODUCT with explicit Target Step choice
   const handleFinalizeNoProductSelection = (targetStep: number) => {

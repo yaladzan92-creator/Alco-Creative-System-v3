@@ -66,7 +66,7 @@ export default function SingleOfferForm({
       id: `main-${Date.now()}`,
       name: "",
       description: "",
-      price: 199000
+      price: 0
     };
     setMainOffers(prev => [...prev, newItem]);
   };
@@ -99,7 +99,7 @@ export default function SingleOfferForm({
       id: `bonus-${Date.now()}`,
       name: "",
       description: "",
-      value: 99000
+      value: 0
     };
     setBonuses(prev => [...prev, newItem]);
   };
@@ -126,9 +126,9 @@ export default function SingleOfferForm({
   const addGuarantee = () => {
     const newItem: GuaranteeItem = {
       id: `guarantee-${Date.now()}`,
-      title: "Garansi 100% Uang Kembali",
-      duration: "30 Hari",
-      description: "Jaminan tanpa risiko jika tidak mendapatkan manfaat yang dijanjikan."
+      title: "",
+      duration: "",
+      description: ""
     };
     setGuarantees(prev => [...prev, newItem]);
   };
@@ -138,16 +138,16 @@ export default function SingleOfferForm({
   };
 
   const removeGuarantee = (id: string) => {
-    if (guarantees.length <= 1) {
-      toast.error("Minimal harus ada 1 ketentuan garansi");
-      return;
-    }
     setGuarantees(prev => prev.filter(item => item.id !== id));
   };
 
   // Pricing Handlers
   const handleNormalPriceChange = (val: number) => {
     const normal = Math.max(0, val);
+    if (!normal || !pricing.discountValue) {
+      setPricing(prev => ({ ...prev, normalPrice: normal }));
+      return;
+    }
     let final = pricing.finalPrice;
     if (pricing.discountType === "percentage") {
       final = Math.max(0, Math.round(normal * (1 - pricing.discountValue / 100)));
@@ -158,12 +158,16 @@ export default function SingleOfferForm({
   };
 
   const handleDiscountTypeChange = (type: "percentage" | "fixed") => {
+    if (!pricing.normalPrice) {
+      setPricing(prev => ({ ...prev, discountType: type, discountValue: 0 }));
+      return;
+    }
     let newDiscVal = pricing.discountValue;
     let newFinal = pricing.finalPrice;
     if (type === "percentage") {
       newDiscVal = pricing.normalPrice > 0 
         ? Math.min(100, Math.max(0, Math.round(((pricing.normalPrice - pricing.finalPrice) / pricing.normalPrice) * 100))) 
-        : 50;
+        : 0;
       newFinal = Math.max(0, Math.round(pricing.normalPrice * (1 - newDiscVal / 100)));
     } else {
       newDiscVal = Math.max(0, pricing.normalPrice - pricing.finalPrice);
@@ -178,6 +182,7 @@ export default function SingleOfferForm({
   };
 
   const handleDiscountValueChange = (val: number) => {
+    if (!pricing.normalPrice) return;
     const disc = Math.max(0, val);
     let final = pricing.finalPrice;
     if (pricing.discountType === "percentage") {

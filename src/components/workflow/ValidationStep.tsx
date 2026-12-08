@@ -162,8 +162,8 @@ export default function ValidationStep({ project, onSave, onSaveProject }: any) 
                       
                       <div className="space-y-4">
                         <div className="bg-secondary/30 p-8 rounded-[2rem] border border-border text-center">
-                           <p className="text-[10px] font-black uppercase tracking-widest opacity-60 mb-2">Confidence Score</p>
-                           <p className="text-4xl font-heading font-black text-emerald-500">{option.validation_score}%</p>
+                           <p className="text-[10px] font-black uppercase tracking-widest opacity-60 mb-2">Estimasi AI (belum terverifikasi)</p>
+                           <p className="text-4xl font-heading font-black text-emerald-500">{typeof option.validation_score === "number" ? `${option.validation_score}%` : "Belum ada"}</p>
                         </div>
                         <div className="pt-4">
                            <div className={cn(

@@ -57,6 +57,7 @@ export default function StepWrapper({
              <Button 
                 variant="ghost" 
                 size="sm" 
+                disabled={loading}
                 onClick={onSaveProject}
                 className="h-8 text-[9px] font-black uppercase tracking-widest border border-border rounded-lg cursor-pointer"
              >

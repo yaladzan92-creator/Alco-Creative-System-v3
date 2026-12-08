@@ -174,3 +174,90 @@ test('production gate uses actual Express and regular workflow fields and reject
   assert.equal(getForgeReadiness({ ...restored, productionHandoffs: { result: { readiness: { content: true } } } }).ready, true);
   assert.equal(getForgeReadiness({ ...restored, productionHandoffs: { result: { confirmedAt: '2026-12-08T10:00:00Z' } } }).ready, false);
 });
+
+test('workflow approval is a verified single write and draft edits preserve approved and downstream data', async t => {
+  const { mergeWorkflowStep } = require('../src/lib/workflowData.ts');
+  const initial = { name: 'Administrasi Guru', currentStep: 6,
+    offerData: { selectedOption: { main_offer: 'Paket lama', pricing_strategy: 'IDR 79000' } },
+    adsInputState: { headlines: ['Versi lama'] } };
+  const local = memoryStorage([[dbKey, JSON.stringify({ 'projects/guru': initial })]]);
+  let writes = 0;
+  let fail = false;
+  const originalSet = local.setItem;
+  local.setItem = (key, value) => {
+    if (key === dbKey) {
+      writes++;
+      if (fail) throw Error('Write denied');
+    }
+    originalSet(key, value);
+  };
+  const { api } = await renderer(local, memoryStorage());
+  await api.saveWorkflowProject('guru', current => ({ ...current, offerData: mergeWorkflowStep(current.offerData, {
+    draft: { priceText: 'IDR 99000' },
+  }, false) }));
+  assert.equal(writes, 1);
+  let saved = JSON.parse(local.getItem(dbKey))['projects/guru'];
+  assert.deepEqual(saved.offerData.selectedOption, initial.offerData.selectedOption);
+  fail = true;
+  await assert.rejects(api.saveWorkflowProject('guru', current => ({ ...current, currentStep: 7 })), /Write denied/);
+  assert.equal(JSON.parse(local.getItem(dbKey))['projects/guru'].currentStep, 6);
+  fail = false;
+  await api.saveWorkflowProject('guru', current => ({ ...current, currentStep: 7,
+    offerData: mergeWorkflowStep(current.offerData, { draft: null,
+      selectedOption: { main_offer: 'Paket disetujui', pricing_strategy: 'IDR 99000' } }, true) }));
+  const reopened = (await renderer(local, memoryStorage())).api;
+  saved = (await reopened.getDoc(reopened.doc(reopened.db, 'projects', 'guru'))).data();
+  assert.equal(saved.currentStep, 7);
+  assert.equal(saved.offerData.selectedOption.pricing_strategy, 'IDR 99000');
+  assert.equal(saved.offerData.draft, null);
+  assert.equal(saved.adsInputState.headlines[0], 'Versi lama');
+  assert.equal(writes, 3);
+});
+
+test('Express workflow hydration keeps real prices and unapproved candidates for three product categories', async () => {
+  const { createExpressWorkflow, readOfferDraft, rupiahAmount, readBrandDraft, mergeBrandRecommendation,
+    brandStrategyContext, adaptLegacyExpress } = require('../src/lib/workflowData.ts');
+  const { exportOfferHandoff } = require('../src/lib/forgeHandoff.ts');
+  for (const [name, price] of [['Ebook Parenting', 'IDR 79000'], ['Administrasi Guru', 'Rp 129.000'],
+      ['Software Digital', 'Rp 250.000–300.000']]) {
+    const generated = name === 'Administrasi Guru' ? { bonuses: ['Daftar cek PDF'], guarantee: 'Revisi format sesuai ketentuan' } : {};
+    const express = createExpressWorkflow({ title: name, topic: name + ' topik', targetMarket: 'Pembeli ' + name,
+      mainPromise: 'Mempermudah pekerjaan', priceRange: price, audiencePainPoint: 'Persiapan terlalu lama' }, generated, '');
+    const project = { ...express, id: 'ID:' + name, name: 'Proyek ' + name, initialProductData: {
+      ...express.initialProductData, brandName: 'Brand ' + name, audiencePainPoint: 'Persiapan terlalu lama',
+    } };
+    assert.equal(project.nicheData.options[0].name, name + ' topik');
+    assert.equal(project.audienceData.options[0].persona_name, 'Pembeli ' + name);
+    assert.equal(project.painPointData.options[0].profitable_problem, 'Persiapan terlalu lama');
+    assert.equal(project.offerData.selectedOption, undefined);
+    assert.deepEqual(project.validationData.options, []);
+    const offer = readOfferDraft(project);
+    assert.equal(offer.priceText, price);
+    assert.equal(offer.pricing.finalPrice, rupiahAmount(price) ?? 0);
+    assert.equal(offer.pricing.normalPrice, 0);
+    assert.equal(offer.pricing.discountValue, 0);
+    assert.deepEqual(offer.bonuses.map(b => b.name), generated.bonuses ?? []);
+    assert.deepEqual(offer.guarantees.map(g => g.title), generated.guarantee ? [generated.guarantee] : []);
+    const brand = readBrandDraft(project);
+    assert.deepEqual(brand.brandPersonality, []);
+    assert.equal(brand.visualDirection, '');
+    assert.equal(brand.colors.primary, '');
+    assert.equal(brandStrategyContext(project).offerData.status, 'draft_not_approved');
+    const mocked = mergeBrandRecommendation(brand, { brandName: 'Bukan brand proyek', visualDirection: 'Warm Human',
+      colors: { primary: '#123456' } });
+    assert.equal(mocked.brandName, brand.brandName);
+    assert.equal(mocked.colors.primary, '#123456');
+    assert.equal(mocked.visualDirection, 'Warm Human');
+    assert.equal(JSON.parse(await exportOfferHandoff(project)).envelope.payload.offer.priceText, price);
+    await assert.rejects(exportOfferHandoff({ ...project, productStatus: 'has_product' }), /belum memiliki produk/);
+    const restored = JSON.parse(JSON.stringify(project));
+    assert.deepEqual(readOfferDraft(restored), offer);
+  }
+  const legacy = { productStatus: 'no_product', initialProductData: { productName: 'Lama', productTopic: 'Topik' },
+    offerData: { output: { price: 'IDR 50000', selectedOption: { title: 'Paket' } } } };
+  const migrated = adaptLegacyExpress(legacy);
+  assert.equal(migrated.offerData.draft.pricing.finalPrice, 50000);
+  assert.equal(migrated.offerData.selectedOption, undefined);
+  assert.deepEqual(migrated.offerData.output, legacy.offerData.output);
+  assert.equal(legacy.offerData.draft, undefined);
+});

@@ -68,7 +68,7 @@ export default function UpsellFunnelForm({
         id: `main-${Date.now()}`,
         name: "",
         description: "",
-        price: 199000
+        price: 0
       }
     ]);
   };
@@ -91,10 +91,10 @@ export default function UpsellFunnelForm({
       ...prev,
       {
         id: `upsell-${Date.now()}`,
-        name: `Paket Upgrade VIP / Konsultasi #${prev.length + 1}`,
-        description: "Akses sesi konsultasi privat 1-on-1 dan audit implementasi langsung.",
-        normalPrice: 499000,
-        upsellPrice: 199000
+        name: "",
+        description: "",
+        normalPrice: 0,
+        upsellPrice: 0
       }
     ]);
   };

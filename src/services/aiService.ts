@@ -146,19 +146,47 @@ export function promptApiKey(isInvalid?: boolean): Promise<string> {
   });
 }
 
+async function modelPreferenceKey(key: string) {
+  if (!crypto.subtle) return null;
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  return "alco_gemini_model_" + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function getGeminiModelPreference(key: string) {
+  const slot = await modelPreferenceKey(key);
+  return slot ? localStorage.getItem(slot) || "" : "";
+}
+
+export async function saveGeminiModelPreference(key: string, model: string) {
+  const slot = await modelPreferenceKey(key);
+  if (!slot) {
+    if (model) throw new Error("Mode manual memerlukan HTTPS atau localhost untuk menyimpan preferensi dengan aman.");
+    return;
+  }
+  if (model) localStorage.setItem(slot, model);
+  else localStorage.removeItem(slot);
+}
+
+export async function discoverGeminiModels(key: string, model = "", refresh = false, signal?: AbortSignal) {
+  const token = (await auth.currentUser?.getIdToken()) || "local-mock-token";
+  const response = await fetch("/api/ai/models", { method: "POST", signal,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "X-Gemini-API-Key": key },
+    body: JSON.stringify({ model: model || undefined, refresh }) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(data.models)) throw new Error(data.message || "Daftar model Gemini gagal dimuat.");
+  return data as { models: { id: string; displayName: string }[]; activeModel: string | null };
+}
+
 export async function generateAIContent(prompt: string, systemInstruction?: string): Promise<any> {
   const token = (await auth.currentUser?.getIdToken()) || "local-mock-token";
-  let personalKey = typeof window !== "undefined" ? localStorage.getItem("alco_gemini_api_key") : null;
-  
-  // If API key is missing, prompt contextually before attempting call
-  if (!personalKey || personalKey.trim().length === 0) {
-    try {
-      personalKey = await promptApiKey(false);
-    } catch (err: any) {
-      throw new Error("Aktivasi API Key dibatalkan. Fitur AI membutuhkan Gemini API Key aktif.");
-    }
-  }
+  let personalKey = typeof window !== "undefined" ? localStorage.getItem("alco_gemini_api_key")?.trim() : undefined;
+  if (!personalKey) personalKey = await promptApiKey(false);
+  return generateWithKey(prompt, systemInstruction, personalKey, token, true);
+}
 
+async function generateWithKey(prompt: string, systemInstruction: string | undefined, personalKey: string,
+  token: string, allowKeyReplacement: boolean): Promise<any> {
+  const model = await getGeminiModelPreference(personalKey);
   const headers: Record<string, string> = { 
     "Content-Type": "application/json",
     "Authorization": `Bearer ${token}`
@@ -173,7 +201,7 @@ export async function generateAIContent(prompt: string, systemInstruction?: stri
     response = await fetch("/api/ai/generate", {
       method: "POST",
       headers,
-      body: JSON.stringify({ prompt, systemInstruction }),
+      body: JSON.stringify({ prompt, systemInstruction, ...(model ? { model } : {}) }),
     });
   } catch (err: any) {
     throw new Error(`Network Error: Tidak dapat terhubung ke server AI Proxy. Silakan periksa koneksi internet Anda. Detail: ${err.message}`);
@@ -192,19 +220,14 @@ export async function generateAIContent(prompt: string, systemInstruction?: stri
       }
  
       if (errorData) {
-        if (response.status === 429) {
-          throw new Error(`QUOTA_EXCEEDED: ${errorData.message || "Batas kuota harian AI tercapai. Silakan coba sesaat lagi atau gunakan API Key Anda sendiri di pengaturan."}`);
+        if (allowKeyReplacement && response.status === 403 &&
+            ["API_KEY_REQUIRED", "API_KEY_INVALID"].includes(errorData.error)) {
+          const replacement = await promptApiKey(true);
+          return generateWithKey(prompt, systemInstruction, replacement, token, false);
         }
-        if (response.status === 403 && (errorData.error === "AI_REQUIRED" || errorData.error === "API_KEY_REQUIRED" || errorData.error === "API_KEY_INVALID")) {
-          // If server rejects key, open contextual modal and auto-retry on new valid key
-          try {
-            await promptApiKey(true);
-            return await generateAIContent(prompt, systemInstruction);
-          } catch (retryErr) {
-            throw new Error("Aktivasi API Key dibatalkan.");
-          }
-        }
-        errorMessage = errorData.error || errorData.message || errorMessage;
+        const description = errorData.message || errorData.error || errorMessage;
+        const failure = new Error(errorData.error === "QUOTA_EXCEEDED" ? `QUOTA_EXCEEDED: ${description}` : description);
+        throw Object.assign(failure, { code: errorData.error, status: response.status });
       }
     } else {
       try {

@@ -1,3 +1,4 @@
+import { readOfferDraft, rupiahAmount } from "@/lib/workflowData";
 import React from "react";
 import { 
   Gift, 
@@ -43,8 +44,7 @@ import {
   TierPackage, 
   OrderBumpItem, 
   UpsellItem,
-  formatRp,
-  parseNum
+  formatRp
 } from "@/types/offer";
 
 import SingleOfferForm from "./offer/SingleOfferForm";
@@ -52,235 +52,29 @@ import TieredPackagesForm from "./offer/TieredPackagesForm";
 import UpsellFunnelForm from "./offer/UpsellFunnelForm";
 import LiveOfferPreview from "./offer/LiveOfferPreview";
 
-export default function OfferStep({ project, onSave, onSaveProject }: any) {
+export default function OfferStep({ project, onSave }: any) {
   const [loading, setLoading] = React.useState(false);
   const [extraContext, setExtraContext] = React.useState("");
-  
-  // 1. Chosen Offer Structure (Default: "single")
-  const [structureType, setStructureType] = React.useState<OfferStructureType>("single");
+  const source = React.useMemo(() => readOfferDraft(project), [project?.id, project?.offerData, project?.initialProductData]);
+  const [structureType, setStructureType] = React.useState<OfferStructureType>(source.structureType);
+  const [mainOffers, setMainOffers] = React.useState<MainOfferItem[]>(source.mainOffers);
+  const [bonuses, setBonuses] = React.useState<BonusItem[]>(source.bonuses);
+  const [guarantees, setGuarantees] = React.useState<GuaranteeItem[]>(source.guarantees);
+  const [pricing, setPricing] = React.useState<PricingStructure>(source.pricing);
+  const [tierPackages, setTierPackages] = React.useState<TierPackage[]>(source.tierPackages);
+  const [orderBump, setOrderBump] = React.useState<OrderBumpItem>(source.orderBump);
+  const [upsells, setUpsells] = React.useState<UpsellItem[]>(source.upsells);
 
-  // State: Single Offer & Base Offers
-  const [mainOffers, setMainOffers] = React.useState<MainOfferItem[]>([
-    {
-      id: "main-1",
-      name: project?.name || "ALCO Creative System — Core Engine",
-      description: "Akses sistem otomasi strategi digital dan ekosistem terintegrasi siap pakai.",
-      price: 299000
-    }
-  ]);
-
-  const [bonuses, setBonuses] = React.useState<BonusItem[]>([
-    {
-      id: "bonus-1",
-      name: "ALCO Auto Motion — Video Motion Preset",
-      description: "Kumpulan template animasi promosi berkonversi tinggi siap pakai.",
-      value: 149000
-    },
-    {
-      id: "bonus-2",
-      name: "Master Copywriting Prompt Library",
-      description: "Bank formula hook dan naskah iklan Meta Ads teruji.",
-      value: 99000
-    }
-  ]);
-
-  const [guarantees, setGuarantees] = React.useState<GuaranteeItem[]>([
-    {
-      id: "guarantee-1",
-      title: "Garansi 100% Kepuasan & Uang Kembali",
-      duration: "30 Hari",
-      description: "Jika dalam 30 hari Anda tidak merasakan manfaat nyata, kami kembalikan dana Anda 100% tanpa syarat rumit."
-    }
-  ]);
-
-  const [pricing, setPricing] = React.useState<PricingStructure>({
-    normalPrice: 299000,
-    discountType: "percentage",
-    discountValue: 50,
-    finalPrice: 149000,
-    urgencyNote: "Harga Promo Spesial Hanya untuk 50 Pembeli Pertama",
-    ctaText: "Ambil Paket Penawaran Spesial Sekarang 👉"
-  });
-
-  // State: Tiered Packages
-  const [tierPackages, setTierPackages] = React.useState<TierPackage[]>([
-    {
-      id: "tier-1",
-      name: "Paket Starter",
-      tagline: "Pilihan esensial untuk memulai tanpa risiko.",
-      isRecommended: false,
-      features: [
-        "Akses Modul Utama Core Engine",
-        "Akses Pembaruan Sistem 6 Bulan",
-        "Dukungan Email Support Standar"
-      ],
-      bonuses: [
-        {
-          id: "tb-1",
-          name: "Quickstart Checklist PDF",
-          description: "Panduan ringkas langkah pertama.",
-          value: 49000
-        }
-      ],
-      guarantee: {
-        id: "tg-1",
-        title: "Garansi 14 Hari Kepuasan",
-        duration: "14 Hari",
-        description: "Pengembalian dana jika materi tidak sesuai deskripsi."
-      },
-      totalValue: 349000,
-      normalPrice: 199000,
-      discountType: "percentage",
-      discountValue: 50,
-      finalPrice: 99000,
-      ctaText: "Pilih Paket Starter 👉"
-    },
-    {
-      id: "tier-2",
-      name: "Paket Pro (Paling Populer)",
-      tagline: "Paket lengkap dengan fitur terbaik untuk akselerasi maksimal.",
-      isRecommended: true,
-      features: [
-        "Akses Seluruh Modul Core Engine Lengkap",
-        "Akses Update Seumur Hidup (Lifetime)",
-        "Grup Komunitas & Diskusi Eksklusif",
-        "Prioritas Support via WhatsApp"
-      ],
-      bonuses: [
-        {
-          id: "tb-2",
-          name: "ALCO Auto Motion Video Preset Pack",
-          description: "Template animasi video berkonversi tinggi.",
-          value: 149000
-        },
-        {
-          id: "tb-3",
-          name: "Master Copywriting Prompt Library",
-          description: "Bank formula hook iklan Meta Ads.",
-          value: 99000
-        }
-      ],
-      guarantee: {
-        id: "tg-2",
-        title: "Garansi 30 Hari Uang Kembali 100%",
-        duration: "30 Hari",
-        description: "Jaminan tanpa risiko jika tidak merasakan manfaat nyata."
-      },
-      totalValue: 699000,
-      normalPrice: 399000,
-      discountType: "percentage",
-      discountValue: 50,
-      finalPrice: 199000,
-      ctaText: "Ambil Paket Pro Sekarang 👉"
-    },
-    {
-      id: "tier-3",
-      name: "Paket VIP / Masterclass",
-      tagline: "Solusi eksklusif dengan bimbingan langsung 1-on-1.",
-      isRecommended: false,
-      features: [
-        "Semua Fitur Paket Pro",
-        "1-on-1 Audit & Konsultasi Langsung",
-        "Review Campaign Iklan Pribadi",
-        "Akses Private VIP Circle"
-      ],
-      bonuses: [
-        {
-          id: "tb-4",
-          name: "Semua Koleksi Bonus Pro + VIP Assets",
-          description: "Aset desain dan workflow premium.",
-          value: 299000
-        }
-      ],
-      guarantee: {
-        id: "tg-3",
-        title: "Garansi Pendampingan Sampai Berhasil",
-        duration: "60 Hari",
-        description: "Bimbingan intensif hingga kampanye siap jalan."
-      },
-      totalValue: 1299000,
-      normalPrice: 799000,
-      discountType: "percentage",
-      discountValue: 40,
-      finalPrice: 479000,
-      ctaText: "Daftar Paket VIP Sekarang 👉"
-    }
-  ]);
-
-  // State: Funnel (Main Offer + Order Bump + Upsells)
-  const [orderBump, setOrderBump] = React.useState<OrderBumpItem>({
-    id: "bump-1",
-    name: "Koleksi 100+ Template Desain Iklan Canva & Figma Siap Pakai",
-    description: "Tingkatkan konversi iklan Anda dengan template visual yang sudah teruji menghasilkan CTR tinggi.",
-    price: 49000,
-    normalPrice: 149000
-  });
-
-  const [upsells, setUpsells] = React.useState<UpsellItem[]>([
-    {
-      id: "upsell-1",
-      name: "Sesi Audit & Konsultasi Strategi Privat 1-on-1",
-      description: "Penawaran satu kali (One-Time Offer) untuk membedah strategi penawaran & funnel bisnis Anda secara personal.",
-      normalPrice: 499000,
-      upsellPrice: 199000
-    }
-  ]);
-
-  // Initialize from project data if exists
   React.useEffect(() => {
-    if (project?.offerData) {
-      const data = project.offerData;
-
-      if (data.structureType) {
-        setStructureType(data.structureType);
-      }
-
-      if (Array.isArray(data.mainOffers) && data.mainOffers.length > 0) {
-        setMainOffers(data.mainOffers);
-      } else if (data.selectedOption?.main_offer || data.selectedOption?.product_name) {
-        setMainOffers([
-          {
-            id: "main-init",
-            name: data.selectedOption.main_offer || data.selectedOption.product_name || project?.name,
-            description: data.selectedOption.deliverables?.join(", ") || data.selectedOption.description || "Akses penawaran utama.",
-            price: typeof data.selectedOption.price === "number" ? data.selectedOption.price : parseNum(data.selectedOption.price) || 299000
-          }
-        ]);
-      }
-
-      if (Array.isArray(data.bonuses) && data.bonuses.length > 0) {
-        setBonuses(data.bonuses.map((b: any, idx: number) => {
-          if (typeof b === "string") {
-            return { id: `bonus-${idx}`, name: b, description: "Bonus eksklusif.", value: 99000 };
-          }
-          return b;
-        }));
-      }
-
-      if (Array.isArray(data.guarantees) && data.guarantees.length > 0) {
-        setGuarantees(data.guarantees);
-      }
-
-      if (data.pricing) {
-        setPricing(prev => ({
-          ...prev,
-          ...data.pricing
-        }));
-      }
-
-      if (Array.isArray(data.tierPackages) && data.tierPackages.length > 0) {
-        setTierPackages(data.tierPackages);
-      }
-
-      if (data.orderBump) {
-        setOrderBump(data.orderBump);
-      }
-
-      if (Array.isArray(data.upsells) && data.upsells.length > 0) {
-        setUpsells(data.upsells);
-      }
-    }
-  }, [project]);
+    setStructureType(source.structureType);
+    setMainOffers(source.mainOffers);
+    setBonuses(source.bonuses);
+    setGuarantees(source.guarantees);
+    setPricing(source.pricing);
+    setTierPackages(source.tierPackages);
+    setOrderBump(source.orderBump);
+    setUpsells(source.upsells);
+  }, [source]);
 
   // AI Generator based on selected structureType
   const handleAIGenerate = async () => {
@@ -420,80 +214,39 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
 
       const parsed = JSON.parse(cleanRes);
 
-      if (parsed.mainOffers && Array.isArray(parsed.mainOffers)) {
-        setMainOffers(parsed.mainOffers.map((m: any, i: number) => ({
-          id: `ai-main-${Date.now()}-${i}`,
-          name: m.name || "Penawaran Utama",
-          description: m.description || "",
-          price: parseNum(m.price) || 199000
-        })));
-      }
-
-      if (parsed.bonuses && Array.isArray(parsed.bonuses)) {
-        setBonuses(parsed.bonuses.map((b: any, i: number) => ({
-          id: `ai-bonus-${Date.now()}-${i}`,
-          name: b.name || "Bonus",
-          description: b.description || "",
-          value: parseNum(b.value) || 99000
-        })));
-      }
-
-      if (parsed.guarantees && Array.isArray(parsed.guarantees)) {
-        setGuarantees(parsed.guarantees.map((g: any, i: number) => ({
-          id: `ai-guar-${Date.now()}-${i}`,
-          title: g.title || "Garansi Kepuasan",
-          duration: g.duration || "30 Hari",
-          description: g.description || ""
-        })));
-      }
-
-      if (parsed.pricing) {
-        setPricing(prev => ({
-          ...prev,
-          ...parsed.pricing,
-          normalPrice: parseNum(parsed.pricing.normalPrice) || prev.normalPrice,
-          discountValue: parseNum(parsed.pricing.discountValue) || prev.discountValue,
-          finalPrice: parseNum(parsed.pricing.finalPrice) || prev.finalPrice
-        }));
-      }
-
-      if (parsed.tierPackages && Array.isArray(parsed.tierPackages)) {
-        setTierPackages(parsed.tierPackages.map((t: any, i: number) => ({
-          id: `ai-tier-${Date.now()}-${i}`,
-          name: t.name || `Paket #${i + 1}`,
-          tagline: t.tagline || "",
-          isRecommended: Boolean(t.isRecommended),
-          features: Array.isArray(t.features) ? t.features : ["Fitur Utama"],
-          bonuses: Array.isArray(t.bonuses) ? t.bonuses : [],
-          guarantee: t.guarantee || { title: "Garansi 30 Hari", duration: "30 Hari", description: "" },
-          totalValue: parseNum(t.totalValue) || 499000,
-          normalPrice: parseNum(t.normalPrice) || 299000,
-          discountType: t.discountType || "percentage",
-          discountValue: parseNum(t.discountValue) || 50,
-          finalPrice: parseNum(t.finalPrice) || 149000,
-          ctaText: t.ctaText || "Pilih Paket Ini 👉"
-        })));
-      }
-
-      if (parsed.orderBump) {
-        setOrderBump({
-          id: `ai-bump-${Date.now()}`,
-          name: parsed.orderBump.name || "Order Bump Spesial",
-          description: parsed.orderBump.description || "",
-          price: parseNum(parsed.orderBump.price) || 49000,
-          normalPrice: parseNum(parsed.orderBump.normalPrice) || 149000
-        });
-      }
-
-      if (parsed.upsells && Array.isArray(parsed.upsells)) {
-        setUpsells(parsed.upsells.map((u: any, i: number) => ({
-          id: `ai-up-${Date.now()}-${i}`,
-          name: u.name || "Upsell OTO",
-          description: u.description || "",
-          normalPrice: parseNum(u.normalPrice) || 499000,
-          upsellPrice: parseNum(u.upsellPrice) || 199000
-        })));
-      }
+      const recommendation = Array.isArray(parsed.options) ? parsed.options[0] : parsed;
+      if (!recommendation || typeof recommendation !== "object") throw new Error("Draft offer kosong.");
+      const draft = readOfferDraft({ offerData: recommendation });
+      if (Array.isArray(recommendation.mainOffers)) setMainOffers(draft.mainOffers.map((item: any, index: number) => ({
+        id: item.id || "ai-main-" + index, name: item.name || "", description: item.description || "",
+        price: rupiahAmount(item.price) ?? 0,
+      })));
+      if (Array.isArray(recommendation.bonuses)) setBonuses(draft.bonuses.map((item: any, index: number) => ({
+        ...item, id: item.id || "ai-bonus-" + index, value: rupiahAmount(item.value) ?? 0,
+      })));
+      if (Array.isArray(recommendation.guarantees)) setGuarantees(draft.guarantees.map((item: any, index: number) => ({
+        ...item, id: item.id || "ai-guarantee-" + index, duration: item.duration || "", description: item.description || "",
+      })));
+      if (recommendation.pricing) setPricing(prev => ({
+        ...prev,
+        finalPrice: prev.finalPrice || draft.pricing.finalPrice,
+        urgencyNote: prev.urgencyNote || draft.pricing.urgencyNote,
+        ctaText: prev.ctaText || draft.pricing.ctaText,
+      }));
+      if (Array.isArray(recommendation.tierPackages)) setTierPackages(draft.tierPackages.map((item: any, index: number) => ({
+        id: item.id || "ai-tier-" + index, name: item.name || "", tagline: item.tagline || "",
+        isRecommended: !!item.isRecommended, features: Array.isArray(item.features) ? item.features : [],
+        bonuses: Array.isArray(item.bonuses) ? item.bonuses : [],
+        guarantee: item.guarantee || { id: "", title: "", duration: "", description: "" },
+        totalValue: rupiahAmount(item.totalValue) ?? 0, normalPrice: rupiahAmount(item.normalPrice) ?? 0,
+        discountType: item.discountType === "fixed" ? "fixed" : "percentage",
+        discountValue: rupiahAmount(item.discountValue) ?? 0, finalPrice: rupiahAmount(item.finalPrice) ?? 0,
+        ctaText: item.ctaText || "",
+      })));
+      if (recommendation.orderBump) setOrderBump({ ...draft.orderBump, id: "ai-bump" });
+      if (Array.isArray(recommendation.upsells)) setUpsells(draft.upsells.map((item: any, index: number) => ({
+        ...item, id: item.id || "ai-upsell-" + index,
+      })));
 
       toast.success("Rekomendasi Penawaran berhasil dibuat!");
     } catch (err: any) {
@@ -504,82 +257,63 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
     }
   };
 
-  // Save Step
-  const handleSaveStep = () => {
-    // Determine active pricing and name summary
-    let mainOfferName = mainOffers[0]?.name || project?.name || "Penawaran Utama";
-    let finalActivePrice = pricing.finalPrice;
-    let normalActivePrice = pricing.normalPrice;
-
-    if (structureType === "tiered") {
-      const recTier = tierPackages.find(t => t.isRecommended) || tierPackages[0];
-      if (recTier) {
-        mainOfferName = recTier.name;
-        finalActivePrice = recTier.finalPrice;
-        normalActivePrice = recTier.normalPrice;
+  const [saving, setSaving] = React.useState(false);
+  async function handleSaveStep(approve: boolean) {
+    if (saving) return;
+    const namedMain = mainOffers.filter(item => item.name?.trim());
+    const namedBonuses = bonuses.filter(item => item.name?.trim());
+    const namedGuarantees = guarantees.filter(item => item.title?.trim());
+    const activeTier = structureType === "tiered" ? tierPackages.find(t => t.isRecommended) ?? tierPackages[0] : undefined;
+    const price = activeTier?.finalPrice ?? pricing.finalPrice;
+    const name = activeTier?.name || namedMain[0]?.name;
+    if (approve && (!name || !Number.isSafeInteger(price) || price <= 0 ||
+        (structureType === "tiered" && !activeTier))) {
+      toast.error("Lengkapi penawaran utama dan isi satu harga jual numerik sebelum menyetujui.");
+      return;
+    }
+    const original = source.priceText;
+    const priceText = price > 0
+      ? (rupiahAmount(original) === price ? original : "Rp " + formatRp(price))
+      : original;
+    const draft = { structureType, mainOffers, bonuses, guarantees, pricing, tierPackages, orderBump, upsells, priceText };
+    setSaving(true);
+    try {
+      if (!approve) {
+        if (await onSave?.({ draft }, false)) toast.success("Draft penawaran disimpan.");
+        return;
       }
+      const sellingBonuses = activeTier ? activeTier.bonuses.filter(b => b.name?.trim()) : namedBonuses;
+      const sellingGuarantees = activeTier ? (activeTier.guarantee?.title?.trim() ? [activeTier.guarantee] : []) : namedGuarantees;
+      const productName = project?.initialProductData?.productName || namedMain[0]?.name || name;
+      await onSave?.({ ...draft, draft: null, mainOffers: namedMain, bonuses: namedBonuses, guarantees: namedGuarantees,
+        orderBump: orderBump.name?.trim() ? orderBump : null, upsells: upsells.filter(item => item.name?.trim()),
+        selectedOption: { structureType, product_name: productName, main_offer: name, price, pricing: price,
+          price_point: priceText, pricing_strategy: priceText, bonuses: sellingBonuses.map(b => b.name),
+          ...(sellingGuarantees.length ? { guarantee: sellingGuarantees[0].title } : {}), guarantees: sellingGuarantees,
+          urgency: pricing.urgencyNote, cta: activeTier?.ctaText || pricing.ctaText,
+          ...(project?.initialProductData?.mainBenefit ? { promise: project.initialProductData.mainBenefit } : {}),
+          deliverables: namedMain.map(m => m.name), benefits: namedMain.map(m => m.description).filter(Boolean),
+          tierPackages, orderBump: orderBump.name?.trim() ? orderBump : null, upsells: upsells.filter(item => item.name?.trim()) },
+      }, true);
+    } finally {
+      setSaving(false);
     }
+  }
 
-    const payload = {
-      structureType,
-      mainOffers,
-      bonuses,
-      guarantees,
-      pricing: {
-        ...pricing,
-        totalMainOffersValue: mainOffers.reduce((s, i) => s + (Number(i.price) || 0), 0),
-        totalBonusesValue: bonuses.reduce((s, i) => s + (Number(i.value) || 0), 0),
-        totalValueStack: mainOffers.reduce((s, i) => s + (Number(i.price) || 0), 0) + bonuses.reduce((s, i) => s + (Number(i.value) || 0), 0)
-      },
-      tierPackages,
-      orderBump,
-      upsells,
-      // Backward compatibility for downstream steps
-      selectedOption: {
-        structureType,
-        product_name: mainOfferName,
-        main_offer: mainOfferName,
-        price: finalActivePrice,
-        pricing: finalActivePrice,
-        price_point: `Rp ${formatRp(finalActivePrice)} (Diskon dari Rp ${formatRp(normalActivePrice)})`,
-        pricing_strategy: `Harga Promo Rp ${formatRp(finalActivePrice)} (Normal Rp ${formatRp(normalActivePrice)})`,
-        bonuses: structureType === "tiered" 
-          ? tierPackages.flatMap(t => t.bonuses.map(b => b.name))
-          : bonuses.map(b => b.name),
-        guarantee: guarantees[0]?.title || "Garansi 100% Kepuasan",
-        guarantees,
-        urgency: pricing.urgencyNote,
-        cta: pricing.ctaText,
-        deliverables: mainOffers.map(m => m.name),
-        benefits: mainOffers.map(m => m.description).filter(Boolean),
-        tierPackages,
-        orderBump,
-        upsells
-      },
-      output: `Struktur Penawaran: ${structureType.toUpperCase()} | Produk: ${mainOfferName} | Harga Promo: Rp ${formatRp(finalActivePrice)}`
-    };
-
-    if (onSave) onSave(payload);
-    if (onSaveProject) {
-      onSaveProject({
-        ...project,
-        offerData: payload
-      });
-    }
-
-    toast.success("Formulasi Paket Penawaran & Pricing berhasil disimpan!");
-  };
 
   return (
     <StepWrapper
-      loading={loading}
+      loading={loading || saving}
       onGenerate={handleAIGenerate}
-      onFixAndContinue={handleSaveStep}
-      onSaveProject={handleSaveStep}
+      onFixAndContinue={() => void handleSaveStep(true)}
+      onSaveProject={() => void handleSaveStep(false)}
       hasResult={true}
       activeStep={6}
     >
       <div className="space-y-10">
+        {source.priceText && rupiahAmount(source.priceText) === undefined && <p role="status" className="text-sm text-muted-foreground">
+          Harga sumber: {source.priceText}. Isi satu harga jual numerik sebelum melakukan perhitungan atau menyetujui.
+        </p>}
         {/* Level 1: Step-Level AI Draft Fill with Preview & Confirmation */}
         <StepAiDraftBar
           stepNumber={6}
@@ -609,8 +343,8 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
             if (newVals.mainOfferName || newVals.mainOfferDesc) {
               setMainOffers(prev => [
                 {
-                  ...prev[0],
-                  name: newVals.mainOfferName || prev[0]?.name || "Penawaran Utama",
+                  id: prev[0]?.id || "draft-main", price: prev[0]?.price ?? 0,
+                  name: newVals.mainOfferName || prev[0]?.name || "",
                   description: newVals.mainOfferDesc || prev[0]?.description || ""
                 },
                 ...prev.slice(1)
@@ -619,8 +353,8 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
             if (newVals.bonus1Name || newVals.bonus1Desc) {
               setBonuses(prev => [
                 {
-                  ...prev[0],
-                  name: newVals.bonus1Name || prev[0]?.name || "Bonus Eksklusif",
+                  id: prev[0]?.id || "draft-bonus", value: prev[0]?.value ?? 0,
+                  name: newVals.bonus1Name || prev[0]?.name || "",
                   description: newVals.bonus1Desc || prev[0]?.description || ""
                 },
                 ...prev.slice(1)
@@ -629,8 +363,8 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
             if (newVals.guaranteeName || newVals.guaranteeDesc) {
               setGuarantees(prev => [
                 {
-                  ...prev[0],
-                  title: newVals.guaranteeName || prev[0]?.title || "Garansi 100% Kepuasan",
+                  id: prev[0]?.id || "draft-guarantee", duration: prev[0]?.duration || "",
+                  title: newVals.guaranteeName || prev[0]?.title || "",
                   description: newVals.guaranteeDesc || prev[0]?.description || ""
                 },
                 ...prev.slice(1)

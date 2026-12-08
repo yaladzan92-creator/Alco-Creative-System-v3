@@ -30,38 +30,12 @@ export default function TieredPackagesForm({
 }: TieredPackagesFormProps) {
 
   const addPackage = () => {
-    const newTierNum = packages.length + 1;
     const newPkg: TierPackage = {
-      id: `tier-${Date.now()}`,
-      name: `Paket ${newTierNum === 2 ? "Pro" : newTierNum === 3 ? "Complete / VIP" : `Pilihan #${newTierNum}`}`,
-      tagline: "Paket lengkap akselerasi terbaik dengan fitur maksimal.",
-      isRecommended: false,
-      features: [
-        "Akses Seluruh Modul Core Engine",
-        "Akses Update Otomatis Seumur Hidup",
-        "Grup Komunitas Eksklusif & Diskusi",
-        "1-on-1 Onboarding Support"
-      ],
-      bonuses: [
-        {
-          id: `b-${Date.now()}-1`,
-          name: "Video Motion Template Pack",
-          description: "Template siap render format Canva & Figma.",
-          value: 149000
-        }
-      ],
-      guarantee: {
-        id: `g-${Date.now()}`,
-        title: "Garansi 100% Kepuasan",
-        duration: "30 Hari",
-        description: "Pengembalian dana penuh tanpa syarat rumit jika tidak merasakan manfaatnya."
-      },
-      totalValue: 599000,
-      normalPrice: 399000,
-      discountType: "percentage",
-      discountValue: 50,
-      finalPrice: 199000,
-      ctaText: "Pilih Paket Ini Sekarang 👉"
+      id: `tier-${Date.now()}`, name: "", tagline: "", isRecommended: false,
+      features: [], bonuses: [],
+      guarantee: { id: "", title: "", duration: "", description: "" },
+      totalValue: 0, normalPrice: 0, discountType: "percentage", discountValue: 0,
+      finalPrice: 0, ctaText: "",
     };
     setPackages(prev => [...prev, newPkg]);
   };
@@ -131,7 +105,7 @@ export default function TieredPackagesForm({
         if (type === "percentage") {
           discVal = p.normalPrice > 0 
             ? Math.min(100, Math.max(0, Math.round(((p.normalPrice - p.finalPrice) / p.normalPrice) * 100))) 
-            : 50;
+            : 0;
           final = Math.max(0, Math.round(p.normalPrice * (1 - discVal / 100)));
         } else {
           discVal = Math.max(0, p.normalPrice - p.finalPrice);
@@ -325,7 +299,7 @@ export default function TieredPackagesForm({
                           id: pkg.bonuses[i]?.id || `b-${i}`,
                           name,
                           description: "Bonus akselerasi paket.",
-                          value: pkg.bonuses[i]?.value || 99000
+                          value: pkg.bonuses[i]?.value ?? 0
                         }));
                         updatePackageField(pkg.id, "bonuses", updatedBonuses);
                       }}
@@ -341,11 +315,11 @@ export default function TieredPackagesForm({
                       Garansi Paket
                     </Label>
                     <Input
-                      value={pkg.guarantee.title ? `${pkg.guarantee.title} (${pkg.guarantee.duration})` : ""}
+                      value={pkg.guarantee?.title || ""}
                       onChange={(e) => {
                         updatePackageField(pkg.id, "guarantee", {
                           ...pkg.guarantee,
-                          title: e.target.value || "Garansi Kepuasan",
+                          title: e.target.value,
                           duration: "30 Hari"
                         });
                       }}

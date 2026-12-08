@@ -3,12 +3,14 @@ import path from "path";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
+import { classifyGeminiError, createGeminiResolver, GeminiError } from "./src/lib/geminiModelResolver";
 import dotenv from "dotenv";
 import admin from "firebase-admin";
 import { getFirestore } from "firebase-admin/firestore";
 import cors from "cors";
 
 dotenv.config();
+const gemini = createGeminiResolver();
 
 const currentFilename = typeof __filename !== "undefined"
   ? __filename
@@ -707,173 +709,59 @@ async function startServer() {
     }
   });
 
+  function userGeminiKey(req: any) {
+    const key = req.headers["x-gemini-api-key"] || req.headers["x-api-key"] || adminConfigStore[req.user.uid]?.geminiApiKey;
+    return typeof key === "string" ? key.trim() : "";
+  }
+
+  app.post("/api/ai/models", authenticate, async (req: any, res: any) => {
+    res.setHeader("Cache-Control", "no-store");
+    const supplied = req.headers["x-gemini-api-key"];
+    const key = typeof supplied === "string" ? supplied.trim() : "";
+    if (!key) return res.status(403).json({ error: "API_KEY_REQUIRED", message: "Masukkan Gemini API Key Anda." });
+    try {
+      const model = typeof req.body?.model === "string" ? req.body.model : undefined;
+      return res.json(await gemini.models(key, model, req.body?.refresh === true));
+    } catch (error) {
+      const failure = classifyGeminiError(error);
+      return res.status(failure.status).json({ error: failure.code, message: failure.message });
+    }
+  });
+
   // Gemini API Proxy
   app.post("/api/ai/generate", authenticate, async (req: any, res: any) => {
     try {
-      const { prompt, systemInstruction } = req.body;
-      const userId = req.user.uid;
-
-      // Resolve Gemini API key: 1. Request headers, 2. Stored user config
-      let apiKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-API-Key"] || req.headers["x-api-key"];
-      
-      if (!apiKey || typeof apiKey !== "string" || apiKey.trim().length === 0) {
-        const storedConfig = adminConfigStore[userId];
-        if (storedConfig?.geminiApiKey) {
-          apiKey = storedConfig.geminiApiKey;
-        }
-      }
-      
-      if (!apiKey || typeof apiKey !== "string" || apiKey.trim().length === 0) {
-        return res.status(403).json({
-          error: "API_KEY_REQUIRED",
-          message: "Akses AI Ditolak. Anda wajib menyediakan Gemini API Key Anda sendiri di pengaturan atau panel onboarding."
-        });
-      }
-
-      const aiClient = new GoogleGenAI({ 
-        apiKey: apiKey.trim(),
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          }
-        }
+      const { prompt, systemInstruction, model } = req.body ?? {};
+      const apiKey = userGeminiKey(req);
+      if (!apiKey) return res.status(403).json({ error: "API_KEY_REQUIRED", message: "Masukkan Gemini API Key Anda." });
+      if (typeof prompt !== "string" || !prompt.trim() ||
+          (systemInstruction != null && typeof systemInstruction !== "string") ||
+          (model !== undefined && (typeof model !== "string" || !model))) throw new GeminiError("INVALID_REQUEST");
+      const aiClient = new GoogleGenAI({ apiKey, httpOptions: {
+        apiVersion: "v1beta", timeout: 45000, retryOptions: { attempts: 1 },
+        headers: { "User-Agent": "aistudio-build" },
+      } });
+      const config = {
+        systemInstruction: systemInstruction || "You are Alco Creative System's AI Business Assistant by Aladzan Corpora. You specialize in digital marketing, sales funnel optimization, and high-converting copywriting. Always provide practical, efficient, and professional advice. Focus on scalable systems and premium brand execution.",
+        responseMimeType: "application/json",
+      };
+      const generated = await gemini.generate(apiKey, { model, prompt, ...config }, async selected => {
+        const result = await aiClient.models.generateContent({ model: selected, contents: prompt, config });
+        if (!result.text) throw new GeminiError("SERVER_ERROR");
+        return result.text;
       });
-      
-      console.log(`[AI Request] User: ${userId} | Prompt: ${prompt.substring(0, 50)}...`);
-
-      const configuredModels = process.env.ALCO_GEMINI_MODELS
-        ? process.env.ALCO_GEMINI_MODELS.split(",").map((model: string) => model.trim()).filter(Boolean)
-        : [];
-      const modelsToTry = configuredModels.length > 0
-        ? configuredModels
-        : ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"];
-      let attempts = 0;
-      const maxAttempts = 3;
-      let lastError = null;
-
-      while (attempts < maxAttempts) {
-        const modelToUse = modelsToTry[attempts % modelsToTry.length];
-        try {
-          const result = await aiClient.models.generateContent({
-            model: modelToUse,
-            contents: prompt,
-            config: {
-              systemInstruction: systemInstruction || "You are Alco Creative System's AI Business Assistant by Aladzan Corpora. You specialize in digital marketing, sales funnel optimization, and high-converting copywriting. Always provide practical, efficient, and professional advice. Focus on scalable systems and premium brand execution.",
-              responseMimeType: "application/json"
-            }
-          });
-          
-          const text = result.text;
-          if (!text) {
-            throw new Error("AI returned an empty response.");
-          }
-
-          return res.json({ text });
-        } catch (error: any) {
-          lastError = error;
-          attempts++;
-          
-          // Check for Invalid or Unauthorized API Key (permanent failure - do NOT retry)
-          const isInvalidKey = error?.status === 400 || 
-                               error?.status === 401 || 
-                               error?.status === 403 || 
-                               error?.error?.code === 400 || 
-                               error?.error?.code === 401 || 
-                               error?.error?.code === 403 || 
-                               error?.message?.toLowerCase().includes("api key not valid") || 
-                               error?.message?.toLowerCase().includes("invalid api key") || 
-                               error?.message?.toLowerCase().includes("unauthorized") || 
-                               error?.message?.toLowerCase().includes("unauthenticated") || 
-                               error?.message?.toLowerCase().includes("forbidden") || 
-                               error?.message?.toLowerCase().includes("key_invalid") || 
-                               error?.message?.toLowerCase().includes("api_key_invalid") || 
-                               error?.message?.toLowerCase().includes("not valid") ||
-                               error?.message?.toLowerCase().includes("authentication credentials") ||
-                               error?.message?.toLowerCase().includes("access_token_type_unsupported");
-
-          if (isInvalidKey) {
-            console.error(`[AI API Key Error] Invalid API Key on model ${modelToUse}:`, error);
-            return res.status(403).json({
-              error: "API_KEY_INVALID",
-              message: "Gemini API Key Anda tidak valid atau tidak memiliki izin akses. Pastikan Anda menyalin kunci resmi kembali dari Google AI Studio dan periksa status kuota/billing kunci Anda."
-            });
-          }
-
-          // Check for 429 Resource Exhausted / Rate Limit
-          const isRateLimit = error?.status === 429 || 
-                             error?.error?.code === 429 || 
-                             error?.message?.includes("429") ||
-                             error?.message?.includes("quota") ||
-                             error?.message?.includes("RESOURCE_EXHAUSTED");
-
-          if (isRateLimit) {
-            console.error(`[AI Rate Limit] Mode: ${modelToUse}`, error);
-            
-            if (attempts < maxAttempts) {
-              const delay = 1000;
-              const nextModel = modelsToTry[attempts % modelsToTry.length];
-              console.warn(`[AI Rate Limit Fallback] Rate limited on ${modelToUse}. Retrying with fallback model ${nextModel} in ${delay}ms...`);
-              await new Promise(resolve => setTimeout(resolve, delay));
-              continue;
-            }
-
-            // Try to find retry delay in Google RPC details
-            let retryAfter = "someday";
-            if (error?.error?.details) {
-              const retryInfo = error.error.details.find((d: any) => d['@type']?.includes('RetryInfo'));
-              if (retryInfo?.retryDelay) {
-                retryAfter = retryInfo.retryDelay;
-              }
-            }
-
-            return res.status(429).json({ 
-              error: "AI Quota Exceeded", 
-              message: `You have exceeded your daily Gemini API quota. Please try again after ${retryAfter}.`,
-              details: error.message,
-              retryAfter
-            });
-          }
-
-          // Check if it's a 503 error or other transient error
-          const isRetryable = error?.message?.includes("503") || 
-                             error?.status === 503 ||
-                             error?.error?.code === 503 ||
-                             error?.message?.includes("high demand") ||
-                             error?.message?.includes("UNAVAILABLE") ||
-                             error?.message?.toLowerCase().includes("overloaded");
-
-          if (isRetryable && attempts < maxAttempts) {
-            const delay = Math.pow(2, attempts) * 1000;
-            const nextModel = modelsToTry[attempts % modelsToTry.length];
-            console.warn(`[AI Retry] Attempt ${attempts} failed for ${modelToUse} with transient error. Retrying with ${nextModel} in ${delay}ms...`);
-            await new Promise(resolve => setTimeout(resolve, delay));
-            continue;
-          }
-
-          // General failure fallback retry
-          if (attempts < maxAttempts) {
-            const delay = 1000;
-            const nextModel = modelsToTry[attempts % modelsToTry.length];
-            console.warn(`[AI Retry] General error with ${modelToUse}. Retrying with fallback model ${nextModel} in ${delay}ms...`);
-            await new Promise(resolve => setTimeout(resolve, delay));
-            continue;
-          }
-          
-          break; // Not retryable or max attempts reached
-        }
-      }
-
-      throw lastError;
-    } catch (error: any) {
-      console.error("Gemini Error:", error);
-      res.status(500).json({ error: error.message || "An error occurred during AI generation." });
+      res.setHeader("X-Alco-Gemini-Model", generated.model);
+      return res.json({ text: generated.result });
+    } catch (error) {
+      const failure = classifyGeminiError(error);
+      return res.status(failure.status).json({ error: failure.code, message: failure.message });
     }
   });
 
   // V1 Public API execution endpoint for external app integrations
   app.post("/api/v1/execute", async (req: any, res: any) => {
     try {
-      const { prompt, systemInstruction, responseMimeType } = req.body;
+      const { prompt, systemInstruction, responseMimeType } = req.body ?? {};
       let apiKey = req.headers["x-gemini-api-key"] || req.headers["X-Gemini-API-Key"] || req.headers["x-api-key"];
 
       if (!apiKey || typeof apiKey !== "string" || apiKey.trim().length === 0) {
@@ -892,18 +780,20 @@ async function startServer() {
         });
       }
 
+      if (typeof prompt !== "string" || !prompt.trim() ||
+          (systemInstruction != null && typeof systemInstruction !== "string") ||
+          (responseMimeType != null && typeof responseMimeType !== "string")) throw new GeminiError("INVALID_REQUEST");
+      apiKey = apiKey.trim();
       const aiClient = new GoogleGenAI({ 
-        apiKey: apiKey,
+        apiKey,
         httpOptions: {
+          apiVersion: "v1beta", timeout: 45000, retryOptions: { attempts: 1 },
           headers: {
             'User-Agent': 'aistudio-build-api-v1',
           }
         }
       });
 
-      console.log(`[Public API v1] Executing request. Prompt prefix: ${prompt.substring(0, 50)}...`);
-
-      const modelToUse = process.env.ALCO_GEMINI_PUBLIC_MODEL || "gemini-2.5-flash";
       const configObj: any = {
         systemInstruction: systemInstruction || "You are Alco Creative System's API Assistant. Provide practical, accurate and detailed response."
       };
@@ -912,16 +802,14 @@ async function startServer() {
         configObj.responseMimeType = responseMimeType;
       }
 
-      const result = await aiClient.models.generateContent({
-        model: modelToUse,
-        contents: prompt,
-        config: configObj
+      const { result: text, model: modelToUse } = await gemini.generate(apiKey, {
+        prompt, systemInstruction: configObj.systemInstruction, responseMimeType,
+        model: process.env.ALCO_GEMINI_PUBLIC_MODEL?.trim() || undefined,
+      }, async model => {
+        const result = await aiClient.models.generateContent({ model, contents: prompt, config: configObj });
+        if (!result.text) throw new GeminiError("SERVER_ERROR");
+        return result.text;
       });
-
-      const text = result.text;
-      if (!text) {
-        throw new Error("Gemini returned an empty response.");
-      }
 
       let parsedPayload: any = text;
       let isJson = false;
@@ -946,11 +834,8 @@ async function startServer() {
       });
 
     } catch (error: any) {
-      console.error("[Public API v1 Error]:", error);
-      res.status(500).json({
-        success: false,
-        error: error.message || "An unexpected error occurred during API execution."
-      });
+      const failure = classifyGeminiError(error);
+      res.status(failure.status).json({ success: false, error: failure.code, message: failure.message });
     }
   });
 

@@ -1,3 +1,5 @@
+import { rupiahAmount } from "../lib/workflowData";
+
 export type OfferStructureType = "single" | "tiered" | "upsell";
 
 export interface MainOfferItem {
@@ -94,7 +96,5 @@ export const formatRp = (val: number | string | undefined | null): string => {
 };
 
 export const parseNum = (val: string | number | undefined | null): number => {
-  if (typeof val === "number") return isNaN(val) ? 0 : val;
-  if (!val) return 0;
-  return parseInt(String(val).replace(/\D/g, ""), 10) || 0;
+  return rupiahAmount(val) ?? 0;
 };

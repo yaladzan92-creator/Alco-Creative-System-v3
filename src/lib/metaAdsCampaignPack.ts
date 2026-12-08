@@ -143,38 +143,40 @@ export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
     : ["Existing Customers"];
 
   // 3. Product & Brand Identity context
-  const productName = project?.sharedBusinessContext?.brandName || project?.name || bi.brandIdentity.brandName || "Produk Digital";
+  const productName = project?.offerData?.selectedOption?.product_name || project?.initialProductData?.productName || project?.name || "Produk Digital";
   const campaignName = `Meta Ads - ${productName}`;
   const dailyBudget = Number(project?.adsInputState?.dailyBudget) || Number(project?.adsRecommendationsState?.budget?.daily_budget_idr) || 100000;
-  const nicheName = project?.sharedBusinessContext?.niche || bi.brandIdentity.niche || "Digital Product";
-  const targetAudience = project?.sharedBusinessContext?.targetAudience || bi.audience.primaryAudience || "Target Customer";
-  const painPoint = project?.sharedBusinessContext?.primaryPainPoint || bi.audience.frustrations[0] || bi.audience.painPoints[0] || "kesulitan hasil stagnan";
-  const usp = project?.sharedBusinessContext?.uniqueSellingProposition || bi.brandIdentity.usp || "Solusi praktis dan cepat";
-  const priceOffer = project?.sharedBusinessContext?.pricingStrategy || project?.offerData?.output?.price || project?.offerData?.input?.price || "";
+  const nicheName = project?.nicheData?.selectedOption?.name || bi.brandIdentity.niche || project?.sharedBusinessContext?.niche || "Digital Product";
+  const targetAudience = project?.audienceData?.selectedOption?.persona_name || bi.audience.primaryAudience || project?.sharedBusinessContext?.targetAudience || "Target Customer";
+  const painPoint = bi.audience.painPoints[0] || bi.audience.frustrations[0] || project?.initialProductData?.audiencePainPoint || project?.sharedBusinessContext?.primaryPainPoint || "kesulitan hasil stagnan";
+  const usp = project?.positioningData?.selectedOption?.USP || bi.brandIdentity.usp || project?.sharedBusinessContext?.uniqueSellingProposition || "Solusi praktis dan cepat";
+  const priceOffer = project?.offerData?.selectedOption?.pricing_strategy || project?.offerData?.selectedOffer?.pricing_strategy ||
+    project?.offerData?.output?.price || project?.offerData?.input?.price || project?.initialProductData?.price || "";
 
   // 4. Copy Assets & Hooks (prioritize workflow data)
-  const projectHooks = project?.copyDirection?.output?.hooks || project?.marketingAngles?.output?.hooks || project?.adsInputState?.hooks;
+  const selectedCopy = project?.copyDirection?.selectedOption;
+  const projectHooks = selectedCopy?.hooks ?? (project?.copyDirection?.output?.hooks || project?.marketingAngles?.output?.hooks || project?.adsInputState?.hooks);
   const hooks: string[] = Array.isArray(projectHooks) && projectHooks.length > 0
     ? projectHooks
     : bi.generatedAssets.hooks.length > 0
     ? bi.generatedAssets.hooks
     : [`Rahasia Sukses ${productName} Tercepat!`, `Solusi Praktis Mengatasi ${painPoint}.`, `Bebas Dari ${painPoint} Sekarang!`];
 
-  const projectHeadlines = project?.copyDirection?.output?.headlines || project?.marketingAngles?.output?.headlines || project?.adsInputState?.headlines;
+  const projectHeadlines = selectedCopy?.headlines ?? (project?.copyDirection?.output?.headlines || project?.marketingAngles?.output?.headlines || project?.adsInputState?.headlines);
   const headlines: string[] = Array.isArray(projectHeadlines) && projectHeadlines.length > 0
     ? projectHeadlines
     : bi.generatedAssets.headlines.length > 0
     ? bi.generatedAssets.headlines
     : [`Akses Instan ${productName}`, `Solusi Praktis Siap Pakai`, `Hasil Maksimal Dalam Hitungan Hari`];
 
-  const projectPrimaryTexts = project?.copyDirection?.output?.primaryTexts || project?.copyDirection?.output?.adCopies || project?.adsInputState?.primaryTexts;
+  const projectPrimaryTexts = selectedCopy?.adCopies ?? (project?.copyDirection?.output?.primaryTexts || project?.copyDirection?.output?.adCopies || project?.adsInputState?.primaryTexts);
   const primaryTexts: string[] = Array.isArray(projectPrimaryTexts) && projectPrimaryTexts.length > 0
     ? projectPrimaryTexts
     : bi.generatedAssets.adCopies.length > 0
     ? bi.generatedAssets.adCopies
     : [`Dapatkan panduan dan modul lengkap ${productName} untuk mengatasi ${painPoint} tanpa pusing riset manual.`];
 
-  const projectCtas = project?.copyDirection?.output?.ctas || project?.adsInputState?.ctas;
+  const projectCtas = selectedCopy?.ctas ?? (project?.copyDirection?.output?.ctas || project?.adsInputState?.ctas);
   const ctas: string[] = Array.isArray(projectCtas) && projectCtas.length > 0
     ? projectCtas
     : ["Dapatkan Sekarang", "Beli Sekarang", "Akses Sekarang", "Pelajari Selengkapnya"];
@@ -272,7 +274,7 @@ export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
       ];
 
   // 8. Creative Strategy, Strategy Recommendations
-  const primaryAngle = project?.marketingAngles?.output?.primaryAngle || project?.sharedBusinessContext?.primaryMarketingAngle || bi.brandIdentity.positioning || "Direct Response Solution Offer";
+  const primaryAngle = project?.marketingAngles?.selectedOption?.angles?.[0]?.title || project?.marketingAngles?.output?.primaryAngle || project?.sharedBusinessContext?.primaryMarketingAngle || bi.brandIdentity.positioning || "Direct Response Solution Offer";
   const visualHook = project?.adsInputState?.visualHookFocus || project?.copyDirection?.output?.visualHook || "Transformation / Result Proof";
   const emotionalTrigger = project?.painPointData?.output?.primaryPainPoint || project?.sharedBusinessContext?.primaryPainPoint || bi.audience.frustrations[0] || "Frustrasi hasil stagnan";
   const valueProposition = project?.positioningData?.output?.usp || project?.sharedBusinessContext?.uniqueSellingProposition || bi.brandIdentity.usp || "Solusi praktis dan cepat";
@@ -351,6 +353,7 @@ export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
       "Hindari kata-kata terlarang di headline Meta seperti 'Dijamin Kaya'"
     ],
     assumptions: [
+      ...(project?.offerData?.expressDraft && !project?.offerData?.selectedOption ? ["Harga dan aset Express Draft masih memerlukan review sebelum dipublikasikan."] : []),
       `Target audiens berlokasi di ${country} dengan rentang usia ${ageMin}-${ageMax} tahun`,
       `Target audiens utama berfokus pada segmen ${targetAudience} di bidang ${nicheName}`,
       `Produk '${productName}' dikirimkan secara otomatis secara digital setelah konfirmasi pembayaran`,

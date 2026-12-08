@@ -1,5 +1,7 @@
+import { WorkflowCandidateEditor } from "@/components/workflow/WorkflowCandidateEditor";
 import { downloadForgeOffer } from "@/components/workflow/ForgeProductionAction";
 import { getForgeReadiness } from "@/lib/forgeHandoff";
+import { approvedWorkflowValue, mergeWorkflowStep } from "@/lib/workflowData";
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
@@ -22,14 +24,14 @@ import {
   Edit3
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { db, auth, onAuthStateChanged, doc, getDoc, updateDoc, serverTimestamp, collection, addDoc } from "@/lib/firebase";
+import { db, auth, onAuthStateChanged, doc, getDoc, updateDoc, saveWorkflowProject, serverTimestamp, collection, addDoc } from "@/lib/firebase";
 import { toast } from "sonner";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useBranding } from "@/contexts/BrandingContext";
 import { cn } from "@/lib/utils";
 import { saveUserConfig } from "../services/aiService";
 import { mergeWorkflowResult } from "../services/brandIntelligence";
-import { normalizeProject } from "@/lib/projectSchema";
+import { buildProjectUpdatePayload, normalizeProject } from "@/lib/projectSchema";
 
 // Step Components
 import NicheStep from "@/components/workflow/NicheStep";
@@ -169,37 +171,39 @@ export default function WorkflowWizard() {
     };
   }, [projectId, navigate, setActiveProjectId, setActiveProject]);
 
+  const stepSavePending = React.useRef(false);
   const updateProjectData = async (stepKey: string, data: any, nextStep?: boolean) => {
-    if (!projectId) return;
+    if (!projectId || stepSavePending.current) return false;
+    stepSavePending.current = true;
     try {
-      const docRef = doc(db, "projects", projectId);
-      const updates: any = {
-        [stepKey]: data,
-        updatedAt: serverTimestamp(),
-      };
-      
-      const prevStep = project?.currentStep || 1;
-
-      if (nextStep) {
-        if (activeStep < 10) {
-          const nextVal = activeStep + 1;
-          updates.currentStep = Math.max(prevStep, nextVal);
-          navigateToStep(nextVal);
+      const nextVal = nextStep && activeStep < 10 ? activeStep + 1 : undefined;
+      const saved = await saveWorkflowProject(projectId, current => {
+        const previous = current[stepKey];
+        const next = mergeWorkflowStep(previous, data, !!nextStep);
+        const changed = !!nextStep && JSON.stringify(approvedWorkflowValue(stepKey, previous)) !==
+          JSON.stringify(approvedWorkflowValue(stepKey, next));
+        const updated = changed ? buildProjectUpdatePayload(current, { [stepKey]: next }, "manual")
+          : { ...current, [stepKey]: next };
+        if (nextStep && !changed && current.outputRegistry?.[stepKey]?.status === "outdated") {
+          updated.outputRegistry = { ...current.outputRegistry,
+            [stepKey]: { ...current.outputRegistry[stepKey], status: "manual_edited", value: next } };
         }
-      }
-
-      // Automatically compile and attach Brand Intelligence schema to updates payload
-      const simulatedProject = { ...project, ...updates, id: projectId };
-      const biUpdate = mergeWorkflowResult(simulatedProject);
-      updates.brandIntelligence = biUpdate;
-      
-      await updateDoc(docRef, updates);
-      const updatedProj = { ...project, ...updates };
-      setProject(updatedProj);
-      setActiveProject(updatedProj);
+        const result = { ...updated, updatedAt: serverTimestamp(),
+          ...(nextVal ? { currentStep: Math.max(current.currentStep || 1, nextVal) } : {}) };
+        if (nextStep) result.brandIntelligence = mergeWorkflowResult(structuredClone(result));
+        return result;
+      });
+      const hydrated = normalizeProject(saved);
+      setProject(hydrated);
+      setActiveProject(hydrated);
+      if (nextVal) navigateToStep(nextVal);
+      return true;
     } catch (error) {
       console.error(error);
       toast.error("Gagal menyimpan progres");
+      return false;
+    } finally {
+      stepSavePending.current = false;
     }
   };
 
@@ -260,7 +264,7 @@ export default function WorkflowWizard() {
       setShowEntryGateway(false);
       const destStep = payload.targetStep ? Math.min(Math.max(payload.targetStep, 1), 10) : 1;
       navigateToStep(destStep);
-      toast.success(destStep === 10 ? "Campaign Pack Siap!" : "Data Produk Disimpan!");
+      toast.success(payload.productStatus === "no_product" ? "Draft disimpan untuk ditinjau." : "Data Produk Disimpan!");
     } catch (err) {
       if (exportProduction) throw err;
       console.error(err);
@@ -308,25 +312,14 @@ export default function WorkflowWizard() {
     );
   }
 
+  const currentStepKey = ["", "nicheData", "audienceData", "painPointData", "validationData", "positioningData", "offerData", "marketingAngles", "copyDirection", "brandFoundationData", "adsContentData"][activeStep] || "nicheData";
+
   const renderContent = () => {
     const commonProps = {
       project,
       onSaveProject: handleManualSave,
       onSave: (data: any, next?: boolean) => {
-        const stepKeys: Record<number, string> = {
-          1: "nicheData",
-          2: "audienceData",
-          3: "painPointData",
-          4: "validationData",
-          5: "positioningData",
-          6: "offerData",
-          7: "marketingAngles",
-          8: "copyDirection",
-          9: "brandFoundationData",
-          10: "adsContentData"
-        };
-        const key = stepKeys[activeStep] || "nicheData";
-        updateProjectData(key, data, next);
+        return updateProjectData(currentStepKey, data, next);
       }
     };
 
@@ -553,6 +546,10 @@ export default function WorkflowWizard() {
 
                 {/* 3. Render Actual Step Component */}
                 <div className="bg-background rounded-2xl">
+                  {project?.outputRegistry?.[["", "nicheData", "audienceData", "painPointData", "validationData", "positioningData", "offerData", "marketingAngles", "copyDirection", "brandFoundationData", "adsInputState"][activeStep]]?.status === "outdated" &&
+              <p role="status" className="mb-4 text-sm text-amber-700 dark:text-amber-300">Strategi sebelumnya berubah. Tinjau kembali hasil langkah ini.</p>}
+                  <div key={projectId + ":" + currentStepKey}><WorkflowCandidateEditor stepKey={currentStepKey}
+              step={project?.[currentStepKey]} onApprove={data => updateProjectData(currentStepKey, data, true)} /></div>
                   {renderContent()}
                 </div>
 

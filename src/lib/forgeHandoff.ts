@@ -22,7 +22,7 @@ function at(value: unknown, path: string): unknown {
 
 function strategy(project: unknown) {
   const express = !!at(project, "initialProductData.productTopic") &&
-    typeof at(project, "offerData.output") === "object";
+    (at(project, "offerData.expressDraft") === true || typeof at(project, "offerData.output") === "object");
   const provenance: Record<string, { sourcePath: string; status: "source" | "unverified" }> = {};
   function pick(field: string, paths: string[], all = false) {
     for (const path of paths) {

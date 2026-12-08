@@ -1,3 +1,5 @@
+import { adaptLegacyExpress } from "./workflowData";
+
 export type OutputStatus = "empty" | "ai_generated" | "manual_edited" | "outdated";
 
 export interface OutputItem {
@@ -71,9 +73,10 @@ export const DEFAULT_DEPENDENCY_MAP: Record<string, string[]> = {
   copyDirection: ["marketingAngles", "positioningData"],
   brandFoundationData: ["positioningData", "offerData"],
   landingPageData: ["offerData", "copyDirection", "positioningData"],
-  adsInputState: ["marketingAngles", "copyDirection", "offerData"],
-  adsGeneratedAngles: ["marketingAngles", "copyDirection"],
-  adsRecommendationsState: ["adsInputState", "marketingAngles"],
+  adsInputState: ["marketingAngles", "copyDirection", "offerData", "brandFoundationData"],
+  adsGeneratedAngles: ["marketingAngles", "copyDirection", "brandFoundationData"],
+  adsRecommendationsState: ["adsInputState", "marketingAngles", "brandFoundationData"],
+  adsContentData: ["adsInputState", "brandFoundationData", "offerData"],
   metaAdsCampaignPack: ["adsInputState", "adsGeneratedAngles", "adsRecommendationsState", "copyDirection"]
 };
 
@@ -90,20 +93,24 @@ export function getSharedBusinessContext(project: any): SharedBusinessContext {
   const angleInput = project.marketingAngles?.input || {};
   const brandInput = project.brandFoundationData?.input || {};
 
+  const offer = project.offerData?.selectedOption ?? project.offerData?.selectedOffer;
+  const audience = project.audienceData?.selectedOption ?? project.audienceData?.selectedPersona;
+  const positioning = project.positioningData?.selectedOption ?? project.positioningData?.selectedPromise;
+  const problem = project.painPointData?.selectedOption;
   return {
-    brandName: existing.brandName || brandInput.brandName || project.name || "Proyek Digital",
-    niche: existing.niche || nicheInput.niche || "Digital Marketing",
-    targetAudience: existing.targetAudience || audienceInput.targetAudience || "Digital Marketer Pemula",
-    primaryPainPoint: existing.primaryPainPoint || painInput.painPoint || "Kesulitan membuat campaign iklan berkonversi",
-    uniqueSellingProposition: existing.uniqueSellingProposition || posInput.usp || "Panduan & Aset Iklan Siap Pakai",
-    coreOffer: existing.coreOffer || offerInput.offerName || "Meta Ads Campaign Pack",
-    pricingStrategy: existing.pricingStrategy || offerInput.price || "Rp 100.000",
+    ...existing,
+    brandName: project.brandFoundationData?.brandName || project.initialProductData?.brandName || existing.brandName || brandInput.brandName || project.name || "Proyek Digital",
+    niche: project.nicheData?.selectedOption?.name || project.initialProductData?.productTopic || existing.niche || nicheInput.niche || "Digital Marketing",
+    targetAudience: audience?.persona_name || project.initialProductData?.targetMarket || existing.targetAudience || audienceInput.targetAudience || "Digital Marketer Pemula",
+    primaryPainPoint: problem?.profitable_problem || project.initialProductData?.audiencePainPoint || existing.primaryPainPoint || painInput.painPoint || "Kesulitan membuat campaign iklan berkonversi",
+    uniqueSellingProposition: positioning?.USP || existing.uniqueSellingProposition || posInput.usp || "Panduan & Aset Iklan Siap Pakai",
+    coreOffer: offer?.main_offer || existing.coreOffer || offerInput.offerName || "Meta Ads Campaign Pack",
+    pricingStrategy: offer?.pricing_strategy || offerInput.price || project.initialProductData?.price || existing.pricingStrategy || "",
     primaryMarketingAngle: existing.primaryMarketingAngle || angleInput.primaryAngle || "Sudut Pandang Solusi Instan",
     brandTone: existing.brandTone || brandInput.tone || "Profesional, Empatis & Tepat Sasaran",
     metaAdsObjective: existing.metaAdsObjective || "OUTCOME_SALES",
     targetCountry: existing.targetCountry || nicheInput.country || "Indonesia",
     updatedAt: new Date().toISOString(),
-    ...existing
   };
 }
 
@@ -121,6 +128,7 @@ export function buildDefaultOutputRegistry(project: any = {}): OutputRegistry {
     { key: "copyDirection", label: "Ad Copy & Script Direction", stepKey: "copy" },
     { key: "brandFoundationData", label: "Brand Identity & Guidelines", stepKey: "brand_foundation" },
     { key: "landingPageData", label: "Landing Page Content & Copy", stepKey: "landing_page" },
+    { key: "adsContentData", label: "Konten Iklan", stepKey: "ads_content" },
     { key: "adsInputState", label: "Meta Ads Campaign Pack Assets", stepKey: "ads_content" },
     { key: "adsGeneratedAngles", label: "Generated Ad Visual Angles", stepKey: "ads_angles" },
     { key: "adsRecommendationsState", label: "Ads Strategy & Targeting Recommendations", stepKey: "ads_recommendations" },
@@ -157,7 +165,7 @@ export function normalizeProject(project: any): any {
   if (!project || typeof project !== "object") return {};
   
   const baseNormalized = {
-    ...project,
+    ...adaptLegacyExpress(project),
     id: project.id || `proj_${Date.now()}`,
     name: project.name || "Proyek Digital",
     currentStep: typeof project.currentStep === "number" ? project.currentStep : 1,
@@ -284,7 +292,7 @@ export function getDependentOutputs(outputKey: string, registry?: OutputRegistry
 
   if (registry) {
     for (const [key, item] of Object.entries(registry)) {
-      const deps = item.sourceDependencies || item.dependencies || map[key] || [];
+      const deps = [...(item.sourceDependencies || item.dependencies || []), ...(map[key] || [])];
       if (deps.includes(outputKey)) {
         dependents.push(key);
       }
