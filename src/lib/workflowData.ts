@@ -100,7 +100,7 @@ export function adaptLegacyExpress(project: any) {
 export function readBrandDraft(project: any) {
   const saved = project?.brandFoundationData?.draft ?? project?.brandFoundationData ?? {};
   return {
-    brandName: text(saved.brandName) || text(project?.initialProductData?.brandName),
+    brandName: text(saved.brandName) || text(saved.selectedOption?.brand_name) || text(project?.initialProductData?.brandName) || text(saved.input?.brandName),
     brandPersonality: strings(saved.brandPersonality),
     communicationStyle: strings(saved.communicationStyle),
     visualDirection: text(saved.visualDirection),
@@ -116,9 +116,9 @@ export function brandStrategyContext(project: any) {
   const result: Record<string, unknown> = {
     product: project?.initialProductData ?? {},
   };
-  for (const key of ["nicheData", "audienceData", "painPointData", "positioningData", "offerData", "marketingAngles", "copyDirection"]) {
+  for (const key of ["nicheData", "audienceData", "painPointData", "validationData", "positioningData", "offerData", "marketingAngles", "copyDirection"]) {
     const step = project?.[key];
-    const selected = step?.selectedOption ?? step?.selectedPersona ?? step?.selectedOffer ?? step?.selectedPromise;
+    const selected = step?.selectedOption ?? step?.selectedPersona ?? step?.selectedOffer ?? step?.selectedPromise ?? step?.selectedAngles ?? step?.selectedCopy;
     if (selected) result[key] = { status: "selected", value: selected };
     else if (step?.expressDraft || step?.options?.[0]?.id?.startsWith?.("express-")) {
       result[key] = { status: "draft_not_approved", value: step.draft ?? step.options?.[0] };
@@ -162,8 +162,99 @@ export function mergeWorkflowStep(step: any, incoming: any, approve: boolean) {
 export function approvedWorkflowValue(stepKey: string, step: any) {
   if (!step) return null;
   if (stepKey === "brandFoundationData") {
-    const { draft, aiAnalysis, ...identity } = step;
-    return identity;
+    return readApprovedBrand({ brandFoundationData: step });
   }
   return step.selectedOption ?? step.selectedPersona ?? step.selectedOffer ?? step.selectedPromise ?? null;
+}
+
+export const BRAND_PERSONALITIES = ["Calm", "Friendly", "Premium", "Practical", "Modern", "Bold", "Minimal", "Professional"];
+export const BRAND_COMMUNICATION = ["Soft Selling", "Direct Response", "Empathetic", "Educational", "Casual", "Corporate", "Emotional"];
+export const BRAND_VISUALS = ["Minimal SaaS", "Warm Human", "Modern Tech", "Clean Corporate", "Luxury Minimal", "UGC Social"];
+const brandColorKeys = ["primary", "secondary", "accent"] as const;
+const hex = /^#[0-9a-f]{6}$/i;
+const brandReviewFields = ["recommendedBrandDirection", "recommendedVisualStyle", "recommendedColorPsychology",
+  "recommendedCtaStyle", "brandConsistencyWarning"] as const;
+
+export function readApprovedBrand(project: any): ReturnType<typeof readBrandDraft> | null {
+  const data = project?.brandFoundationData;
+  const selected = data?.selectedOption;
+  if (!text(data?.brandName) && !text(selected?.brand_name ?? selected?.brandName)) return null;
+  return readBrandDraft({ brandFoundationData: text(data?.brandName) ? { ...data, draft: null } : {
+    brandName: selected.brand_name ?? selected.brandName, visualDirection: selected.visual_style,
+    communicationStyle: selected.tone, colors: selected.colors ?? (Array.isArray(selected.color_palette)
+      ? Object.fromEntries(["primary", "secondary", "accent"].map((key, index) => [key, selected.color_palette[index]])) : undefined),
+    brandFeel: selected.design_mood,
+  } });
+}
+
+export function validateBrandSuggestion(value: any) {
+  return validateBrandPayload(value, ["brandName", "visualDirection", "brandFeel"], true);
+}
+
+export function validateBrandReview(value: any) {
+  return validateBrandPayload(value, brandReviewFields, false);
+}
+
+function validateBrandPayload(value: any, fields: readonly string[], identity: boolean) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Respons branding harus berupa objek.");
+  const output: Record<string, any> = {};
+  for (const key of fields) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (typeof value[key] !== "string" || value[key].length > 4000) throw new Error("Field branding tidak valid: " + key);
+    if (text(value[key])) output[key] = text(value[key]);
+  }
+  if (identity && output.visualDirection && !BRAND_VISUALS.includes(output.visualDirection)) throw new Error("Arah visual tidak valid.");
+  if (identity) for (const [key, allowed] of [["brandPersonality", BRAND_PERSONALITIES], ["communicationStyle", BRAND_COMMUNICATION]] as const) {
+    if (!Object.hasOwn(value, key)) continue;
+    if (!Array.isArray(value[key]) || value[key].length > 3 || value[key].some((item: unknown) => typeof item !== "string" || !allowed.includes(item))) {
+      throw new Error("Pilihan branding tidak valid: " + key);
+    }
+    if (value[key].length) output[key] = [...new Set(value[key])];
+  }
+  const colorKey = identity ? "colors" : "suggestedColors";
+  if (Object.hasOwn(value, colorKey)) {
+    const colors = value[colorKey];
+    if (!colors || typeof colors !== "object" || Array.isArray(colors)) throw new Error("Palet warna tidak valid.");
+    const result: Record<string, string> = {};
+    for (const key of brandColorKeys) {
+      if (!Object.hasOwn(colors, key)) continue;
+      if (typeof colors[key] !== "string" || !hex.test(colors[key])) throw new Error("Warna harus HEX #RRGGBB.");
+      result[key] = colors[key];
+    }
+    if (Object.keys(result).length) output[colorKey] = result;
+  }
+  if (!Object.keys(output).length) throw new Error("Respons AI tidak berisi rekomendasi branding yang valid.");
+  return output;
+}
+
+export function brandContextFingerprint(identity: ReturnType<typeof readBrandDraft>, strategy: Record<string, unknown>) {
+  const source = JSON.stringify({ identity, strategy }, (_key, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : value);
+  let fingerprint = 0xcbf29ce484222325n;
+  for (let i = 0; i < source.length; i++) fingerprint = BigInt.asUintN(64, (fingerprint ^ BigInt(source.charCodeAt(i))) * 0x100000001b3n);
+  return "v1:" + fingerprint.toString(16);
+}
+
+export function applyBrandReviewColors(identity: ReturnType<typeof readBrandDraft>, strategy: Record<string, unknown>,
+  review: { analysis: Record<string, any>; fingerprint?: string }) {
+  if (review.fingerprint !== brandContextFingerprint(identity, strategy)) throw new Error("Analisis perlu diperbarui.");
+  const colors = validateBrandReview(review.analysis).suggestedColors;
+  if (!colors) throw new Error("Analisis tidak memiliki rekomendasi warna.");
+  return { ...identity, colors: { ...identity.colors, ...colors } };
+}
+
+export function readBrandReview(project: any) {
+  const data = project?.brandFoundationData;
+  const source = data?.draft ?? data;
+  try {
+    const current = source?.aiReview ?? (source?.aiAnalysis ? { analysis: source.aiAnalysis } : null);
+    return current ? { fingerprint: text(current.fingerprint), analysis: validateBrandReview(current.analysis) } : null;
+  } catch { return null; }
+}
+
+export function selectBrandPreview(current: Record<string, unknown>, suggestions: Record<string, string>,
+  replacements: Record<string, boolean>) {
+  return Object.fromEntries(Object.entries(suggestions)
+    .filter(([key, value]) => value.trim() && (!current[key] || replacements[key])));
 }

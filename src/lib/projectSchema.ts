@@ -1,4 +1,4 @@
-import { adaptLegacyExpress } from "./workflowData";
+import { adaptLegacyExpress, readApprovedBrand } from "./workflowData";
 
 export type OutputStatus = "empty" | "ai_generated" | "manual_edited" | "outdated";
 
@@ -99,7 +99,7 @@ export function getSharedBusinessContext(project: any): SharedBusinessContext {
   const problem = project.painPointData?.selectedOption;
   return {
     ...existing,
-    brandName: project.brandFoundationData?.brandName || project.initialProductData?.brandName || existing.brandName || brandInput.brandName || project.name || "Proyek Digital",
+    brandName: readApprovedBrand(project)?.brandName || project.initialProductData?.brandName || existing.brandName || brandInput.brandName || project.name || "Proyek Digital",
     niche: project.nicheData?.selectedOption?.name || project.initialProductData?.productTopic || existing.niche || nicheInput.niche || "Digital Marketing",
     targetAudience: audience?.persona_name || project.initialProductData?.targetMarket || existing.targetAudience || audienceInput.targetAudience || "Digital Marketer Pemula",
     primaryPainPoint: problem?.profitable_problem || project.initialProductData?.audiencePainPoint || existing.primaryPainPoint || painInput.painPoint || "Kesulitan membuat campaign iklan berkonversi",

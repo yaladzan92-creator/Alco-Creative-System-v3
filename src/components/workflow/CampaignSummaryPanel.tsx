@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 import React from "react";
 import { 
   CheckCircle2, 
@@ -61,7 +62,7 @@ export default function CampaignSummaryPanel({
   const copyHeadline = safeStr(project?.copyDirection?.selectedCopy?.headline || project?.copyDirection?.selectedOption?.name || project?.copyDirection?.selectedCopy?.name || project?.copyDirection?.input?.headline);
   const isCopySet = !!copyHeadline;
 
-  const brandIdentity = safeStr(project?.brandFoundationData?.brandTone || project?.brandFoundationData?.brandName || project?.brandFoundationData?.primaryColor);
+  const brandIdentity = safeStr(readApprovedBrand(project)?.brandName);
   const isBrandSet = !!brandIdentity;
 
   const campaignPack = project?.adsContentData || project?.adsGeneratedAngles;

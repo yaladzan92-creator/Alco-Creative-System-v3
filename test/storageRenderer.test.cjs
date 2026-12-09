@@ -261,3 +261,21 @@ test('Express workflow hydration keeps real prices and unapproved candidates for
   assert.deepEqual(migrated.offerData.output, legacy.offerData.output);
   assert.equal(legacy.offerData.draft, undefined);
 });
+
+test('Step 9 approval and candidate review reopen separately in desktop project storage', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'acs-brand-reopen-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const active = (await renderer(memoryStorage(), memoryStorage(), createProjectStorage(dir))).api;
+  const ref = active.doc(active.db, 'projects', 'brand');
+  await active.setDoc(ref, { name: 'Brand project', brandFoundationData: { brandName: 'Approved' } });
+  await active.saveWorkflowProject('brand', project => ({ ...project, brandFoundationData: {
+    ...project.brandFoundationData, draft: { brandName: 'Candidate', aiReview: { fingerprint: 'v1:saved',
+      analysis: { recommendedVisualStyle: 'Review' } }, aiReviewHistory: [] },
+  } }));
+  const reopened = (await renderer(memoryStorage(), memoryStorage(), createProjectStorage(dir))).api;
+  const project = (await reopened.getDoc(ref)).data();
+  const { readApprovedBrand, readBrandDraft, readBrandReview } = require('../src/lib/workflowData.ts');
+  assert.equal(readApprovedBrand(project).brandName, 'Approved');
+  assert.equal(readBrandDraft(project).brandName, 'Candidate');
+  assert.equal(readBrandReview(project).fingerprint, 'v1:saved');
+});

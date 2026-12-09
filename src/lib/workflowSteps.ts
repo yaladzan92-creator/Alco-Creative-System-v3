@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 import { 
   Search, 
   Users, 
@@ -186,9 +187,11 @@ export const getStepStatus = (stepId: number, proj: any): StepStatus => {
         ? { label: "Draf", color: "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20" }
         : { label: "Belum Diisi", color: "bg-secondary text-muted-foreground border-border" };
     case 9:
-      return proj?.brandFoundationData 
+      return readApprovedBrand(proj)
         ? { label: "Selesai", color: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" }
-        : { label: "Belum Diisi", color: "bg-secondary text-muted-foreground border-border" };
+        : proj?.brandFoundationData?.draft || proj?.brandFoundationData?.input
+          ? { label: "Draf", color: "bg-amber-500/10 text-amber-600 border-amber-500/20" }
+          : { label: "Belum Diisi", color: "bg-secondary text-muted-foreground border-border" };
     case 10:
       return (proj?.adsContentData || proj?.adsGeneratedAngles || proj?.adsRecommendationsState) 
         ? { label: "Selesai", color: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" }

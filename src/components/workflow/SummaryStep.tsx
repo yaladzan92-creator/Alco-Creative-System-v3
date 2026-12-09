@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 import { ForgeProductionAction } from "./ForgeProductionAction";
 import React from "react";
 import { 
@@ -67,7 +68,7 @@ export default function SummaryStep({ project, onSave, onNext }: SummaryStepProp
         Offer: ${JSON.stringify(project.offerData || {})}
         Angles: ${JSON.stringify(project.marketingAngles || {})}
         Copy Direction: ${JSON.stringify(project.copyDirection || {})}
-        Brand Foundation: ${JSON.stringify(project.brandFoundationData || {})}
+        Brand Foundation: ${JSON.stringify(readApprovedBrand(project) || {})}
       `;
 
       const response = await generateAIContent(context, AGENT_PROMPTS.PROJECT_SUMMARY);

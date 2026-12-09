@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 import { mergeWorkflowResult, exportBrandIntelligence } from "@/services/brandIntelligence";
 import { buildContentEngineBlueprint } from "./contentEngineBlueprint";
 import { buildEcosystemBlueprint, cleanEncoding } from "./ecosystemBlueprint";
@@ -165,7 +166,7 @@ function brandingMarkdown(project: any) {
     "",
     "## Brand Foundation",
     "```json",
-    JSON.stringify(project?.brandFoundationData || {}, null, 2),
+    JSON.stringify(readApprovedBrand(project) || {}, null, 2),
     "```"
   ].join("\n");
 }

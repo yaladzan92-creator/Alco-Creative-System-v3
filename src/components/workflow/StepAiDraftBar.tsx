@@ -1,3 +1,4 @@
+import { readApprovedBrand, selectBrandPreview } from "@/lib/workflowData";
 import React from "react";
 import { Sparkles, Loader2, Check, Edit2, X, Eye, ShieldCheck, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,8 @@ interface StepAiDraftBarProps {
   currentValues: Record<string, any>;
   fieldLabels: Record<string, string>;
   onApplyAll: (newValues: Record<string, any>) => void;
+  generateDraft?: () => Promise<Record<string, string>>;
+  protectExisting?: boolean;
   customPromptBuilder?: (project: any, currentValues: Record<string, any>) => string;
 }
 
@@ -30,16 +33,26 @@ export default function StepAiDraftBar({
   currentValues,
   fieldLabels,
   onApplyAll,
-  customPromptBuilder
+  customPromptBuilder, generateDraft, protectExisting
 }: StepAiDraftBarProps) {
   const [loading, setLoading] = React.useState(false);
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const [editableSuggestions, setEditableSuggestions] = React.useState<Record<string, string>>({});
   const [originalSuggestions, setOriginalSuggestions] = React.useState<Record<string, string>>({});
 
+  const [replacements, setReplacements] = React.useState<Record<string, boolean>>({});
+
   const handleFetchDraft = async () => {
     setLoading(true);
     try {
+      if (generateDraft) {
+        const suggestions = await generateDraft();
+        setReplacements({});
+        setOriginalSuggestions(suggestions);
+        setEditableSuggestions(suggestions);
+        setPreviewOpen(true);
+        return;
+      }
       // 1. Gather confirmed context from prior steps & project using correct approved state fields
       const initProd = project?.initialProductData || {};
       const niche = project?.nicheData?.selectedOption || project?.nicheData?.input || {};
@@ -50,7 +63,7 @@ export default function StepAiDraftBar({
       const offer = project?.offerData?.selectedOption || project?.offerData?.selectedOffer || project?.offerData?.input || {};
       const angles = project?.marketingAngles?.selectedAngles || project?.marketingAngles?.selectedOption || project?.marketingAngles?.input || {};
       const copy = project?.copyDirection?.selectedCopy || project?.copyDirection?.selectedOption || project?.copyDirection?.input || {};
-      const brand = project?.brandFoundationData || {};
+      const brand = readApprovedBrand(project) || {};
       const brandIntelligence = project?.brandIntelligence || {};
 
       const promptContext = `
@@ -124,9 +137,18 @@ export default function StepAiDraftBar({
   };
 
   const handleApplyAll = () => {
-    onApplyAll(editableSuggestions);
-    setPreviewOpen(false);
-    toast.success("Seluruh isian langkah berhasil diterapkan!");
+    try {
+      const values = protectExisting ? selectBrandPreview(currentValues, editableSuggestions, replacements) : editableSuggestions;
+      if (protectExisting && !Object.keys(values).length) {
+        toast.info("Pilih rekomendasi yang ingin diterapkan.");
+        return;
+      }
+      onApplyAll(values);
+      setPreviewOpen(false);
+      toast.success("Isian yang dipilih diterapkan.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Rekomendasi tidak valid.");
+    }
   };
 
   const handleCancel = () => {
@@ -220,6 +242,14 @@ export default function StepAiDraftBar({
                       )}
                     </div>
 
+                    {protectExisting && currentVal && <>
+                      <p className="text-xs text-muted-foreground">Nilai saat ini: {currentVal}</p>
+                      <label className="flex items-center gap-2 text-xs">
+                        <input type="checkbox" checked={!!replacements[key]}
+                          onChange={event => setReplacements(previous => ({ ...previous, [key]: event.target.checked }))} />
+                        Ganti nilai ini
+                      </label>
+                    </>}
                     {/* Editable Textarea for User */}
                     <textarea
                       value={suggestedVal}

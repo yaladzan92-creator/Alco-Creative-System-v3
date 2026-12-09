@@ -12,6 +12,7 @@ interface StepWrapperProps {
   hasResult: boolean;
   activeStep: number;
   isFinal?: boolean;
+  analysisAction?: string;
 }
 
 export default function StepWrapper({ 
@@ -22,7 +23,8 @@ export default function StepWrapper({
   onSaveProject,
   hasResult,
   activeStep,
-  isFinal
+  isFinal,
+  analysisAction
 }: StepWrapperProps) {
   const [revision, setRevision] = React.useState("");
 
@@ -81,7 +83,7 @@ export default function StepWrapper({
             ) : (
               <>
                 <Sparkles className="w-5 h-5 mr-2 text-white animate-pulse" />
-                <span>Buat Hasil Langkah Ini (Step {activeStep})</span>
+                <span>{analysisAction || `Buat Hasil Langkah Ini (Step ${activeStep})`}</span>
               </>
             )}
           </Button>

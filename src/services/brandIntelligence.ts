@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 import { doc, getDoc, updateDoc, db } from "@/lib/firebase";
 
 export interface BrandIntelligence {
@@ -65,6 +66,8 @@ export interface BrandIntelligence {
   };
 
   brandRules: string[];
+  step9Contributions?: { visualDirection?: string; advertiserRule?: string };
+  step9LegacyReview?: boolean;
 
   brandMemory: string[];
 
@@ -301,31 +304,32 @@ export function mergeWorkflowResult(project: any): BrandIntelligence {
   }
 
   // 9. STEP 10: Brand Foundation Step -> Map to Brand Identity Identity, Personality, Values
-  if (project?.brandFoundationData) {
-    const brandData = project.brandFoundationData;
-    bi.brandIdentity.brandName = brandData.brandName || bi.brandIdentity.brandName;
+  const brandData = readApprovedBrand(project);
+  const previous = bi.step9Contributions;
+  if (previous?.visualDirection) {
+    bi.contentStrategy.contentPillars = bi.contentStrategy.contentPillars.filter(value => value !== previous.visualDirection);
+  }
+  if (previous?.advertiserRule) {
+    bi.messaging.messagingRules = bi.messaging.messagingRules.filter(value => value !== previous.advertiserRule);
+  }
+  if (!previous && project?.brandIntelligence && project?.brandFoundationData &&
+      (bi.contentStrategy.contentPillars.length || bi.messaging.messagingRules.length ||
+        bi.messaging.copyGuidelines.length || bi.brandRules.length)) bi.step9LegacyReview = true;
+  bi.step9Contributions = {};
+  if (brandData) {
+    bi.brandIdentity.brandName = brandData.brandName;
     bi.brandIdentity.mission = brandData.brandFeel || bi.brandIdentity.mission;
-    bi.brandIdentity.brandPersonality = brandData.brandPersonality || bi.brandIdentity.brandPersonality;
-    bi.brandIdentity.brandValues = brandData.communicationStyle || bi.brandIdentity.brandValues;
-    
-    // Add guidelines
-    if (brandData.visualDirection) {
-      bi.contentStrategy.contentPillars = Array.from(new Set([...bi.contentStrategy.contentPillars, brandData.visualDirection]));
+    bi.brandIdentity.brandPersonality = brandData.brandPersonality;
+    bi.brandIdentity.brandValues = brandData.communicationStyle;
+    if (brandData.visualDirection && !bi.contentStrategy.contentPillars.includes(brandData.visualDirection)) {
+      bi.contentStrategy.contentPillars.push(brandData.visualDirection);
+      bi.step9Contributions.visualDirection = brandData.visualDirection;
     }
     if (brandData.advertiserFigure) {
-      bi.messaging.messagingRules = Array.from(new Set([...bi.messaging.messagingRules, `Advertiser Figure: ${brandData.advertiserFigure}`]));
-    }
-
-    if (brandData.aiAnalysis) {
-      const anal = brandData.aiAnalysis;
-      if (anal.recommendedBrandDirection) {
-        bi.messaging.copyGuidelines = Array.from(new Set([...bi.messaging.copyGuidelines, anal.recommendedBrandDirection]));
-      }
-      if (anal.brandConsistencyWarning) {
-        bi.brandRules = Array.from(new Set([...bi.brandRules, anal.brandConsistencyWarning]));
-      }
-      if (anal.recommendedVisualStyle) {
-        bi.messaging.copyGuidelines = Array.from(new Set([...bi.messaging.copyGuidelines, `Visual Style Guide: ${anal.recommendedVisualStyle}`]));
+      const rule = "Advertiser Figure: " + brandData.advertiserFigure;
+      if (!bi.messaging.messagingRules.includes(rule)) {
+        bi.messaging.messagingRules.push(rule);
+        bi.step9Contributions.advertiserRule = rule;
       }
     }
   }

@@ -34,12 +34,11 @@ export async function generateLandingPageStructure(
   // Extract and format centralized branding details
   const brandFoundationDetails = formData.brandFoundationData ? `
 ========== CENTRAL BRANDING STANDARDS ==========
-- **Brand Personality**: ${Array.isArray(formData.brandFoundationData.brandPersonality) ? formData.brandFoundationData.brandPersonality.join(", ") : formData.brandFoundationData.brandPersonality || 'Professional, Premium'}
-- **Communication Style**: ${Array.isArray(formData.brandFoundationData.communicationStyle) ? formData.brandFoundationData.communicationStyle.join(", ") : formData.brandFoundationData.communicationStyle || 'Direct Response, Empathetic'}
-- **Gaya Visual (Visual Direction)**: ${formData.brandFoundationData.visualDirection || 'Modern Tech'}
-- **Palet Warna**: Primary (${formData.brandFoundationData.colors?.primary || '#4f46e5'}), Secondary (${formData.brandFoundationData.colors?.secondary || '#0f172a'}), Accent (${formData.brandFoundationData.colors?.accent || '#f59e0b'})
-- **Rasa & Pembawaan Brand (Brand Feel)**: ${formData.brandFoundationData.brandFeel || 'High trust, sleek, persuasive'}
-- **Rekomendasi AI**: ${formData.brandFoundationData.aiAnalysis?.recommendedBrandDirection || ''}
+- **Brand Personality**: ${Array.isArray(formData.brandFoundationData.brandPersonality) ? formData.brandFoundationData.brandPersonality.join(", ") : formData.brandFoundationData.brandPersonality || 'Belum disetujui'}
+- **Communication Style**: ${Array.isArray(formData.brandFoundationData.communicationStyle) ? formData.brandFoundationData.communicationStyle.join(", ") : formData.brandFoundationData.communicationStyle || 'Belum disetujui'}
+- **Gaya Visual (Visual Direction)**: ${formData.brandFoundationData.visualDirection || 'Belum disetujui'}
+- **Palet Warna**: Primary (${formData.brandFoundationData.colors?.primary || ''}), Secondary (${formData.brandFoundationData.colors?.secondary || ''}), Accent (${formData.brandFoundationData.colors?.accent || ''})
+- **Rasa & Pembawaan Brand (Brand Feel)**: ${formData.brandFoundationData.brandFeel || 'Belum disetujui'}
 ` : '';
 
   // Parse custom dynamic media items list
@@ -186,9 +185,9 @@ OUTPUT FORMAT: Anda wajib memberikan tanggapan dalam bentuk JSON yang valid deng
   ],
   "meta": {
     "recommendedTheme": "Modern sleek dark, neon borders",
-    "primaryColor": "${formData.brandFoundationData?.colors?.primary || '#4f46e5'}",
-    "secondaryColor": "${formData.brandFoundationData?.colors?.secondary || '#0f172a'}",
-    "accentColor": "${formData.brandFoundationData?.colors?.accent || '#f59e0b'}"
+    "primaryColor": "${formData.brandFoundationData?.colors?.primary || ''}",
+    "secondaryColor": "${formData.brandFoundationData?.colors?.secondary || ''}",
+    "accentColor": "${formData.brandFoundationData?.colors?.accent || ''}"
   }
 }`;
   } else {
@@ -256,9 +255,9 @@ OUTPUT FORMAT: Anda wajib memberikan tanggapan dalam bentuk JSON yang valid deng
   ],
   "meta": {
     "recommendedTheme": "Sleek and clean white, trust greens",
-    "primaryColor": "${formData.brandFoundationData?.colors?.primary || '#10b981'}",
-    "secondaryColor": "${formData.brandFoundationData?.colors?.secondary || '#ffffff'}",
-    "accentColor": "${formData.brandFoundationData?.colors?.accent || '#f59e0b'}"
+    "primaryColor": "${formData.brandFoundationData?.colors?.primary || ''}",
+    "secondaryColor": "${formData.brandFoundationData?.colors?.secondary || ''}",
+    "accentColor": "${formData.brandFoundationData?.colors?.accent || ''}"
   }
 }`;
   }
@@ -304,9 +303,9 @@ OUTPUT FORMAT: Anda wajib memberikan tanggapan dalam bentuk JSON yang valid deng
         ],
         meta: {
           recommendedTheme: isCheckout ? 'Clean White Store' : 'Modern Dark Theme',
-          primaryColor: formData.brandFoundationData?.colors?.primary || '#4f46e5',
-          secondaryColor: formData.brandFoundationData?.colors?.secondary || '#0f172a',
-          accentColor: formData.brandFoundationData?.colors?.accent || '#f59e0b'
+          primaryColor: formData.brandFoundationData?.colors?.primary || '',
+          secondaryColor: formData.brandFoundationData?.colors?.secondary || '',
+          accentColor: formData.brandFoundationData?.colors?.accent || ''
         }
       };
     }

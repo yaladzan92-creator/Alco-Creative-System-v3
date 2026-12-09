@@ -1,4 +1,4 @@
-import { brandStrategyContext, mergeBrandRecommendation, readBrandDraft } from "@/lib/workflowData";
+import { applyBrandReviewColors, brandContextFingerprint, brandStrategyContext, readBrandDraft, readBrandReview, validateBrandReview, validateBrandSuggestion } from "@/lib/workflowData";
 import React from "react";
 import { 
   Palette, 
@@ -67,10 +67,15 @@ const VISUAL_DIRECTIONS = [
 export default function BrandFoundationStep({ project, onSave, onSaveProject }: BrandFoundationStepProps) {
   const [loading, setLoading] = React.useState(false);
   const [formData, setFormData] = React.useState(() => readBrandDraft(project));
-  const strategy = brandStrategyContext(project);
+  const strategy: Record<string, unknown> = { ...brandStrategyContext(project), projectName: project?.name || "" };
   const [saving, setSaving] = React.useState(false);
 
-  const [aiAnalysis, setAiAnalysis] = React.useState<any>(null);
+  const [review, setReview] = React.useState<{ analysis: Record<string, any>; fingerprint?: string } | null>(null);
+  const [history, setHistory] = React.useState<typeof review[]>([]);
+  const [showColorPreview, setShowColorPreview] = React.useState(false);
+  const aiAnalysis = review?.analysis;
+  const fingerprint = brandContextFingerprint(formData, strategy);
+  const stale = !!review && review.fingerprint !== fingerprint;
 
   const getFieldRecommendation = (fieldName: string) => {
     const niche = project?.nicheData?.input?.interest || project?.nicheData?.selectedOption?.title || "Ceruk Pasar Anda";
@@ -101,8 +106,6 @@ export default function BrandFoundationStep({ project, onSave, onSaveProject }: 
   };
 
   const handlePercayakanPadaAI = async () => {
-    setLoading(true);
-    try {
       const activeInputs = {
         brandName: formData.brandName,
         brandPersonality: formData.brandPersonality,
@@ -155,24 +158,22 @@ export default function BrandFoundationStep({ project, onSave, onSaveProject }: 
         Pastikan menjawab HANYA dengan JSON valid, tanpa kata pengantar atau penjelas markdown lain kecuali JSON itu sendiri.
       `;
       
-      const response = await generateAIContent("", prompt);
+      const response = await generateAIContent(JSON.stringify(strategy), prompt);
       const cleanText = response.text.replace(/```json\n?|```/g, "").trim();
       const data = JSON.parse(cleanText);
       
-      setFormData(previous => mergeBrandRecommendation(previous, data));
-      toast.success("AI berhasil menyelaraskan dan melengkapi pondasi brand terbaik untuk strategi ads Anda!");
-    } catch (err) {
-      console.error(err);
-      toast.error("Gagal melengkapi pondasi brand. Silakan coba lagi.");
-    } finally {
-      setLoading(false);
-    }
+      const { colors, ...identity } = validateBrandSuggestion(data);
+      return Object.fromEntries(Object.entries({ ...identity, ...colors })
+        .map(([key, value]) => [key, Array.isArray(value) ? value.join(", ") : String(value)]));
   };
 
   React.useEffect(() => {
     const saved = project?.brandFoundationData;
     setFormData(readBrandDraft(project));
-    setAiAnalysis(saved?.draft?.aiAnalysis ?? saved?.aiAnalysis ?? null);
+    const source = saved?.draft ?? saved;
+    setReview(readBrandReview(project));
+    setHistory(Array.isArray(source?.aiReviewHistory) ? source.aiReviewHistory : []);
+    setShowColorPreview(false);
   }, [project?.id, project?.brandFoundationData, project?.initialProductData]);
 
   const togglePersonality = (item: string) => {
@@ -211,7 +212,7 @@ export default function BrandFoundationStep({ project, onSave, onSaveProject }: 
     setLoading(true);
     try {
       // Gather contexts from previous steps
-      const previousOutput = aiAnalysis || project?.brandFoundationData?.aiAnalysis;
+      const previousOutput = aiAnalysis;
 
       const previousStepsContext = buildRevisionPromptContext({
         revision: customRevision,
@@ -260,7 +261,10 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
       const cleanText = response.text.replace(/```json\n?|```/g, "").trim();
       const data = JSON.parse(cleanText);
       
-      setAiAnalysis(data);
+      const analysis = validateBrandReview(data);
+      if (review) setHistory(previous => [...previous, review]);
+      setReview({ analysis, fingerprint });
+      setShowColorPreview(false);
       toast.success("AI Optimizer berhasil menyelaraskan identitas brand Anda!");
     } catch (error: any) {
       console.error(error);
@@ -271,15 +275,10 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
   };
 
   const handleApplyColors = () => {
-    if (aiAnalysis?.suggestedColors) {
-      setFormData(prev => ({
-        ...prev,
-        colors: {
-          primary: aiAnalysis.suggestedColors.primary || prev.colors.primary,
-          secondary: aiAnalysis.suggestedColors.secondary || prev.colors.secondary,
-          accent: aiAnalysis.suggestedColors.accent || prev.colors.accent,
-        }
-      }));
+    if (!stale && aiAnalysis?.suggestedColors) {
+      if (!review) return;
+      setFormData(applyBrandReviewColors(formData, strategy, review));
+      setShowColorPreview(false);
       toast.success("Palet warna rekomendasi AI berhasil diterapkan!");
     }
   };
@@ -290,9 +289,13 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
       toast.error("Isi nama brand sebelum menyetujui.");
       return;
     }
+    if (approve && Object.values(formData.colors).some(color => color && !/^#[0-9a-f]{6}$/i.test(String(color)))) {
+      toast.error("Perbaiki warna yang belum berformat HEX #RRGGBB sebelum menyetujui.");
+      return;
+    }
     setSaving(true);
     try {
-      const draft = { ...formData, aiAnalysis };
+      const draft = { ...formData, aiReview: review, aiReviewHistory: history, aiAnalysis: null };
       await onSave(approve ? { ...draft, draft: null } : { draft }, approve);
     } finally {
       setSaving(false);
@@ -306,29 +309,35 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
         stepNumber={9}
         stepName="Brand Foundation & Visual Identity"
         project={project}
+        generateDraft={handlePercayakanPadaAI}
+        protectExisting
         currentValues={{
           brandName: formData.brandName,
-          companyName: formData.companyName,
-          collaborations: formData.collaborations,
-          advertiserFigure: formData.advertiserFigure,
+          brandPersonality: formData.brandPersonality.join(", "),
+          communicationStyle: formData.communicationStyle.join(", "),
+          visualDirection: formData.visualDirection,
+          ...formData.colors,
           brandFeel: formData.brandFeel
         }}
         fieldLabels={{
           brandName: "Nama Brand",
-          companyName: "Nama Perusahaan / Legalitas (Opsional)",
-          collaborations: "Rencana Kolaborasi / Program Afiliasi",
-          advertiserFigure: "Sosok Iklan / Endorsement (UGC)",
+          brandPersonality: "Kepribadian Brand",
+          communicationStyle: "Gaya Komunikasi",
+          visualDirection: "Arah Visual",
+          primary: "Warna Utama",
+          secondary: "Warna Sekunder",
+          accent: "Warna Aksen",
           brandFeel: "Sentuhan Emosional & Vibe Brand"
         }}
-        onApplyAll={(newVals) => {
-          setFormData(prev => ({
-            ...prev,
-            brandName: prev.brandName || newVals.brandName,
-            companyName: prev.companyName || newVals.companyName,
-            collaborations: prev.collaborations || newVals.collaborations,
-            advertiserFigure: prev.advertiserFigure || newVals.advertiserFigure,
-            brandFeel: prev.brandFeel || newVals.brandFeel
-          }));
+        onApplyAll={newVals => {
+          const { primary, secondary, accent, brandPersonality, communicationStyle, ...identity } = newVals;
+          const colors = Object.fromEntries(Object.entries({ primary, secondary, accent }).filter(([, value]) => value));
+          const values = validateBrandSuggestion({ ...identity,
+            ...(brandPersonality ? { brandPersonality: brandPersonality.split(",").map((item: string) => item.trim()) } : {}),
+            ...(communicationStyle ? { communicationStyle: communicationStyle.split(",").map((item: string) => item.trim()) } : {}),
+            ...(Object.keys(colors).length ? { colors } : {}),
+          });
+          setFormData(previous => ({ ...previous, ...values, colors: { ...previous.colors, ...values.colors } }));
         }}
       />
 
@@ -624,6 +633,7 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
             <div className="p-6 flex-1 flex flex-col justify-between">
               {aiAnalysis ? (
                 <div className="space-y-5">
+                  {stale && <p role="status" className="text-xs text-amber-600">Analisis lama untuk referensi. Jalankan analisis ulang sebelum menerapkan saran.</p>}
                   {/* Summary / Brand Direction */}
                   <div className="space-y-1">
                     <span className="text-[9px] font-black text-violet-500 uppercase tracking-wider block">Recommended Brand Direction</span>
@@ -647,15 +657,22 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
                       
                       {aiAnalysis.suggestedColors && (
                         <Button 
-                          onClick={handleApplyColors}
+                          disabled={stale || loading || saving}
+                           onClick={() => setShowColorPreview(true)}
                           size="sm"
                           variant="ghost" 
                           className="h-6 text-[9px] font-black uppercase tracking-wider text-indigo-400 hover:text-indigo-200 hover:bg-indigo-500/10 border border-indigo-500/10 px-2 rounded-md"
                         >
-                          <Palette className="w-3 h-3 mr-1" /> Terapkan Warna
+                          <Palette className="w-3 h-3 mr-1" /> Tinjau Warna
                         </Button>
                       )}
                     </div>
+                    {showColorPreview && !stale && <div className="space-y-1 text-xs">
+                      {(["primary", "secondary", "accent"] as const).filter(key => aiAnalysis.suggestedColors[key]).map(key =>
+                        <p key={key}>{key}: {formData.colors[key] || "Kosong"} → {aiAnalysis.suggestedColors[key]}</p>)}
+                      <Button type="button" size="sm" disabled={loading || saving} onClick={handleApplyColors}>Konfirmasi penerapan warna</Button>
+                      <Button type="button" size="sm" variant="ghost" onClick={() => setShowColorPreview(false)}>Batal</Button>
+                    </div>}
                     <p className="text-[11px] text-muted-foreground leading-normal font-sans">
                       {aiAnalysis.recommendedColorPsychology}
                     </p>
@@ -701,31 +718,13 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
                   <div>
                     <h4 className="text-sm font-black uppercase text-foreground">AI Konsistensi Belum Dijalankan</h4>
                     <p className="text-xs text-muted-foreground mt-1 max-w-[280px]">
-                      Klik tombol di bawah untuk meminta AI menganalisis keselarasan branding dengan audiens target Anda.
+                      Gunakan Buat Analisis Brand untuk meminta AI menganalisis keselarasan branding dengan audiens target Anda.
                     </p>
                   </div>
                 </div>
               )}
 
-              <div className="pt-6 border-t border-border/40 mt-6">
-                <Button
-                  onClick={() => handleGenerateAIRecommendations()}
-                  disabled={loading}
-                  className="w-full h-12 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white font-black uppercase tracking-widest text-[10px] rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/20"
-                >
-                  {loading ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      Menganalisis Konsistensi Brand...
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4" />
-                      {aiAnalysis ? "Regenerasi Analisis Brand" : "Mulai AI Optimizer & Selaraskan"}
-                    </>
-                  )}
-                </Button>
-              </div>
+
             </div>
           </Card>
         </div>
@@ -738,6 +737,7 @@ Your output MUST be a valid JSON object in Indonesian with these keys:
         onFixAndContinue={() => void saveBrand(true)}
         onSaveProject={() => void saveBrand(false)}
         hasResult={!!aiAnalysis || !!formData.brandName.trim()}
+        analysisAction={aiAnalysis ? "Regenerasi / Revisi Analisis Brand" : "Buat Analisis Brand"}
         activeStep={9}
       >
         <div className="p-4 bg-indigo-500/5 hover:bg-indigo-500/10 border border-indigo-500/10 rounded-2xl flex gap-3 items-start transition-all">

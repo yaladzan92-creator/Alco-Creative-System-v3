@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 import { ForgeProductionAction } from "./ForgeProductionAction";
 import React from "react";
 import { 
@@ -71,7 +72,7 @@ export default function CampaignPackReviewHub({
 
     // 1. Product & Niche
     const hasProduct = Boolean(
-      project?.sharedBusinessContext?.brandName || 
+      readApprovedBrand(project)?.brandName || project?.sharedBusinessContext?.brandName ||
       project?.name || 
       project?.nicheData?.output || 
       project?.nicheData?.input

@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React, { useState, useEffect } from 'react';
 import { 
@@ -171,7 +172,7 @@ const LandingBuilder: React.FC<LandingBuilderProps> = ({ project }) => {
 
   // Prepopulate form using Previous Strategy Details
   const getInitialForm = () => {
-    const brandName = project?.brandFoundationData?.brandName || project?.name || "";
+    const brandName = readApprovedBrand(project)?.brandName || project?.name || "";
     
     // Extract target audience
     let targetAudience = "";
@@ -218,7 +219,7 @@ const LandingBuilder: React.FC<LandingBuilderProps> = ({ project }) => {
     }
 
     // Extract tone
-    const tone = project?.brandFoundationData?.communicationStyle?.join(", ") || project?.toneOfVoice || project?.copyDirection?.selectedOption?.tone || "Persuasif & Profesional";
+    const tone = readApprovedBrand(project)?.communicationStyle?.join(", ") || project?.toneOfVoice || project?.copyDirection?.selectedOption?.tone || "Persuasif & Profesional";
 
     // Extract CTA
     let cta = "Mulai Sekarang";
@@ -259,7 +260,7 @@ const LandingBuilder: React.FC<LandingBuilderProps> = ({ project }) => {
       imageUrlCheckout: '',
       videoUrlSales: '',
       videoUrlCheckout: '',
-      brandFoundationData: project?.brandFoundationData || null,
+      brandFoundationData: readApprovedBrand(project),
       mediaItemsSales,
       mediaItemsCheckout,
       trackingScripts,
@@ -1017,7 +1018,7 @@ Panduan struktur halaman yang dioptimalkan oleh sistem:
                     <div className="text-left space-y-0.5">
                       <span className="text-[9px] text-slate-500 font-bold block uppercase tracking-wider">Brand Personality & Communicative Archetype</span>
                       <span className="text-xs font-semibold text-slate-300 leading-tight block">
-                        Archetype: {project?.brandFoundationData?.brandPersonality?.join(", ") || "Professional"} | Visual Direction: {project?.brandFoundationData?.visualDirection || "Modern Clean"}
+                        Archetype: {readApprovedBrand(project)?.brandPersonality?.join(", ") || "Belum dipilih"} | Visual Direction: {readApprovedBrand(project)?.visualDirection || "Belum dipilih"}
                       </span>
                     </div>
                   </div>

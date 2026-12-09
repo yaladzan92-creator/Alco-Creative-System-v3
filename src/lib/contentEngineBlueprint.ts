@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 function toText(value: any, fallback = ""): string {
   if (typeof value === "string") return value.trim() || fallback;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
@@ -67,12 +68,11 @@ export function buildContentEngineBlueprint(project: any) {
     "Untitled Project"
   );
 
+  const approvedBrand = readApprovedBrand(project);
   const brandName = firstNonEmpty(
+    approvedBrand?.brandName,
+    project?.initialProductData?.brandName,
     sbc?.branding?.brandName,
-    sbc?.product?.brandName,
-    project?.brandFoundationData?.brandName,
-    project?.name,
-    "Untitled Brand"
   );
 
   const primaryAudience = firstNonEmpty(
@@ -176,12 +176,14 @@ export function buildContentEngineBlueprint(project: any) {
     },
     brand_identity: {
       brand_name: brandName,
+      ...(approvedBrand ? { visual_direction: approvedBrand.visualDirection,
+        colors: Object.fromEntries(Object.entries(approvedBrand.colors).filter(([, value]) => value)) } : {}),
       category: firstNonEmpty(sbc?.product?.industry, sbc?.product?.niche, "Digital Business"),
       product_name: productName,
       mission: toText(sbc?.branding?.mission, ""),
       vision: toText(sbc?.branding?.vision, ""),
       tagline: toText(sbc?.branding?.tagline, ""),
-      tone: firstNonEmpty(sbc?.branding?.tone, project?.copyDirection?.selectedOption?.tone, "Persuasif & Profesional")
+      tone: firstNonEmpty(approvedBrand?.communicationStyle.join(", "), project?.copyDirection?.selectedOption?.tone)
     },
     target_audience: {
       primary_audience: primaryAudience,

@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 import { ForgeProductionAction } from "@/components/workflow/ForgeProductionAction";
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
@@ -82,7 +83,7 @@ function getProjectProgressInfo(project: any) {
   const isStep8Done = hasValue(project?.copyDirection?.selectedOption) || 
                       hasValue(project?.copyDirection?.selectedCopy);
                       
-  const isStep9Done = hasValue(project?.brandFoundationData);
+  const isStep9Done = !!readApprovedBrand(project);
   
   const isStep10Done = !!(
     project?.adsRecommendationsState || 
@@ -391,7 +392,7 @@ export default function Dashboard() {
 
     return {
       nicheData: {
-        brandName: brandIdentity.brandName || project.brandFoundationData?.brandName || project.name || "Brand Baru",
+        brandName: readApprovedBrand(project)?.brandName || brandIdentity.brandName || project.name || "Brand Baru",
         niche: brandIdentity.niche || project.nicheData?.selectedOption?.name || "Niche Bisnis",
         mission: brandIdentity.mission || positioning.corePromise || project.positioningData?.selectedPositioning?.statement || "Membantu audiens mendapatkan hasil terbaik.",
       },

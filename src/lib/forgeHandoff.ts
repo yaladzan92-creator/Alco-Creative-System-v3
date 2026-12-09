@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "./workflowData.ts";
 const ACS = "com.alco.creative.system";
 const APF = "ai.alco.productforge";
 export const handoffLimit = 10 * 1024 * 1024;
@@ -21,6 +22,7 @@ function at(value: unknown, path: string): unknown {
 }
 
 function strategy(project: unknown) {
+  const approvedBrand = readApprovedBrand(project);
   const express = !!at(project, "initialProductData.productTopic") &&
     (at(project, "offerData.expressDraft") === true || typeof at(project, "offerData.output") === "object");
   const provenance: Record<string, { sourcePath: string; status: "source" | "unverified" }> = {};
@@ -59,7 +61,9 @@ function strategy(project: unknown) {
   return {
     sourceProject: { id: text(at(project, "id")), name: text(at(project, "name")) },
     brand: {
-      name: s("brand.name", "brandFoundationData.brandName", "brandFoundationData.input.brandName", "initialProductData.brandName", ...(!express ? ["brandIntelligence.brandIdentity.brandName"] : [])),
+      name: approvedBrand
+        ? (provenance["brand.name"] = { sourcePath: "brandFoundationData", status: "source" }, approvedBrand.brandName)
+        : s("brand.name", "initialProductData.brandName", ...(!express ? ["brandIntelligence.brandIdentity.brandName", "brandFoundationData.input.brandName"] : [])),
       niche: s("brand.niche", "nicheData.selectedOption.niche_name", "nicheData.selectedOption.name", "initialProductData.productTopic", "nicheData.input.niche", "brandIntelligence.brandIdentity.niche"),
     },
     audience: {

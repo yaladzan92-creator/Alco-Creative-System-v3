@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 import { mergeWorkflowResult } from "@/services/brandIntelligence";
 
 export interface MetaAdsCampaignPack {
@@ -46,6 +47,7 @@ export interface MetaAdsCampaignPack {
     dayparting_notes: string;
   };
   creative_strategy: {
+    brand?: { name: string; visual_direction?: string; colors?: Record<string, string>; communication_style: string[] };
     primary_angle: string;
     visual_hook: string;
     emotional_trigger: string;
@@ -93,6 +95,7 @@ export interface MetaAdsCampaignPack {
 
 export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
   const bi = mergeWorkflowResult(project || {});
+  const brand = readApprovedBrand(project);
 
   // 1. Target Location & Demographics (Grounded in project data)
   const country =
@@ -325,6 +328,9 @@ export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
       dayparting_notes: "Jalankan 24 jam nonstop selama minimal 3 hari pertama untuk pembelajaran pixel Meta."
     },
     creative_strategy: {
+      ...(brand ? { brand: { name: brand.brandName, visual_direction: brand.visualDirection || undefined,
+        colors: Object.fromEntries(Object.entries(brand.colors).filter(([, color]) => color)),
+        communication_style: brand.communicationStyle } } : {}),
       primary_angle: primaryAngle,
       visual_hook: visualHook,
       emotional_trigger: emotionalTrigger,

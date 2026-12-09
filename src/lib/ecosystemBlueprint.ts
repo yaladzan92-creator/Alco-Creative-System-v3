@@ -1,3 +1,4 @@
+import { readApprovedBrand } from "@/lib/workflowData";
 import { toast } from "sonner";
 import { mergeWorkflowResult } from "@/services/brandIntelligence";
 import { buildMetaAdsCampaignPack } from "./metaAdsCampaignPack";
@@ -67,6 +68,7 @@ function firstNonEmpty(...values: any[]): string {
  */
 export function buildEcosystemBlueprint(project: any) {
   const bi = mergeWorkflowResult(project || {});
+  const approvedBrand = readApprovedBrand(project);
   const sbc = project?.sharedBusinessContext || {};
   const contentEngineBp = buildContentEngineBlueprint(project);
   const metaAdsPack = buildMetaAdsCampaignPack(project);
@@ -82,14 +84,9 @@ export function buildEcosystemBlueprint(project: any) {
   );
 
   const brandName = firstNonEmpty(
+    approvedBrand?.brandName,
+    project?.initialProductData?.brandName,
     sbc?.branding?.brandName,
-    sbc?.product?.brandName,
-    project?.brandFoundationData?.brandName,
-    project?.brandFoundationData?.input?.brandName,
-    project?.brandFoundationData?.selectedOption?.brand_name,
-    bi?.brandIdentity?.brandName,
-    project?.name,
-    "Untitled Brand"
   );
 
   const category = firstNonEmpty(
@@ -129,26 +126,15 @@ export function buildEcosystemBlueprint(project: any) {
   );
 
   const tone = firstNonEmpty(
-    sbc?.branding?.tone,
-    project?.brandFoundationData?.selectedOption?.tone,
+    approvedBrand?.communicationStyle.join(", "),
     project?.copyDirection?.selectedOption?.tone,
     project?.copyDirection?.input?.tone,
     "Persuasif, Edukatif, Profesional, Empatis & Berorientasi Solusi"
   );
 
   // 2. BRAND VISUAL IDENTITY
-  const visualStyle = firstNonEmpty(
-    project?.brandFoundationData?.selectedOption?.visual_style,
-    project?.brandFoundationData?.input?.visualStyle,
-    "Modern, Clean, High-Contrast Digital Aesthetic"
-  );
-
-  const colorPalette = toList(
-    project?.brandFoundationData?.selectedOption?.color_palette ||
-      project?.brandFoundationData?.input?.colorPalette ||
-      project?.landingPageData?.colorPalette,
-    ["#0F172A (Deep Slate)", "#10B981 (Emerald Green)", "#F8FAFC (Clean White)", "#6366F1 (Indigo Accent)"]
-  );
+  const visualStyle = approvedBrand?.visualDirection || "";
+  const colorPalette = Object.values(approvedBrand?.colors || {}).filter(Boolean);
 
   const typographyStyle = firstNonEmpty(
     project?.brandFoundationData?.selectedOption?.typography_style,
