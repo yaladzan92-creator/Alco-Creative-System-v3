@@ -1,5 +1,5 @@
 import { ForgeProductionAction } from "./ForgeProductionAction";
-import { offerCampaignContext } from "@/lib/workflowData";
+import { offerCampaignContext, toScalarNumber, toScalarString } from "@/lib/workflowData";
 import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React from "react";
 import { 
@@ -49,7 +49,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import UGCCharacterFlow from "./UGCCharacterFlow";
 import LandingBuilder from "./LandingBuilder";
 import CampaignPackReviewHub from "./CampaignPackReviewHub";
-import { carouselOfferReview, carouselReviewFingerprint } from "@/lib/metaAdsCampaignPack";
+import { carouselOfferReview, carouselReviewFingerprint, defaultCarouselGoal } from "@/lib/metaAdsCampaignPack";
 import { downloadEcosystemBlueprint } from "@/lib/ecosystemBlueprint";
 import { buildRevisionPromptContext } from "@/utils/revisionPromptHelper";
 
@@ -57,26 +57,6 @@ interface AdsContentStepProps {
   project: any;
   onSaveProject: (data: any) => void;
 }
-
-const toScalarString = (val: any, defaultVal = ""): string => {
-  if (val === null || val === undefined) return defaultVal;
-  if (typeof val === "string") return val;
-  if (typeof val === "number" || typeof val === "boolean") return String(val);
-  if (typeof val === "object") {
-    if (val.recommendedValue !== undefined) return toScalarString(val.recommendedValue, defaultVal);
-    if (val.value !== undefined) return toScalarString(val.value, defaultVal);
-    if (val.title !== undefined) return toScalarString(val.title, defaultVal);
-    if (val.name !== undefined) return toScalarString(val.name, defaultVal);
-    if (Array.isArray(val) && val.length > 0) return toScalarString(val[0], defaultVal);
-  }
-  return defaultVal;
-};
-
-const toScalarNumber = (val: any, defaultVal = 5): number => {
-  const s = toScalarString(val, "");
-  const num = parseInt(s, 10);
-  return isNaN(num) ? defaultVal : num;
-};
 
 const PLATFORM_OPTIONS = [
   "Facebook Feed",
@@ -151,7 +131,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
 
   // --- CAROUSEL CUSTOM STATES ---
   const [carouselSlidesCount, setCarouselSlidesCount] = React.useState<number>(5);
-  const [carouselMainGoal, setCarouselMainGoal] = React.useState<string>("Deep Pain Agitation to Irresistible Core Offer Stack");
+  const [carouselMainGoal, setCarouselMainGoal] = React.useState<string>(defaultCarouselGoal);
   const [carouselRecommendations, setCarouselRecommendations] = React.useState<Record<string, { recommendedValue: any; explanation: string }>>({
     carouselSlidesCount: { 
       recommendedValue: 5, 
@@ -1280,7 +1260,8 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
 
       setGeneratedCarousel(parsed.options);
       setSelectedCarouselOption("A");
-      const adsInputState = { ...project.adsInputState, generatedCarousel: parsed.options, selectedCarouselOption: "A" };
+      const adsInputState = { ...project.adsInputState, generatedCarousel: parsed.options, selectedCarouselOption: "A",
+        carouselSlidesCount, carouselMainGoal };
       generatedCarouselReview.current = carouselReviewFingerprint({ ...project, adsInputState });
       setActiveSubTab("output");
       toast.success("Carousel Slides Berhasil Dihasilkan!");

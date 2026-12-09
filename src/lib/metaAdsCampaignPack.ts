@@ -1,4 +1,6 @@
-import { contextFingerprint, readApprovedBrand, readOffer } from "./workflowData";
+import { approvedWorkflowValue, contextFingerprint, offerCampaignContext, readApprovedBrand, readOffer,
+  toScalarNumber, toScalarString } from "./workflowData";
+import { DEFAULT_DEPENDENCY_MAP } from "./projectSchema";
 import { mergeWorkflowResult } from "@/services/brandIntelligence";
 
 export interface MetaAdsCampaignPack {
@@ -99,25 +101,62 @@ function storedCarousel(project: any) {
     .find(value => Array.isArray(value) && value.length > 0);
 }
 
+const carouselStrategySteps = ["nicheData", "audienceData", "painPointData", "validationData", "positioningData"];
+const carouselDependencies = [...carouselStrategySteps, ...DEFAULT_DEPENDENCY_MAP.adsInputState];
+export const defaultCarouselGoal = "Deep Pain Agitation to Irresistible Core Offer Stack";
+
+function campaignCopySources(project: any) {
+  const selected = project?.copyDirection?.selectedOption;
+  const legacy = project?.copyDirection?.output;
+  const angles = project?.marketingAngles?.output;
+  const ads = project?.adsInputState;
+  return {
+    hooks: selected?.hooks ?? (legacy?.hooks || angles?.hooks || ads?.hooks),
+    headlines: selected?.headlines ?? (legacy?.headlines || angles?.headlines || ads?.headlines),
+    primaryTexts: selected?.adCopies ?? (legacy?.primaryTexts || legacy?.adCopies || ads?.primaryTexts),
+    ctas: selected?.ctas ?? (legacy?.ctas || ads?.ctas),
+  };
+}
+
 export function carouselReviewFingerprint(project: any) {
-  return contextFingerprint({ offer: readOffer(project), carousel: storedCarousel(project) });
+  const stepValue = (key: string) => {
+    const step = project?.[key];
+    return approvedWorkflowValue(key, step) ?? step?.selectedAngles ?? step?.selectedCopy ??
+      step?.output ?? step?.optimized_text ?? step?.input ?? null;
+  };
+  const strategy = Object.fromEntries(carouselStrategySteps.map(key => [key, stepValue(key)]));
+  const ads = project?.adsInputState;
+  const fingerprint = contextFingerprint({
+    strategy,
+    offer: offerCampaignContext(project),
+    angles: {
+      selected: stepValue("marketingAngles"),
+      generated: project?.marketingAngles?.output ? undefined : project?.adsGeneratedAngles,
+    },
+    copy: stepValue("copyDirection"),
+    copyAssets: campaignCopySources(project),
+    brand: readApprovedBrand(project),
+    carousel: storedCarousel(project),
+    slidesCount: toScalarNumber(ads?.carouselSlidesCount),
+    mainGoal: toScalarString(ads?.carouselMainGoal, defaultCarouselGoal),
+  });
+  return "carousel-v2:" + fingerprint;
 }
 
 export function outdatedCarouselReason(project: any) {
   if (!storedCarousel(project)) return "";
   const registry = project?.outputRegistry?.outputs ?? project?.outputRegistry;
   const reviewed = registry?.carouselOfferReview?.metadata?.fingerprint;
-  if (registry?.carouselOfferReview?.status !== "outdated" && reviewed === carouselReviewFingerprint(project)) return "";
-  if (reviewed || registry?.carouselOfferReview?.status === "outdated" ||
-      registry?.adsInputState?.status === "outdated" || registry?.adsContentData?.status === "outdated") {
-    return "Carousel perlu ditinjau kembali karena Offer atau konteks kampanye telah berubah. Perbarui atau validasi ulang sebelum ekspor final.";
+  if (reviewed === carouselReviewFingerprint(project)) return "";
+  if (typeof reviewed !== "string" || !reviewed.startsWith("carousel-v2:")) {
+    return "Validasi carousel untuk konteks kampanye saat ini belum dapat diverifikasi. Perbarui atau validasi ulang sebelum ekspor final.";
   }
-  return "";
+  return "Carousel perlu ditinjau kembali karena Offer, konteks kampanye, atau isi carousel telah berubah. Perbarui atau validasi ulang sebelum ekspor final.";
 }
 
 export function carouselOfferReview(project: any) {
   return { ...(project.outputRegistry?.outputs ?? project.outputRegistry), carouselOfferReview: {
-    label: "Validasi carousel", status: "manual_edited", sourceDependencies: ["offerData"],
+    label: "Validasi carousel", status: "manual_edited", sourceDependencies: carouselDependencies,
     metadata: { fingerprint: carouselReviewFingerprint(project) },
   } };
 }
@@ -186,29 +225,25 @@ export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
   const priceOffer = approvedOffer?.priceText || "";
 
   // 4. Copy Assets & Hooks (prioritize workflow data)
-  const selectedCopy = project?.copyDirection?.selectedOption;
-  const projectHooks = selectedCopy?.hooks ?? (project?.copyDirection?.output?.hooks || project?.marketingAngles?.output?.hooks || project?.adsInputState?.hooks);
+  const { hooks: projectHooks, headlines: projectHeadlines, primaryTexts: projectPrimaryTexts, ctas: projectCtas } = campaignCopySources(project);
   const hooks: string[] = Array.isArray(projectHooks) && projectHooks.length > 0
     ? projectHooks
     : bi.generatedAssets.hooks.length > 0
     ? bi.generatedAssets.hooks
     : [`Rahasia Sukses ${productName} Tercepat!`, `Solusi Praktis Mengatasi ${painPoint}.`, `Bebas Dari ${painPoint} Sekarang!`];
 
-  const projectHeadlines = selectedCopy?.headlines ?? (project?.copyDirection?.output?.headlines || project?.marketingAngles?.output?.headlines || project?.adsInputState?.headlines);
   const headlines: string[] = Array.isArray(projectHeadlines) && projectHeadlines.length > 0
     ? projectHeadlines
     : bi.generatedAssets.headlines.length > 0
     ? bi.generatedAssets.headlines
     : [`Akses Instan ${productName}`, `Solusi Praktis Siap Pakai`, `Hasil Maksimal Dalam Hitungan Hari`];
 
-  const projectPrimaryTexts = selectedCopy?.adCopies ?? (project?.copyDirection?.output?.primaryTexts || project?.copyDirection?.output?.adCopies || project?.adsInputState?.primaryTexts);
   const primaryTexts: string[] = Array.isArray(projectPrimaryTexts) && projectPrimaryTexts.length > 0
     ? projectPrimaryTexts
     : bi.generatedAssets.adCopies.length > 0
     ? bi.generatedAssets.adCopies
     : [`Dapatkan panduan dan modul lengkap ${productName} untuk mengatasi ${painPoint} tanpa pusing riset manual.`];
 
-  const projectCtas = selectedCopy?.ctas ?? (project?.copyDirection?.output?.ctas || project?.adsInputState?.ctas);
   const ctas: string[] = Array.isArray(projectCtas) && projectCtas.length > 0
     ? projectCtas
     : ["Dapatkan Sekarang", "Beli Sekarang", "Akses Sekarang", "Pelajari Selengkapnya"];

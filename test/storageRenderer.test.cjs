@@ -175,7 +175,7 @@ test('production gate uses actual Express and regular workflow fields and reject
   const express = adaptLegacyExpress({
     id: 'CaseSensitive:Express', name: 'Proyek Express', productStatus: 'no_product',
     initialProductData: { brandName: 'Brand Asli', productName: 'Panduan Nyata', productTopic: 'Literasi',
-      productFormat: 'Ebook PDF Guide', mainBenefit: 'Anak lancar membaca', targetMarket: 'Orang tua',
+      productFormat: 'PDF Guide / Video', mainBenefit: 'Anak lancar membaca', targetMarket: 'Orang tua',
       price: 'IDR 79000', audiencePainPoint: 'Anak sulit memahami kata' },
     sharedBusinessContext: { brandName: 'Panduan Nyata', primaryPainPoint: 'Kesulitan dalam Literasi' },
     offerData: { input: { offerName: 'Panduan Nyata', price: 'IDR 79000' },

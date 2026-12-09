@@ -124,7 +124,9 @@ export default function CopyStep({ project, onSave, onSaveProject }: any) {
           Offer: ${JSON.stringify(offerCampaignContext(project))}.
           Angles: ${JSON.stringify(project.marketingAngles?.selectedOption || {})}.
           Additional Context: ${extraContext}
-          PROJECT HISTORY: ${JSON.stringify(project)}
+          PROJECT HISTORY: ${JSON.stringify({
+            name: project.name, productStatus: project.productStatus, currentStep: project.currentStep,
+          })}
         `
       });
 

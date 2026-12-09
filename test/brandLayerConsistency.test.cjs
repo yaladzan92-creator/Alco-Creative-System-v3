@@ -65,6 +65,57 @@ test('bonus description-only approval invalidates a stored carousel and requires
   assert.match(outdatedCarouselReason({ ...reviewed, offerData: project.offerData }), /telah berubah/);
 });
 
+test('carousel requires current evidence and fingerprints campaign inputs rather than registry or draft metadata', () => {
+  const { carouselOfferReview, carouselReviewFingerprint, outdatedCarouselReason } = require('../src/lib/metaAdsCampaignPack.ts');
+  const project = {
+    generatedCarousel: [{ slides: [{ headline: 'Fixture' }] }],
+    offerData: { selectedOption: { main_offer: 'Paket', pricing_strategy: 'IDR 79000' } },
+    audienceData: { selectedOption: { persona_name: 'Guru' } },
+    marketingAngles: { selectedOption: { title: 'Angle A' } },
+    copyDirection: { selectedOption: { headline: 'Copy A' } },
+    brandFoundationData: { brandName: 'Brand A' },
+  };
+  assert.match(outdatedCarouselReason(project), /belum dapat diverifikasi/);
+  assert.equal(outdatedCarouselReason({ ...project, generatedCarousel: [] }), '');
+  const old = { carouselOfferReview: { metadata: { fingerprint: 'v1:legacy' } } };
+  assert.match(outdatedCarouselReason({ ...project, outputRegistry: old }), /belum dapat diverifikasi/);
+  const reviewed = { ...project, outputRegistry: carouselOfferReview(project) };
+  assert.equal(outdatedCarouselReason(reviewed), '');
+  for (const update of [
+    { audienceData: { selectedOption: { persona_name: 'Dosen' } } },
+    { marketingAngles: { selectedOption: { title: 'Angle B' } } },
+    { copyDirection: { selectedOption: { headline: 'Copy B' } } },
+    { adsInputState: { headlines: ['Legacy copy dipakai kampanye'] } },
+    { brandFoundationData: { brandName: 'Brand B' } },
+    { adsInputState: { carouselSlidesCount: 6 } },
+  ]) assert.match(outdatedCarouselReason({ ...reviewed, ...update }), /telah berubah/);
+  const cosmetic = { ...reviewed, updatedAt: 'new', adsInputState: { activeFormat: 'video', carouselSlidesCount: { value: '5 slides' } },
+    offerData: { ...project.offerData, draft: { priceText: 'IDR 99000' }, upsells: [{ name: 'Inactive' }] },
+    copyDirection: { ...project.copyDirection, options: [{ headline: 'Candidate' }] },
+    outputRegistry: { ...reviewed.outputRegistry, adsInputState: { status: 'outdated' } } };
+  assert.equal(carouselReviewFingerprint(cosmetic), carouselReviewFingerprint(reviewed));
+  assert.equal(outdatedCarouselReason(cosmetic), '');
+});
+
+test('APF exporter maps explicit ebooks and enum values, leaving ambiguous gateway formats unset', async () => {
+  const { exportOfferHandoff } = require('../src/lib/forgeHandoff.ts');
+  const project = { id: 'offer-format', name: 'Uji', productStatus: 'no_product',
+    initialProductData: { productName: 'Produk', brandName: 'Brand', productTopic: 'Topik', targetMarket: 'Guru', audiencePainPoint: 'Waktu' },
+    offerData: { selectedOption: { main_offer: 'Paket', pricing_strategy: 'IDR 79000', promise: 'Manfaat' } } };
+  const formats = new Map([
+    ...['Ebook / Panduan PDF', 'Ebook PDF', 'Ebook PDF Guide', 'Ebook PDF + Checksheet Bonus', 'E-book'].map(value => [value, 'ebook']),
+    ...['ebook', 'workbook', 'checklist', 'sop', 'prompt-pack', 'template-pack', 'mini-course', 'lead-magnet'].map(value => [value, value]),
+    ...['Kursus Online / Video Guide', 'Template / Asset Pack (Canva/Notion/Design)', 'Membership / Akses Komunitas',
+      'Software / Mini Web Tool', 'Produk Fisik / Barang Retail', 'Fashion & Aksesoris', 'Skincare & Kosmetik',
+      'Kuliner / Food & Beverage', 'Jasa / Konsultasi / Agency Services', 'Event / Workshop / Seminar On-site',
+      'Lainnya', 'PDF', ''].map(value => [value, undefined]),
+  ]);
+  for (const [format, expected] of formats) {
+    const raw = await exportOfferHandoff({ ...project, initialProductData: { ...project.initialProductData, productFormat: format } });
+    assert.equal(JSON.parse(raw).envelope.payload.offer.productType, expected, format);
+  }
+});
+
 test('draft-only remains distinct, and approved and legacy identities survive editing and backup', async () => {
   const draft = { brandName: 'Proposed' };
   assert.equal(readApprovedBrand({ brandFoundationData: { draft, input: { brandName: 'Seed' } } }), null);

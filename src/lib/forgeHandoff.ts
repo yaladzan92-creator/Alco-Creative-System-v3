@@ -4,6 +4,7 @@ const APF = "ai.alco.productforge";
 export const handoffLimit = 10 * 1024 * 1024;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const productTypes = new Set(["ebook", "workbook", "checklist", "sop", "prompt-pack", "template-pack", "mini-course", "lead-magnet"]);
+const ebookFormats = new Set(["ebook / panduan pdf", "ebook pdf", "e-book", "ebook pdf guide", "ebook pdf + checksheet bonus"]);
 type Fields = Record<string, unknown>;
 const record = (value: unknown): Fields => value && typeof value === "object" && !Array.isArray(value) ? value as Fields : {};
 const text = (value: unknown): string => typeof value === "string" && value.trim() ? value : "";
@@ -43,7 +44,7 @@ function strategy(project: unknown, mode: "approved" | "express" = "approved") {
   const a = (field: string, ...paths: string[]) => pick(field, paths, true) as string[];
   const selection = canonical?.selection;
   const format = canonical?.format.trim().toLowerCase() || "";
-  const productType = ({ "ebook pdf": "ebook", "e-book": "ebook" } as Record<string, string>)[format] ?? format;
+  const productType = ebookFormats.has(format) ? "ebook" : format;
   const offer = {
     title: canonical?.title ?? "",
     mainOffer: canonical?.mainOffer ?? "",

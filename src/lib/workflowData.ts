@@ -1,6 +1,25 @@
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const strings = (value: unknown) => Array.isArray(value) ? value.map(text).filter(Boolean) : text(value) ? [text(value)] : [];
 
+export function toScalarString(val: any, defaultVal = ""): string {
+  if (val === null || val === undefined) return defaultVal;
+  if (typeof val === "string") return val;
+  if (typeof val === "number" || typeof val === "boolean") return String(val);
+  if (typeof val === "object") {
+    if (val.recommendedValue !== undefined) return toScalarString(val.recommendedValue, defaultVal);
+    if (val.value !== undefined) return toScalarString(val.value, defaultVal);
+    if (val.title !== undefined) return toScalarString(val.title, defaultVal);
+    if (val.name !== undefined) return toScalarString(val.name, defaultVal);
+    if (Array.isArray(val) && val.length > 0) return toScalarString(val[0], defaultVal);
+  }
+  return defaultVal;
+}
+
+export function toScalarNumber(val: any, defaultVal = 5): number {
+  const num = parseInt(toScalarString(val), 10);
+  return Number.isNaN(num) ? defaultVal : num;
+}
+
 // Only a single explicitly stated rupiah amount can drive arithmetic.
 export function rupiahAmount(value: unknown): number | undefined {
   if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0 ? value : undefined;

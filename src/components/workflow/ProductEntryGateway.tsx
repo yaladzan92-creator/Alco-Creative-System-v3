@@ -361,7 +361,7 @@ Target Market Input User: ${hasProductAudience || "Belum diisi"}`;
         topic: isEditingSelectedIdea ? customTopic : rawIdea.topic,
         targetMarket: isEditingSelectedIdea ? customTargetMarket : rawIdea.targetMarket,
         mainPromise: isEditingSelectedIdea ? customMainPromise : rawIdea.mainPromise,
-        format: rawIdea.format || "Ebook PDF Guide",
+        format: typeof rawIdea.format === "string" ? rawIdea.format : "",
         priceRange: isEditingSelectedIdea ? customPrice : (rawIdea.priceRange || preferredPrice),
         reasoning: rawIdea.reasoning
       };
@@ -1113,7 +1113,7 @@ Return ONLY JSON adhering to this structure:
                         <div className="space-y-3 font-sans">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="px-2.5 py-0.5 bg-indigo-500/20 text-indigo-600 dark:text-indigo-300 text-[10px] font-black uppercase tracking-wider rounded-md">
-                              {idea.format || "Ebook PDF Guide"}
+                              {idea.format || "Format belum ditentukan"}
                             </span>
                             <span className="px-2.5 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-black uppercase tracking-wider rounded-md">
                               Harga: {idea.priceRange || preferredPrice}
