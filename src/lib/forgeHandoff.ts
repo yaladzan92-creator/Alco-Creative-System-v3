@@ -117,6 +117,31 @@ export async function exportOfferHandoff(project: unknown) {
   return raw;
 }
 
+export function readLegacyForgeCompletion(query: URLSearchParams) {
+  const values = query.getAll("product_handoff");
+  const sources = query.getAll("source");
+  const invalid = "URL completion Product Forge tidak valid.";
+  const encoded = values[0];
+  if (values.length !== 1 || sources.length !== 1 || sources[0] !== "product-forge" ||
+      !encoded || encoded.length > Math.ceil(handoffLimit / 3) * 4 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw new Error(invalid);
+  const binary = atob(encoded);
+  if (binary.length > handoffLimit || btoa(binary) !== encoded) throw new Error(invalid);
+  const raw = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(binary, byte => byte.charCodeAt(0)));
+  const payload = record(JSON.parse(raw));
+  const product = record(payload.product);
+  const targetProjectId = text(payload.source_creative_project_id);
+  const id = text(product.id), title = text(product.title), type = text(product.type);
+  const completedAt = text(payload.completed_at);
+  const readiness = { content: product.content_ready, cover: product.cover_ready,
+    audioPreview: product.audio_preview_ready, marketingKit: product.marketing_kit_ready };
+  if (payload.blueprint_type !== "product_forge_completion_handoff" || payload.schema_version !== "1.0.0" ||
+      payload.source_app !== "alco-product-forge" || !targetProjectId || !id || !title || !productTypes.has(type) ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(completedAt) || !Number.isFinite(Date.parse(completedAt)) ||
+      Object.values(readiness).some(flag => typeof flag !== "boolean")) throw new Error(invalid);
+  return { targetProjectId, product: { id, title, type }, readiness };
+}
+
 export async function readForgeCompletion(raw: string) {
   if (encoder.encode(raw).length > handoffLimit) throw new Error("Handoff melebihi batas 10 MiB.");
   const wrapper = record(JSON.parse(raw));

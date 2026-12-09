@@ -131,6 +131,44 @@ test('APF completion saves a separate result, survives reopening and rejects a m
   assert.equal(Object.keys(confirmed.productionHandoffs).length, 1);
 });
 
+test('historical APF completion URL yields only preview data', async () => {
+  const { readForgeCompletion, readLegacyForgeCompletion } = require('../src/lib/forgeHandoff.ts');
+  // Mirrors the sender in APF c2f4f0d, including UTF-8 before Base64.
+  const payload = {
+    blueprint_type: 'product_forge_completion_handoff', schema_version: '1.0.0',
+    source_app: 'alco-product-forge', source_creative_project_id: 'ACS:01',
+    completed_at: '2026-12-08T11:00:00.000Z',
+    product: { id: 'P:01', title: 'Panduan Belajar 📘', type: 'sop', content_ready: true,
+      cover_ready: false, audio_preview_ready: false, marketing_kit_ready: true },
+    offer_blueprint: { price: 'IDR 99000' }, brand_context: { brand_name: 'Brand' },
+  };
+  const query = data => new URLSearchParams('product_handoff=' +
+    encodeURIComponent(Buffer.from(JSON.stringify(data), 'utf8').toString('base64')) + '&source=product-forge');
+  assert.deepEqual(readLegacyForgeCompletion(query(payload)), {
+    targetProjectId: 'ACS:01', product: { id: 'P:01', title: 'Panduan Belajar 📘', type: 'sop' },
+    readiness: { content: true, cover: false, audioPreview: false, marketingKit: true },
+  });
+  assert.throws(() => readLegacyForgeCompletion(query({ ...payload, source_creative_project_id: '' })), /tidak valid/);
+  assert.throws(() => readLegacyForgeCompletion(query({ ...payload, schema_version: '2.0.0' })), /tidak valid/);
+  assert.throws(() => readLegacyForgeCompletion(query({ ...payload, product: { ...payload.product, cover_ready: 'false' } })), /tidak valid/);
+  assert.throws(() => readLegacyForgeCompletion(new URLSearchParams('product_handoff=%%%&source=product-forge')), /tidak valid/);
+  const duplicate = query(payload);
+  duplicate.append('product_handoff', duplicate.get('product_handoff'));
+  assert.throws(() => readLegacyForgeCompletion(duplicate), /tidak valid/);
+  const wrongSender = query(payload);
+  wrongSender.set('source', 'other');
+  assert.throws(() => readLegacyForgeCompletion(wrongSender), /tidak valid/);
+  await assert.rejects(readForgeCompletion(JSON.stringify(payload)), /Envelope/);
+  const blueprint = await readForgeCompletion(JSON.stringify({
+    blueprint_type: 'product_forge_blueprint', schema_version: '1.0.0',
+    project: { id: 'APF:01' },
+    product: { id: 'P:01', title: 'Panduan Belajar', type: 'sop', content_markdown: 'Konten' },
+  }));
+  assert.equal(blueprint.targetProjectId, '');
+  assert.equal(blueprint.sourceProjectId, 'APF:01');
+  assert.equal(blueprint.readiness.content, true);
+});
+
 test('production gate uses actual Express and regular workflow fields and rejects incomplete or existing products', async () => {
   const { exportOfferHandoff, getForgeReadiness } = require('../src/lib/forgeHandoff.ts');
   const express = {

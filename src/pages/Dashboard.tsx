@@ -34,7 +34,7 @@ import {
 import { auth, db, collection, query, getDocs, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, restoreProjectCopies, getDoc, saveForgeResult, getBackupDeviceId, getBusinessValue } from "../lib/firebase";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "../components/ui/button";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { cn } from "../lib/utils";
 import { useBranding } from "@/contexts/BrandingContext";
@@ -43,7 +43,7 @@ import { saveUserConfig, getUserConfig } from "../services/aiService";
 import { makeProjectBackup, parseProjectBackup } from "@/lib/projectBackup";
 import { BusinessBackupDialog } from "@/components/BusinessBackupDialog";
 import { normalizeProject } from "@/lib/projectSchema";
-import { compareForgeOffer, handoffLimit, readForgeCompletion, type ForgeCompletion } from "@/lib/forgeHandoff";
+import { compareForgeOffer, handoffLimit, readForgeCompletion, readLegacyForgeCompletion, type ForgeCompletion } from "@/lib/forgeHandoff";
 import { downloadEcosystemBlueprint } from "@/lib/ecosystemBlueprint";
 import { downloadMetaAdsCampaignPack } from "@/lib/metaAdsCampaignPack";
 import { downloadContentEngineBlueprint } from "@/lib/contentEngineBlueprint";
@@ -170,6 +170,7 @@ function getProjectProgressInfo(project: any) {
 export default function Dashboard() {
   const user = auth.currentUser;
   const navigate = useNavigate();
+  const { pathname, search, hash } = useLocation();
   const { config } = useBranding();
   const { activeProjectId, setActiveProjectId, setActiveProject } = useProject();
   const [projects, setProjects] = React.useState<any[]>([]);
@@ -225,12 +226,34 @@ export default function Dashboard() {
 
   const completionFileRef = React.useRef<HTMLInputElement>(null);
   const [completion, setCompletion] = React.useState<ForgeCompletion | null>(null);
+  const [legacyCompletion, setLegacyCompletion] = React.useState<ReturnType<typeof readLegacyForgeCompletion> | null>(null);
+  const completionPreview = completion ?? legacyCompletion;
+  const consumedLegacyQuery = React.useRef("");
   const [confirmProductFinished, setConfirmProductFinished] = React.useState(false);
   const [completionTarget, setCompletionTarget] = React.useState("");
   const [completionProject, setCompletionProject] = React.useState<any>(null);
   const [savingCompletion, setSavingCompletion] = React.useState(false);
   const [loadingCompletionTarget, setLoadingCompletionTarget] = React.useState(false);
   const completionLookup = React.useRef(0);
+
+  React.useEffect(() => {
+    const params = new URLSearchParams(search);
+    if (!params.has("product_handoff")) {
+      consumedLegacyQuery.current = "";
+      return;
+    }
+    if (consumedLegacyQuery.current === search) return;
+    consumedLegacyQuery.current = search;
+    try {
+      setLegacyCompletion(readLegacyForgeCompletion(params));
+    } catch {
+      toast.error("URL completion Product Forge tidak valid.");
+    }
+    params.delete("product_handoff");
+    if (params.getAll("source").includes("product-forge")) params.delete("source");
+    const remaining = params.toString();
+    navigate({ pathname, search: remaining ? "?" + remaining : "", hash }, { replace: true });
+  }, [pathname, search, hash, navigate]);
 
   async function selectCompletionTarget(id: string) {
     const lookup = ++completionLookup.current;
@@ -256,6 +279,7 @@ export default function Dashboard() {
       if (file.size > handoffLimit) throw new Error("Handoff melebihi batas 10 MiB.");
       const result = await readForgeCompletion(await file.text());
       setConfirmProductFinished(false);
+      setLegacyCompletion(null);
       setCompletion(result);
       await selectCompletionTarget(result.targetProjectId);
     } catch (error) {
@@ -720,12 +744,17 @@ export default function Dashboard() {
       </Dialog>
 
       <input type="file" accept=".json,application/json" ref={completionFileRef} className="hidden" onChange={importCompletion} />
-      <Dialog open={completion !== null} onOpenChange={open => {
-        if (!open && !savingCompletion) { completionLookup.current++; setCompletion(null); }
+      <Dialog open={completionPreview !== null} onOpenChange={open => {
+        if (!open && !savingCompletion) { completionLookup.current++; setCompletion(null); setLegacyCompletion(null); }
       }}>
         <DialogContent showCloseButton={false}>
           <DialogTitle>Review Hasil Product Forge</DialogTitle>
-          <DialogDescription>{completion?.product.title} · {completion?.product.type} · {completion?.product.id}</DialogDescription>
+          <DialogDescription>{completionPreview?.product.title} · {completionPreview?.product.type} · {completionPreview?.product.id}</DialogDescription>
+          {!completion && legacyCompletion && <div className="space-y-2 text-sm">
+            <p>Proyek ACS asal: {legacyCompletion.targetProjectId}</p>
+            <p>Konten: {legacyCompletion.readiness.content ? "Ada" : "Belum tersedia"} · Cover: {legacyCompletion.readiness.cover ? "Ada" : "Belum tersedia"} · Audio: {legacyCompletion.readiness.audioPreview ? "Ada" : "Belum tersedia"} · Marketing kit: {legacyCompletion.readiness.marketingKit ? "Ada" : "Belum tersedia"}</p>
+            <p>Tautan lama hanya menyediakan pratinjau. Impor file hasil dari Product Forge untuk meninjau dan menyimpan hasil ke proyek.</p>
+          </div>}
           {completion && <div className="space-y-2 text-sm">
             <p>Proyek ACS asal: {completion.targetProjectId || "Tidak disertakan"}</p>
             <p>Proyek Product Forge: {completion.sourceProjectId}</p>
@@ -751,10 +780,11 @@ export default function Dashboard() {
           </div>}
           <DialogFooter>
             <Button variant="outline" disabled={savingCompletion} onClick={() => {
-              completionLookup.current++; setCompletion(null);
-            }}>Batal</Button>
-            <Button disabled={!completionProject || loadingCompletionTarget || savingCompletion}
-              onClick={confirmCompletion}>{savingCompletion ? "Memverifikasi..." : "Simpan dan buka Ads"}</Button>
+              completionLookup.current++; setCompletion(null); setLegacyCompletion(null);
+            }}>{completion ? "Batal" : "Tutup"}</Button>
+            {completion ? <Button disabled={!completionProject || loadingCompletionTarget || savingCompletion}
+              onClick={confirmCompletion}>{savingCompletion ? "Memverifikasi..." : "Simpan dan buka Ads"}</Button> :
+              <Button onClick={() => completionFileRef.current?.click()}>Impor Hasil APF</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
