@@ -64,6 +64,23 @@ export default function TieredPackagesForm({
     }));
   };
 
+  const editBonuses = (tierId: string, edit: (items: BonusItem[]) => BonusItem[]) => {
+    setPackages(prev => prev.map(tier => tier.id === tierId ? { ...tier, bonuses: edit(tier.bonuses) } : tier));
+  };
+
+  const updateBonus = (tierId: string, bonusId: string, patch: Partial<BonusItem>) =>
+    editBonuses(tierId, items => items.map(item => item.id === bonusId ? { ...item, ...patch } : item));
+
+  const moveBonus = (tierId: string, bonusId: string, direction: -1 | 1) =>
+    editBonuses(tierId, items => {
+      const from = items.findIndex(item => item.id === bonusId);
+      const to = from + direction;
+      if (from < 0 || to < 0 || to >= items.length) return items;
+      const next = [...items];
+      next.splice(to, 0, next.splice(from, 1)[0]);
+      return next;
+    });
+
   const movePackage = (index: number, direction: "up" | "down") => {
     if ((direction === "up" && index === 0) || (direction === "down" && index === packages.length - 1)) return;
     const newIdx = direction === "up" ? index - 1 : index + 1;
@@ -291,21 +308,28 @@ export default function TieredPackagesForm({
                       <Gift className="w-3.5 h-3.5 text-emerald-600" />
                       Bonus Khusus Paket Ini
                     </Label>
-                    <Input
-                      value={pkg.bonuses.map(b => b.name).join(", ")}
-                      onChange={(e) => {
-                        const names = e.target.value.split(",").map(s => s.trim()).filter(Boolean);
-                        const updatedBonuses = names.map((name, i) => ({
-                          id: pkg.bonuses[i]?.id || `b-${i}`,
-                          name,
-                          description: "Bonus akselerasi paket.",
-                          value: pkg.bonuses[i]?.value ?? 0
-                        }));
-                        updatePackageField(pkg.id, "bonuses", updatedBonuses);
-                      }}
-                      placeholder="Contoh: Template Copywriting, Video Motion Pack (Pisahkan dengan koma)"
-                      className="bg-background rounded-xl text-xs"
-                    />
+                    {pkg.bonuses.map((bonus, index) => (
+                      <div key={bonus.id} className="space-y-2 rounded-xl border p-2">
+                        <Input aria-label="Nama bonus tier" value={bonus.name}
+                          onChange={event => updateBonus(pkg.id, bonus.id, { name: event.target.value })} />
+                        <Input aria-label="Deskripsi bonus tier" value={bonus.description}
+                          onChange={event => updateBonus(pkg.id, bonus.id, { description: event.target.value })} />
+                        <Input aria-label="Nilai bonus tier" inputMode="numeric" value={bonus.value ? formatRp(bonus.value) : ""}
+                          onChange={event => updateBonus(pkg.id, bonus.id, { value: parseNum(event.target.value) })} />
+                        <div className="flex gap-1">
+                          <Button type="button" variant="ghost" size="icon" aria-label="Naikkan bonus" disabled={index === 0}
+                            onClick={() => moveBonus(pkg.id, bonus.id, -1)}><ChevronUp /></Button>
+                          <Button type="button" variant="ghost" size="icon" aria-label="Turunkan bonus" disabled={index === pkg.bonuses.length - 1}
+                            onClick={() => moveBonus(pkg.id, bonus.id, 1)}><ChevronDown /></Button>
+                          <Button type="button" variant="ghost" size="icon" aria-label="Hapus bonus"
+                            onClick={() => editBonuses(pkg.id, items => items.filter(item => item.id !== bonus.id))}><Trash2 /></Button>
+                        </div>
+                      </div>
+                    ))}
+                    <Button type="button" variant="outline" size="sm"
+                      onClick={() => editBonuses(pkg.id, items => [...items, { id: crypto.randomUUID(), name: "", description: "", value: 0 }])}>
+                      Tambah bonus tier
+                    </Button>
                   </div>
 
                   {/* Guarantee input */}

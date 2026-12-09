@@ -9,6 +9,62 @@ const { buildEcosystemBlueprint } = require('../src/lib/ecosystemBlueprint.ts');
 const { makeProjectBackup, parseProjectBackup } = require('../src/lib/projectBackup.ts');
 const { buildRevisionPromptContext } = require('../src/utils/revisionPromptHelper.ts');
 
+test('Offer context separates Express, approved and revised drafts and survives a legacy project backup', async () => {
+  const { createExpressWorkflow, readOffer, offerCampaignContext, mergeWorkflowStep } = require('../src/lib/workflowData.ts');
+  const { exportOfferHandoff } = require('../src/lib/forgeHandoff.ts');
+  const project = { ...createExpressWorkflow({ title: 'Produk Uji', format: 'Ebook PDF', priceRange: 'IDR 79000',
+    topic: 'Edukasi', targetMarket: 'Guru', mainPromise: 'Lebih siap', audiencePainPoint: 'Sulit menyiapkan bahan' },
+    { bonuses: [{ id: 'bonus-A', name: 'Checklist', description: 'Deskripsi asli', value: 25000 }], guarantee: '7 hari' }, ''),
+  id: 'offer-A', name: 'Fixture' };
+  project.initialProductData.brandName = 'Brand';
+  project.initialProductData.audiencePainPoint = 'Persiapan lama';
+  project.offerData.input.price = 'Rp 299.000 (Early Bird Access)';
+  assert.equal(offerCampaignContext(project).status, 'draft_not_approved');
+  assert.equal(readOffer(project), null);
+  const sent = JSON.parse(await exportOfferHandoff(project, 'express')).envelope.payload.offer;
+  assert.deepEqual([sent.priceText, sent.productType, sent.bonuses, sent.guarantee], ['IDR 79000', 'ebook', ['Checklist'], '7 hari']);
+  const approved = { ...project, offerData: { ...project.offerData, ...project.offerData.draft,
+    selectedOffer: { product_name: 'Produk Uji', main_offer: 'Paket approved', pricing_strategy: 'IDR 79000', promise: 'Lebih siap' } } };
+  approved.offerData.draft = null;
+  const nextDraft = { ...readOffer(approved), priceText: 'IDR 119000', pricing: { finalPrice: 119000 } };
+  const revised = { ...approved, offerData: mergeWorkflowStep(approved.offerData, { draft: nextDraft }, false) };
+  assert.equal(readOffer(revised, 'editor').finalPrice, 119000);
+  assert.deepEqual(readOffer(revised), readOffer(approved));
+  assert.equal(offerCampaignContext(revised).status, 'approved');
+  assert.equal(mergeWorkflowResult(revised).offers[0].bonusItems[0].description, 'Deskripsi asli');
+  const restored = (await parseProjectBackup(JSON.stringify(await makeProjectBackup(revised, 'device-fixture'))))[0];
+  assert.deepEqual(readOffer(restored), readOffer(revised));
+  assert.equal(readOffer(restored, 'editor').priceText, 'IDR 119000');
+  const legacyFunnel = { ...project, offerData: { selectedOffer: {
+    structureType: 'upsell', main_offer: 'Paket legacy', pricing_strategy: 'IDR 79000',
+    orderBump: { id: 'b', name: 'Bump', description: 'Rincian bump', price: 9000 },
+    upsells: [{ id: 'u', name: 'Upsell', description: 'Rincian upsell', upsellPrice: 25000 }],
+  } } };
+  const legacyRestored = (await parseProjectBackup('[' + JSON.stringify(legacyFunnel) + ']'))[0];
+  assert.equal(readOffer(legacyRestored).orderBump.id, 'b');
+  assert.equal(readOffer(legacyRestored).upsells[0].description, 'Rincian upsell');
+});
+
+test('bonus description-only approval invalidates a stored carousel and requires review before final export', () => {
+  const { readOffer } = require('../src/lib/workflowData.ts');
+  const { buildProjectUpdatePayload } = require('../src/lib/projectSchema.ts');
+  const { carouselOfferReview, outdatedCarouselReason, downloadMetaAdsCampaignPack } = require('../src/lib/metaAdsCampaignPack.ts');
+  const project = { id: 'offer-A', name: 'Fixture', offerData: {
+    selectedOption: { main_offer: 'Paket approved', pricing_strategy: 'IDR 79000' },
+    bonuses: [{ id: 'bonus-A', name: 'Checklist', description: 'Asli', value: 25000 }],
+  }, adsInputState: { generatedCarousel: [{ id: 'stored', slides: [{ headline: 'Konten lama' }] }] } };
+  const newData = { ...project.offerData, bonuses: [{ ...project.offerData.bonuses[0], description: 'Direvisi' }] };
+  assert.notDeepEqual(readOffer(project), readOffer({ ...project, offerData: newData }));
+  const changed = buildProjectUpdatePayload(project, { offerData: newData }, 'manual');
+  assert.deepEqual(changed.adsInputState.generatedCarousel, project.adsInputState.generatedCarousel);
+  assert.match(outdatedCarouselReason(changed), /validasi ulang/);
+  assert.equal(downloadMetaAdsCampaignPack(changed), outdatedCarouselReason(changed));
+  assert.equal(buildMetaAdsCampaignPack(changed).carousel_ads[0].slides[0].headline, 'Konten lama');
+  const reviewed = { ...changed, outputRegistry: carouselOfferReview(changed) };
+  assert.equal(outdatedCarouselReason(reviewed), '');
+  assert.match(outdatedCarouselReason({ ...reviewed, offerData: project.offerData }), /telah berubah/);
+});
+
 test('draft-only remains distinct, and approved and legacy identities survive editing and backup', async () => {
   const draft = { brandName: 'Proposed' };
   assert.equal(readApprovedBrand({ brandFoundationData: { draft, input: { brandName: 'Seed' } } }), null);

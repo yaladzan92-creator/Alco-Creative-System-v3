@@ -391,7 +391,8 @@ export default function SummaryStep({ project, onSave, onNext }: SummaryStepProp
                   <FileText className="w-3.5 h-3.5 text-blue-500" /> Markdown Blueprint (.MD)
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => {
-                  downloadMetaAdsCampaignPack(project);
+                  const blocked = downloadMetaAdsCampaignPack(project);
+                  if (blocked) { toast.error(blocked); return; }
                   toast.success("Export Khusus Meta Ads berhasil di-download!");
                 }} className="rounded-xl h-9 gap-2 border-border hover:border-emerald-500/50 uppercase font-black text-[9px] tracking-wider">
                   <Download className="w-3.5 h-3.5 text-emerald-500" /> Export Khusus Meta Ads

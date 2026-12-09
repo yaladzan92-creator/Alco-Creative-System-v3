@@ -1,7 +1,7 @@
 import { WorkflowCandidateEditor } from "@/components/workflow/WorkflowCandidateEditor";
 import { downloadForgeOffer } from "@/components/workflow/ForgeProductionAction";
 import { getForgeReadiness } from "@/lib/forgeHandoff";
-import { approvedWorkflowValue, mergeWorkflowStep } from "@/lib/workflowData";
+import { approvedWorkflowValue, mergeWorkflowStep, readOffer } from "@/lib/workflowData";
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
@@ -180,8 +180,9 @@ export default function WorkflowWizard() {
       const saved = await saveWorkflowProject(projectId, current => {
         const previous = current[stepKey];
         const next = mergeWorkflowStep(previous, data, !!nextStep);
-        const changed = !!nextStep && JSON.stringify(approvedWorkflowValue(stepKey, previous)) !==
-          JSON.stringify(approvedWorkflowValue(stepKey, next));
+        const changed = !!nextStep && (stepKey === "offerData"
+          ? JSON.stringify(readOffer(current)) !== JSON.stringify(readOffer({ ...current, offerData: next }))
+          : JSON.stringify(approvedWorkflowValue(stepKey, previous)) !== JSON.stringify(approvedWorkflowValue(stepKey, next)));
         const updated = changed ? buildProjectUpdatePayload(current, { [stepKey]: next }, "manual")
           : { ...current, [stepKey]: next };
         if (nextStep && !changed && current.outputRegistry?.[stepKey]?.status === "outdated") {
@@ -235,6 +236,10 @@ export default function WorkflowWizard() {
         initialSetupCompleted: true,
         updatedAt: serverTimestamp(),
       };
+      if (payload.offerData?.draft && readOffer(project)) {
+        updates.offerData = mergeWorkflowStep(project.offerData, { draft: payload.offerData.draft, expressDraft: true }, false);
+        updates.initialProductData = project.initialProductData;
+      }
 
       if (payload.productStatus === "has_product" && payload.initialProductData?.productName) {
         updates.name = payload.initialProductData.productName;
@@ -244,18 +249,19 @@ export default function WorkflowWizard() {
       const biUpdate = mergeWorkflowResult(simulatedProject);
       updates.brandIntelligence = biUpdate;
 
-      if (exportProduction && !getForgeReadiness(simulatedProject).ready) throw new Error("Data produksi belum siap.");
+      if (exportProduction && !getForgeReadiness(simulatedProject, "express").ready) throw new Error("Data produksi belum siap.");
       await updateDoc(docRef, updates);
       if (exportProduction) {
         const snap = await getDoc(docRef);
         const saved = { ...snap.data(), id: snap.id };
         if (!snap.exists() || snap.id !== projectId ||
-            JSON.stringify(getForgeReadiness(saved).result) !== JSON.stringify(getForgeReadiness({ ...simulatedProject, brandIntelligence: biUpdate }).result)) {
+            JSON.stringify(readOffer(saved, "express")) !== JSON.stringify(readOffer(simulatedProject, "express")) ||
+            JSON.stringify(getForgeReadiness(saved, "express").result) !== JSON.stringify(getForgeReadiness({ ...simulatedProject, brandIntelligence: biUpdate }, "express").result)) {
           throw new Error("Data produksi tersimpan belum dapat diverifikasi.");
         }
         setProject(saved);
         setActiveProject(saved);
-        await downloadForgeOffer(saved);
+        await downloadForgeOffer(saved, "express");
         return;
       }
       const updatedProj = { ...project, ...updates };

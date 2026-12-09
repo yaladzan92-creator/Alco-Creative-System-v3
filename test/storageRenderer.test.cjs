@@ -171,15 +171,16 @@ test('historical APF completion URL yields only preview data', async () => {
 
 test('production gate uses actual Express and regular workflow fields and rejects incomplete or existing products', async () => {
   const { exportOfferHandoff, getForgeReadiness } = require('../src/lib/forgeHandoff.ts');
-  const express = {
+  const { adaptLegacyExpress } = require('../src/lib/workflowData.ts');
+  const express = adaptLegacyExpress({
     id: 'CaseSensitive:Express', name: 'Proyek Express', productStatus: 'no_product',
     initialProductData: { brandName: 'Brand Asli', productName: 'Panduan Nyata', productTopic: 'Literasi',
       productFormat: 'Ebook PDF Guide', mainBenefit: 'Anak lancar membaca', targetMarket: 'Orang tua',
       price: 'IDR 79000', audiencePainPoint: 'Anak sulit memahami kata' },
     sharedBusinessContext: { brandName: 'Panduan Nyata', primaryPainPoint: 'Kesulitan dalam Literasi' },
     offerData: { input: { offerName: 'Panduan Nyata', price: 'IDR 79000' },
-      output: { offerName: 'Panduan Nyata', price: 'IDR 79000', selectedOption: { title: 'Paket Hemat' } } },
-  };
+      output: { offerName: 'Panduan Nyata', price: 'Rp 299.000 (Early Bird Access)', selectedOption: { title: 'Paket Hemat' } } },
+  });
   const regular = {
     id: 'CaseSensitive:Regular', name: 'Proyek Reguler', productStatus: 'no_product',
     nicheData: { selectedOption: { name: 'Edukasi' } },
@@ -193,16 +194,17 @@ test('production gate uses actual Express and regular workflow fields and reject
   assert.equal(getForgeReadiness(existing).ready, false);
   await assert.rejects(exportOfferHandoff(existing), /belum memiliki produk/);
   const incomplete = { ...express, initialProductData: { ...express.initialProductData, audiencePainPoint: '' } };
-  assert.deepEqual(getForgeReadiness(incomplete).missing, ['audience.painPoints']);
-  await assert.rejects(exportOfferHandoff(incomplete), /audience.painPoints/);
-  const offer = JSON.parse(await exportOfferHandoff(express)).envelope.payload;
+  assert.deepEqual(getForgeReadiness(incomplete, 'express').missing, ['audience.painPoints']);
+  await assert.rejects(exportOfferHandoff(incomplete, 'express'), /audience.painPoints/);
+  assert.equal(getForgeReadiness(express).ready, false);
+  const offer = JSON.parse(await exportOfferHandoff(express, 'express')).envelope.payload;
   assert.equal(offer.sourceProject.id, express.id);
   assert.equal(offer.sourceProject.name, express.name);
   assert.equal(offer.brand.name, 'Brand Asli');
   assert.equal(offer.offer.priceText, 'IDR 79000');
   assert.equal(offer.offer.title, 'Panduan Nyata');
   assert.equal(offer.offer.productType, undefined);
-  assert.equal(offer.provenance['offer.priceText'].status, 'unverified');
+  assert.equal(offer.provenance['offer.priceText'].sourcePath, 'offerData.draft');
   const restored = JSON.parse(JSON.stringify(regular));
   assert.equal(getForgeReadiness(restored).ready, true);
   const fromRegular = JSON.parse(await exportOfferHandoff(restored)).envelope.payload;
@@ -286,7 +288,10 @@ test('Express workflow hydration keeps real prices and unapproved candidates for
     assert.equal(mocked.brandName, brand.brandName);
     assert.equal(mocked.colors.primary, '#123456');
     assert.equal(mocked.visualDirection, 'Warm Human');
-    assert.equal(JSON.parse(await exportOfferHandoff(project)).envelope.payload.offer.priceText, price);
+    const sent = JSON.parse(await exportOfferHandoff(project, 'express')).envelope.payload.offer;
+    assert.equal(sent.priceText, price);
+    assert.deepEqual(sent.bonuses, generated.bonuses);
+    assert.equal(sent.guarantee, generated.guarantee);
     await assert.rejects(exportOfferHandoff({ ...project, productStatus: 'has_product' }), /belum memiliki produk/);
     const restored = JSON.parse(JSON.stringify(project));
     assert.deepEqual(readOfferDraft(restored), offer);

@@ -15,10 +15,11 @@ export function readOfferDraft(project: any) {
   const source = data.draft ?? data;
   const picked = source.selectedOption ?? source.selectedOffer ?? source.output?.selectedOption ?? {};
   const initial = project?.initialProductData ?? {};
-  const priceText = [source.priceText, source.output?.price, picked.pricing_strategy, initial.price].find(value => text(value)) ?? "";
-  const finalPrice = rupiahAmount(source.pricing?.finalPrice ?? picked.price ?? (priceText || source.input?.price));
-  const itemName = text(picked.main_offer ?? picked.product_name ?? source.output?.offerName ?? initial.productName);
-  const mainOffers = Array.isArray(source.mainOffers) ? source.mainOffers : [{
+  const priceText = [source.priceText, picked.pricing_strategy, picked.price_point, source.output?.price, initial.price, source.input?.price].find(value => text(value)) ?? "";
+  const finalPrice = rupiahAmount(source.pricing?.finalPrice ?? (priceText || picked.price || source.input?.price));
+  const itemName = text(picked.main_offer ?? picked.product_name ?? picked.name ?? picked.title ?? source.output?.offerName ?? initial.productName);
+  const storedMainOffers = source.mainOffers ?? picked.mainOffers;
+  const mainOffers = Array.isArray(storedMainOffers) ? storedMainOffers : [{
     id: "main-1", name: itemName, description: text(picked.description) || strings(picked.benefits).join("\n") ||
       text(initial.mainBenefit), price: finalPrice ?? 0,
   }];
@@ -28,15 +29,75 @@ export function readOfferDraft(project: any) {
   const legacyGuarantee = typeof source.output?.selectedOption?.guarantee === "string"
     ? source.output.selectedOption.guarantee : picked.guarantee;
   const guarantees = Array.isArray(source.guarantees) ? source.guarantees : Array.isArray(picked.guarantees)
-    ? picked.guarantees : text(legacyGuarantee) ? [{ id: "guarantee-1", title: legacyGuarantee, duration: "", description: "" }] : [];
+    ? picked.guarantees : text(legacyGuarantee) ? [{ id: "guarantee-1", title: legacyGuarantee, duration: "", description: "" }]
+      : text(legacyGuarantee?.title) ? [legacyGuarantee] : [];
+  const tierPackages = source.tierPackages ?? picked.tierPackages;
   return {
-    structureType: source.structureType ?? "single",
+    structureType: source.structureType ?? picked.structureType ?? "single",
     mainOffers, bonuses, guarantees, priceText,
     pricing: { normalPrice: 0, discountType: "percentage" as const, discountValue: 0,
       urgencyNote: text(picked.urgency), ctaText: text(picked.cta), ...source.pricing, finalPrice: finalPrice ?? 0 },
-    tierPackages: source.tierPackages ?? [],
-    orderBump: source.orderBump ?? { id: "bump-1", name: "", description: "", price: 0 },
-    upsells: source.upsells ?? [],
+    tierPackages: (Array.isArray(tierPackages) ? tierPackages : []).map((tier: any, tierIndex: number) => ({
+      ...tier,
+      bonuses: (Array.isArray(tier.bonuses) ? tier.bonuses : []).map((bonus: any, bonusIndex: number) => ({
+        ...bonus, id: text(bonus.id) || `legacy-tier-${tierIndex}-bonus-${bonusIndex}`,
+      })),
+    })),
+    orderBump: (Object.hasOwn(source, "orderBump") ? source.orderBump : picked.orderBump) ?? { id: "bump-1", name: "", description: "", price: 0 },
+    upsells: source.upsells ?? picked.upsells ?? [],
+  };
+}
+
+export type OfferReadMode = "editor" | "approved" | "express";
+
+export function readOffer(project: any, mode: OfferReadMode = "approved") {
+  const data = project?.offerData ?? {};
+  const initial = project?.initialProductData ?? {};
+  const selected = approvedWorkflowValue("offerData", data);
+  const useDraft = mode === "express" || (mode === "editor" && !!data.draft);
+  if (mode === "express" && (!data.expressDraft || !data.draft)) return null;
+  if (mode === "approved" && !selected) return null;
+  const status = useDraft ? "draft" : selected ? "approved" : "legacy";
+  const source = useDraft ? data.draft : data;
+  const normalized = status === "approved"
+    ? readOfferDraft({ offerData: { ...data, draft: null, selectedOption: selected, output: undefined, input: undefined,
+      priceText: text(selected.pricing_strategy) || text(selected.price_point) || data.priceText } })
+    : readOfferDraft({ offerData: source, initialProductData: useDraft ? { productName: initial.productName, mainBenefit: initial.mainBenefit } : initial });
+  const activeTier = normalized.structureType === "tiered"
+    ? normalized.tierPackages.find((tier: any) => tier.isRecommended) ?? normalized.tierPackages[0]
+    : undefined;
+  const main = normalized.mainOffers.find((item: any) => text(item?.name));
+  const legacyPrice = status === "approved" ? selected.price ?? selected.pricing : undefined;
+  const finalPrice = rupiahAmount(activeTier?.finalPrice ?? legacyPrice ?? source.pricing?.finalPrice ?? normalized.priceText) || undefined;
+  const amountText = finalPrice === undefined ? "" : "Rp " + new Intl.NumberFormat("id-ID").format(finalPrice);
+  const priceText = activeTier && finalPrice !== undefined && rupiahAmount(normalized.priceText) !== finalPrice
+    ? amountText : normalized.priceText || amountText;
+  return {
+    ...normalized, priceText, finalPrice, status,
+    title: (status === "approved" ? text(selected.product_name) : text(source.productName)) || text(initial.productName) || text(main?.name),
+    mainOffer: text(activeTier?.name) || (status === "approved" ? text(selected.main_offer) : "") || text(main?.name),
+    format: (status === "approved" ? text(selected.product_type) : text(source.productFormat)) || text(initial.productType) || text(initial.productFormat),
+    promise: status === "approved" ? text(selected.promise) : text(main?.description),
+    sellingBonuses: (activeTier?.bonuses ?? normalized.bonuses).filter((item: any) => text(item?.name)),
+    sellingGuarantees: (activeTier ? [activeTier.guarantee] : normalized.guarantees).filter((item: any) => text(item?.title)),
+    ...(status === "approved" ? { selection: selected } : {}),
+  };
+}
+
+export function offerCampaignContext(project: any) {
+  const offer = readOffer(project) ?? readOffer(project, "editor");
+  if (!offer || offer.status === "legacy") return null;
+  return {
+    status: offer.status === "approved" ? "approved" : "draft_not_approved",
+    offer: {
+      title: offer.title, format: offer.format, mainOffer: offer.mainOffer, structureType: offer.structureType,
+      mainOffers: offer.mainOffers.filter((item: any) => text(item?.name)), promise: offer.promise,
+      priceText: offer.priceText, finalPrice: offer.finalPrice, bonuses: offer.sellingBonuses, guarantees: offer.sellingGuarantees,
+      tierPackages: offer.structureType === "tiered" ? offer.tierPackages : [],
+      orderBump: offer.structureType === "upsell" && text(offer.orderBump.name) ? offer.orderBump : undefined,
+      upsells: offer.structureType === "upsell" ? offer.upsells.filter((item: any) => text(item?.name)) : [],
+      cta: text(offer.selection?.cta) || text(offer.pricing.ctaText), urgency: text(offer.pricing.urgencyNote),
+    },
   };
 }
 
@@ -51,7 +112,9 @@ export function createExpressWorkflow(idea: any, generated: any, preferredPrice:
   const audience = text(idea.targetMarket);
   const benefit = text(idea.mainPromise);
   const usp = text(generated?.usp);
-  const bonuses = strings(generated?.bonuses);
+  const bonuses = Array.isArray(generated?.bonuses)
+    ? generated.bonuses.filter((bonus: any) => text(typeof bonus === "string" ? bonus : bonus?.name))
+    : strings(generated?.bonuses);
   const guarantee = text(generated?.guarantee);
   const angles = Array.isArray(generated?.angles) ? generated.angles.filter((x: any) => x && text(x.name ?? x.title))
     .map((x: any) => ({ ...x, title: text(x.title ?? x.name), strategy: text(x.strategy ?? x.visualStrategy) })) : [];
@@ -71,7 +134,8 @@ export function createExpressWorkflow(idea: any, generated: any, preferredPrice:
       top_pain_points: strings(idea.audiencePainPoint) }),
     validationData: candidate("express-validation", {}),
     positioningData: candidate("express-position", { USP: usp }),
-    offerData: { draft: offerDraft, input: { offerName: productName, price }, expressDraft: true },
+    offerData: { draft: { ...offerDraft, productName, productFormat: initialProductData.productFormat },
+      input: { offerName: productName, price }, expressDraft: true },
     marketingAngles: candidate("express-angles", { angle_set_title: angles.length ? productName : "", angles }),
     copyDirection: candidate("express-copy", { name: adCopies.length ? productName : "", hooks, headlines, adCopies, ctas }),
     adsGeneratedAngles: angles,
@@ -94,7 +158,9 @@ export function adaptLegacyExpress(project: any) {
       return [key, current.selectedOption || current.options?.length ? current : { ...current, ...adapted[key],
         input: { ...current.input, ...adapted[key].input } }];
     })
-  ), offerData: { ...offerData, draft: readOfferDraft(project), expressDraft: true } };
+  ), offerData: { ...offerData, draft: readOfferDraft({
+    ...project, offerData: { ...offerData, priceText: text(initial.price) || offerData.priceText },
+  }), expressDraft: true } };
 }
 
 export function readBrandDraft(project: any) {
@@ -117,6 +183,11 @@ export function brandStrategyContext(project: any) {
     product: project?.initialProductData ?? {},
   };
   for (const key of ["nicheData", "audienceData", "painPointData", "validationData", "positioningData", "offerData", "marketingAngles", "copyDirection"]) {
+    if (key === "offerData") {
+      const context = offerCampaignContext(project);
+      if (context) result[key] = { status: context.status === "approved" ? "selected" : context.status, value: context.offer };
+      continue;
+    }
     const step = project?.[key];
     const selected = step?.selectedOption ?? step?.selectedPersona ?? step?.selectedOffer ?? step?.selectedPromise ?? step?.selectedAngles ?? step?.selectedCopy;
     if (selected) result[key] = { status: "selected", value: selected };
@@ -228,7 +299,11 @@ function validateBrandPayload(value: any, fields: readonly string[], identity: b
 }
 
 export function brandContextFingerprint(identity: ReturnType<typeof readBrandDraft>, strategy: Record<string, unknown>) {
-  const source = JSON.stringify({ identity, strategy }, (_key, value) =>
+  return contextFingerprint({ identity, strategy });
+}
+
+export function contextFingerprint(input: unknown) {
+  const source = JSON.stringify(input, (_key, value) =>
     value && typeof value === "object" && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : value);
   let fingerprint = 0xcbf29ce484222325n;

@@ -1,4 +1,4 @@
-import { createExpressWorkflow } from "@/lib/workflowData";
+import { createExpressWorkflow, readOffer } from "@/lib/workflowData";
 import { ForgeProductionAction } from "./ForgeProductionAction";
 import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React from "react";
@@ -1350,8 +1350,15 @@ Return ONLY JSON adhering to this structure:
                   <label htmlFor="forge-production-pain" className="text-xs font-semibold">Masalah audiens untuk produksi APF</label>
                   <Input id="forge-production-pain" value={productionPain}
                     onChange={event => setProductionPain(event.target.value)} />
-                  <ForgeProductionAction project={{ ...project, ...productionDraft }} disabled={exportingProduction}
+                  <ForgeProductionAction project={{ ...project, ...productionDraft }} disabled={exportingProduction} mode="express"
                     onExport={async () => {
+                      const offer = readOffer(productionDraft, "express");
+                      if (!offer || !window.confirm([
+                        "Konfirmasi penawaran Express untuk Product Forge",
+                        offer.mainOffer, offer.priceText,
+                        ...offer.sellingBonuses.map((bonus: { name: string }) => bonus.name),
+                        ...offer.sellingGuarantees.map((guarantee: { title: string }) => guarantee.title),
+                      ].join("\n"))) return;
                       setExportingProduction(true);
                       try { await onComplete(productionDraft, true); }
                       finally { setExportingProduction(false); }

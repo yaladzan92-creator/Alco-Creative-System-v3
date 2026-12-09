@@ -1,4 +1,4 @@
-import { adaptLegacyExpress, readApprovedBrand } from "./workflowData";
+import { adaptLegacyExpress, readApprovedBrand, readOffer } from "./workflowData";
 
 export type OutputStatus = "empty" | "ai_generated" | "manual_edited" | "outdated";
 
@@ -89,11 +89,10 @@ export function getSharedBusinessContext(project: any): SharedBusinessContext {
   const audienceInput = project.audienceData?.input || {};
   const painInput = project.painPointData?.input || {};
   const posInput = project.positioningData?.input || {};
-  const offerInput = project.offerData?.input || {};
   const angleInput = project.marketingAngles?.input || {};
   const brandInput = project.brandFoundationData?.input || {};
 
-  const offer = project.offerData?.selectedOption ?? project.offerData?.selectedOffer;
+  const offer = readOffer(project);
   const audience = project.audienceData?.selectedOption ?? project.audienceData?.selectedPersona;
   const positioning = project.positioningData?.selectedOption ?? project.positioningData?.selectedPromise;
   const problem = project.painPointData?.selectedOption;
@@ -104,8 +103,8 @@ export function getSharedBusinessContext(project: any): SharedBusinessContext {
     targetAudience: audience?.persona_name || project.initialProductData?.targetMarket || existing.targetAudience || audienceInput.targetAudience || "Digital Marketer Pemula",
     primaryPainPoint: problem?.profitable_problem || project.initialProductData?.audiencePainPoint || existing.primaryPainPoint || painInput.painPoint || "Kesulitan membuat campaign iklan berkonversi",
     uniqueSellingProposition: positioning?.USP || existing.uniqueSellingProposition || posInput.usp || "Panduan & Aset Iklan Siap Pakai",
-    coreOffer: offer?.main_offer || existing.coreOffer || offerInput.offerName || "Meta Ads Campaign Pack",
-    pricingStrategy: offer?.pricing_strategy || offerInput.price || project.initialProductData?.price || existing.pricingStrategy || "",
+    coreOffer: offer?.mainOffer || "",
+    pricingStrategy: offer?.priceText || "",
     primaryMarketingAngle: existing.primaryMarketingAngle || angleInput.primaryAngle || "Sudut Pandang Solusi Instan",
     brandTone: existing.brandTone || brandInput.tone || "Profesional, Empatis & Tepat Sasaran",
     metaAdsObjective: existing.metaAdsObjective || "OUTCOME_SALES",
@@ -229,6 +228,12 @@ export function buildProjectUpdatePayload(
     };
 
     updatedRegistry = invalidateDependentOutputs(updatedRegistry, key);
+    if (key === "offerData") {
+      updatedRegistry.carouselOfferReview = {
+        ...updatedRegistry.carouselOfferReview, label: "Validasi carousel",
+        status: "outdated", sourceDependencies: ["offerData"], lastUpdated: now,
+      };
+    }
   }
 
   // 2. Re-assert status for all keys explicitly present in extraUpdates so they stay marked correctly

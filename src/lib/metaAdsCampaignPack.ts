@@ -1,4 +1,4 @@
-import { readApprovedBrand } from "@/lib/workflowData";
+import { contextFingerprint, readApprovedBrand, readOffer } from "./workflowData";
 import { mergeWorkflowResult } from "@/services/brandIntelligence";
 
 export interface MetaAdsCampaignPack {
@@ -93,6 +93,35 @@ export interface MetaAdsCampaignPack {
   implementation_checklist: string[];
 }
 
+function storedCarousel(project: any) {
+  return [project?.adsInputState?.generatedCarousel, project?.generatedCarousel, project?.offerData?.output?.carousel,
+    project?.marketingAngles?.output?.carousel, project?.copyDirection?.output?.carousel]
+    .find(value => Array.isArray(value) && value.length > 0);
+}
+
+export function carouselReviewFingerprint(project: any) {
+  return contextFingerprint({ offer: readOffer(project), carousel: storedCarousel(project) });
+}
+
+export function outdatedCarouselReason(project: any) {
+  if (!storedCarousel(project)) return "";
+  const registry = project?.outputRegistry?.outputs ?? project?.outputRegistry;
+  const reviewed = registry?.carouselOfferReview?.metadata?.fingerprint;
+  if (registry?.carouselOfferReview?.status !== "outdated" && reviewed === carouselReviewFingerprint(project)) return "";
+  if (reviewed || registry?.carouselOfferReview?.status === "outdated" ||
+      registry?.adsInputState?.status === "outdated" || registry?.adsContentData?.status === "outdated") {
+    return "Carousel perlu ditinjau kembali karena Offer atau konteks kampanye telah berubah. Perbarui atau validasi ulang sebelum ekspor final.";
+  }
+  return "";
+}
+
+export function carouselOfferReview(project: any) {
+  return { ...(project.outputRegistry?.outputs ?? project.outputRegistry), carouselOfferReview: {
+    label: "Validasi carousel", status: "manual_edited", sourceDependencies: ["offerData"],
+    metadata: { fingerprint: carouselReviewFingerprint(project) },
+  } };
+}
+
 export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
   const bi = mergeWorkflowResult(project || {});
   const brand = readApprovedBrand(project);
@@ -146,15 +175,15 @@ export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
     : ["Existing Customers"];
 
   // 3. Product & Brand Identity context
-  const productName = project?.offerData?.selectedOption?.product_name || project?.initialProductData?.productName || project?.name || "Produk Digital";
+  const approvedOffer = readOffer(project);
+  const productName = approvedOffer?.title || project?.initialProductData?.productName || project?.name || "Produk Digital";
   const campaignName = `Meta Ads - ${productName}`;
   const dailyBudget = Number(project?.adsInputState?.dailyBudget) || Number(project?.adsRecommendationsState?.budget?.daily_budget_idr) || 100000;
   const nicheName = project?.nicheData?.selectedOption?.name || bi.brandIdentity.niche || project?.sharedBusinessContext?.niche || "Digital Product";
   const targetAudience = project?.audienceData?.selectedOption?.persona_name || bi.audience.primaryAudience || project?.sharedBusinessContext?.targetAudience || "Target Customer";
   const painPoint = bi.audience.painPoints[0] || bi.audience.frustrations[0] || project?.initialProductData?.audiencePainPoint || project?.sharedBusinessContext?.primaryPainPoint || "kesulitan hasil stagnan";
   const usp = project?.positioningData?.selectedOption?.USP || bi.brandIdentity.usp || project?.sharedBusinessContext?.uniqueSellingProposition || "Solusi praktis dan cepat";
-  const priceOffer = project?.offerData?.selectedOption?.pricing_strategy || project?.offerData?.selectedOffer?.pricing_strategy ||
-    project?.offerData?.output?.price || project?.offerData?.input?.price || project?.initialProductData?.price || "";
+  const priceOffer = approvedOffer?.priceText || "";
 
   // 4. Copy Assets & Hooks (prioritize workflow data)
   const selectedCopy = project?.copyDirection?.selectedOption;
@@ -228,7 +257,7 @@ export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
       ];
 
   // 6. Carousel Ads (grounded in project state)
-  const rawCarousel = project?.adsInputState?.generatedCarousel || project?.generatedCarousel || project?.offerData?.output?.carousel || project?.marketingAngles?.output?.carousel || project?.copyDirection?.output?.carousel;
+  const rawCarousel = storedCarousel(project);
   const carousel_ads = Array.isArray(rawCarousel) && rawCarousel.length > 0
     ? rawCarousel.map((c: any, idx: number) => ({
         id: c.id || `carousel_${idx + 1}`,
@@ -376,7 +405,9 @@ export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
   };
 }
 
-export function downloadMetaAdsCampaignPack(project: any, fileName?: string): void {
+export function downloadMetaAdsCampaignPack(project: any, fileName?: string): string | undefined {
+  const blocked = outdatedCarouselReason(project);
+  if (blocked) return blocked;
   const pack = buildMetaAdsCampaignPack(project);
   const jsonStr = JSON.stringify(pack, null, 2);
   const blob = new Blob([jsonStr], { type: "application/json" });

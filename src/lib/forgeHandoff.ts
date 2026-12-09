@@ -1,4 +1,4 @@
-import { readApprovedBrand } from "./workflowData.ts";
+import { readApprovedBrand, readOffer } from "./workflowData.ts";
 const ACS = "com.alco.creative.system";
 const APF = "ai.alco.productforge";
 export const handoffLimit = 10 * 1024 * 1024;
@@ -21,8 +21,9 @@ function at(value: unknown, path: string): unknown {
     ? record(current)[key] : Array.isArray(current) && /^\d+$/.test(key) ? current[Number(key)] : undefined, value);
 }
 
-function strategy(project: unknown) {
+function strategy(project: unknown, mode: "approved" | "express" = "approved") {
   const approvedBrand = readApprovedBrand(project);
+  const canonical = readOffer(project, mode);
   const express = !!at(project, "initialProductData.productTopic") &&
     (at(project, "offerData.expressDraft") === true || typeof at(project, "offerData.output") === "object");
   const provenance: Record<string, { sourcePath: string; status: "source" | "unverified" }> = {};
@@ -40,23 +41,30 @@ function strategy(project: unknown) {
   }
   const s = (field: string, ...paths: string[]) => pick(field, paths) as string;
   const a = (field: string, ...paths: string[]) => pick(field, paths, true) as string[];
-  const selected = (field: string) => ["offerData.selectedOption." + field, "offerData.selectedOffer." + field];
-  const old = (field: string) => "brandIntelligence.offers.0." + field;
+  const selection = canonical?.selection;
+  const format = canonical?.format.trim().toLowerCase() || "";
+  const productType = ({ "ebook pdf": "ebook", "e-book": "ebook" } as Record<string, string>)[format] ?? format;
   const offer = {
-    title: s("offer.title", ...selected("product_name"), "initialProductData.productName", old("product_name")),
-    mainOffer: s("offer.mainOffer", ...selected("main_offer"), ...selected("name"), "offerData.output.offerName", "offerData.input.offerName", old("main_offer")),
-    promise: s("offer.promise", ...selected("promise"), "initialProductData.mainBenefit", old("promise")),
-    mechanism: s("offer.mechanism", ...selected("mechanism_or_solution")),
-    priceText: s("offer.priceText", ...selected("pricing_strategy"), ...selected("price"), "offerData.output.price", "offerData.input.price", "initialProductData.price", old("pricing_strategy")),
-    bonuses: a("offer.bonuses", ...selected("bonuses")),
-    upsell: s("offer.upsell", ...selected("upsell")),
-    guarantee: s("offer.guarantee", "offerData.selectedOption.guarantees.0.title", "offerData.selectedOffer.guarantees.0.title"),
-    constraints: a("offer.constraints", ...selected("constraints")),
-    productType: s("offer.productType", ...selected("product_type"), "initialProductData.productType", "initialProductData.productFormat"),
+    title: canonical?.title ?? "",
+    mainOffer: canonical?.mainOffer ?? "",
+    promise: canonical?.promise ?? "",
+    mechanism: text(selection?.mechanism_or_solution),
+    priceText: canonical?.priceText ?? "",
+    bonuses: canonical?.sellingBonuses.map((bonus: any) => bonus.name.trim()) ?? [],
+    upsell: text(selection?.upsell) ||
+      (canonical?.structureType === "upsell" && canonical.upsells.length === 1 ? text(canonical.upsells[0].name) : ""),
+    guarantee: text(canonical?.sellingGuarantees[0]?.title),
+    constraints: list(selection?.constraints),
+    productType: productTypes.has(productType) ? productType : "",
   };
-  if (!productTypes.has(offer.productType)) {
-    offer.productType = "";
-    delete provenance["offer.productType"];
+  const offerSource = mode === "express" ? "offerData.draft" : "offerData";
+  for (const key of ["title", "mainOffer", "promise", "priceText", "bonuses", "guarantee", "productType"] as const) {
+    if (!offer[key].length) continue;
+    const initialField = key === "title" && !text(selection?.product_name) ? "productName"
+      : key === "productType" && !text(selection?.product_type)
+        ? (text(at(project, "initialProductData.productType")) ? "productType" : "productFormat") : "";
+    provenance["offer." + key] = { sourcePath: initialField ? "initialProductData." + initialField : offerSource,
+      status: mode === "express" && at(project, "offerData.output") ? "unverified" : "source" };
   }
   return {
     sourceProject: { id: text(at(project, "id")), name: text(at(project, "name")) },
@@ -75,15 +83,15 @@ function strategy(project: unknown) {
     positioning: s("positioning", "positioningData.selectedOption.positioning_statement", "positioningData.selectedOption.positioning", "brandIntelligence.brandIdentity.positioning"),
     toneOfVoice: s("toneOfVoice", "copyDirection.selectedOption.tone", "brandIntelligence.messaging.toneOfVoice.tone"),
     offer, provenance,
-    benefits: a("context.benefits", ...selected("benefits")),
+    benefits: canonical?.mainOffers.map((item: any) => text(item.description)).filter(Boolean) ?? [],
   };
 }
 
 const present = (object: Record<string, string | string[]>) =>
   Object.fromEntries(Object.entries(object).filter(([, value]) => value.length > 0));
 
-export function getForgeReadiness(project: unknown) {
-  const result = strategy(project);
+export function getForgeReadiness(project: unknown, mode: "approved" | "express" = "approved") {
+  const result = strategy(project, mode);
   const { sourceProject, brand, audience, offer, benefits } = result;
   const required = {
     "sourceProject.id": sourceProject.id, "sourceProject.name": sourceProject.name,
@@ -99,8 +107,8 @@ export function getForgeReadiness(project: unknown) {
   return { eligible, completed, missing, ready: eligible && !completed && missing.length === 0, result };
 }
 
-export async function exportOfferHandoff(project: unknown) {
-  const { eligible, completed, missing, result } = getForgeReadiness(project);
+export async function exportOfferHandoff(project: unknown, mode: "approved" | "express" = "approved") {
+  const { eligible, completed, missing, result } = getForgeReadiness(project, mode);
   if (!eligible) throw new Error("Produksi APF hanya untuk proyek yang belum memiliki produk.");
   if (completed) throw new Error("Produk proyek ini sudah dikonfirmasi selesai.");
   if (missing.length) throw new Error("Lengkapi data produksi: " + missing.join(", "));

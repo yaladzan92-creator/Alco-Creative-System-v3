@@ -1,4 +1,4 @@
-import { readApprovedBrand } from "@/lib/workflowData";
+import { readApprovedBrand, readOffer } from "@/lib/workflowData";
 import { doc, getDoc, updateDoc, db } from "@/lib/firebase";
 
 export interface BrandIntelligence {
@@ -240,12 +240,21 @@ export function mergeWorkflowResult(project: any): BrandIntelligence {
 
   // 6. STEP 6: Offer Creation -> Map to Offers list
   if (project?.offerData) {
-    const selectedOffer = project.offerData.selectedOption;
+    const offer = readOffer(project);
+    const selectedOffer = offer?.selection;
     if (selectedOffer) {
-      const active = { ...selectedOffer, workflowActive: true };
+      const active = {
+        ...selectedOffer, workflowActive: true, product_name: offer.title, main_offer: offer.mainOffer,
+        ...(offer.priceText ? { pricing_strategy: offer.priceText } : {}),
+        ...(offer.format ? { product_type: offer.format } : {}),
+        mainOffers: offer.mainOffers, bonusItems: offer.sellingBonuses, guarantees: offer.sellingGuarantees,
+        tierPackages: offer.tierPackages, orderBump: offer.orderBump.name ? offer.orderBump : null, upsells: offer.upsells,
+      };
       bi.offers = [active, ...bi.offers.filter(offer => !offer?.workflowActive &&
         !((selectedOffer.id && offer?.id === selectedOffer.id) ||
           (selectedOffer.main_offer && offer?.main_offer === selectedOffer.main_offer)))];
+    } else {
+      bi.offers = bi.offers.filter(offer => !offer?.workflowActive);
     }
   }
 

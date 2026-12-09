@@ -1131,7 +1131,8 @@ export default function Dashboard() {
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     setActiveMenuProjectId(null);
-                                    downloadMetaAdsCampaignPack(project);
+                                    const blocked = downloadMetaAdsCampaignPack(project);
+                                    if (blocked) { toast.error(blocked); return; }
                                     toast.success("Campaign Pack (.JSON) berhasil diunduh untuk Meta Ads!");
                                   }}
                                   className="w-full px-3 py-2 text-xs font-semibold text-foreground hover:bg-secondary rounded-xl flex items-center gap-2.5 transition-colors cursor-pointer"

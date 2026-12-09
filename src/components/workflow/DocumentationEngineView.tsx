@@ -431,7 +431,8 @@ export default function DocumentationEngineView({ project }: DocumentationEngine
 
               <Button
                 onClick={() => {
-                  downloadMetaAdsCampaignPack(project);
+                  const blocked = downloadMetaAdsCampaignPack(project);
+                  if (blocked) { toast.error(blocked); return; }
                   toast.success("Export Khusus Meta Ads (.JSON) berhasil diunduh!");
                 }}
                 variant="outline"

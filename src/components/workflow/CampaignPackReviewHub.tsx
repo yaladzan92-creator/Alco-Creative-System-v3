@@ -37,7 +37,8 @@ import { toast } from "sonner";
 import { cn, safeCopyToClipboard, handleAIError } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
 import { generateAIContent, parseRequiredAIJSON } from "@/services/aiService";
-import { buildMetaAdsCampaignPack, downloadMetaAdsCampaignPack } from "@/lib/metaAdsCampaignPack";
+import { buildMetaAdsCampaignPack, carouselOfferReview, downloadMetaAdsCampaignPack, outdatedCarouselReason } from "@/lib/metaAdsCampaignPack";
+import { offerCampaignContext, readOffer } from "@/lib/workflowData";
 import { downloadEcosystemBlueprint, buildEcosystemBlueprint } from "@/lib/ecosystemBlueprint";
 import { buildRevisionPromptContext } from "@/utils/revisionPromptHelper";
 
@@ -59,6 +60,7 @@ export default function CampaignPackReviewHub({
   const [showRawDataModal, setShowRawDataModal] = React.useState<boolean>(false);
   const [showAdvancedExport, setShowAdvancedExport] = React.useState<boolean>(false);
   const [copiedSection, setCopiedSection] = React.useState<string | null>(null);
+  const carouselBlocked = outdatedCarouselReason(project);
 
   // Build current campaign pack object
   const campaignPack = React.useMemo(() => {
@@ -191,7 +193,7 @@ export default function CampaignPackReviewHub({
       painPoints: project?.painPoint?.output || project?.problemAnalysis?.output || project?.sharedBusinessContext?.painPoints,
       validation: project?.validation?.output || project?.marketValidation?.output,
       positioning: project?.positioning?.output || project?.brandPositioning?.output,
-      offer: project?.offer?.output || project?.offerStack?.output || project?.sharedBusinessContext?.offer,
+      offer: offerCampaignContext(project),
       angles: project?.marketingAngles?.output || project?.adsGeneratedAngles || campaignPack.image_ads,
       copywriting: project?.copyDirection?.output || campaignPack.copy_assets,
       selectedCharacter: project?.adsInputState?.ugcCharacterProfile || project?.adsInputState?.selectedCharacter || null,
@@ -388,12 +390,11 @@ ATURAN SINKRONISASI:
         const res = await generateAIContent(prompt, sys);
         const parsed = parseRequiredAIJSON(res.text, sectionName);
         if (!parsed?.slides) throw new Error("Format Carousel dari AI tidak lengkap.");
-        onSaveProject({
-          adsInputState: {
-            ...(project.adsInputState || {}),
-            generatedCarousel: [{ id: "car_1", title: "Carousel Sequence", slides: parsed.slides }]
-          }
-        });
+        const adsInputState = {
+          ...(project.adsInputState || {}),
+          generatedCarousel: [{ id: "car_1", title: "Carousel Sequence", slides: parsed.slides }],
+        };
+        onSaveProject({ adsInputState, outputRegistry: carouselOfferReview({ ...project, adsInputState }) });
         toast.success(`Carousel Slide Deck diperbarui!`);
       } else if (sectionKey === "landing") {
         const prompt = buildRegenerationContext(sectionKey, sectionName, "Perbarui blueprint landing page untuk traffic Meta Ads. Jangan mengganti produk, offer, persona, CTA, atau positioning. Fokus ke hero, subheadline, benefit, proof, dan CTA yang sesuai campaign memory.");
@@ -531,7 +532,7 @@ Visual Hook: ${campaignPack.creative_strategy.visual_hook}`;
 ### 1. RINGKASAN PRODUK & EKONOMI IKLAN
 - **Nama Produk**: ${project?.initialProductData?.productName || project?.name || campaignPack.campaign_name}
 - **Ceruk Pasar (Niche)**: ${project?.sharedBusinessContext?.niche || "Digital Product"}
-- **Harga Jual / Nilai**: ${project?.initialProductData?.price || campaignPack.targeting.interests[0] || "Penawaran Khusus"}
+- **Harga Jual / Nilai**: ${readOffer(project)?.priceText || "Belum disetujui"}
 - **Target Budget Harian**: Rp ${campaignPack.dailyBudget.toLocaleString("id-ID")} / hari (CBO / Daily)
 - **Objective Campaign**: ${campaignPack.campaign_objective} (Sales Conversion)
 
@@ -596,6 +597,7 @@ ${campaignPack.policy_flags.map(p => `- [!] ${p}`).join("\n")}
   };
 
   const handleDownloadReleaseDoc = () => {
+    if (carouselBlocked) { toast.error(carouselBlocked); return; }
     const md = generateReleaseDocMarkdown();
     const blob = new Blob([md], { type: "text/markdown" });
     const url = URL.createObjectURL(blob);
@@ -632,6 +634,14 @@ ${campaignPack.policy_flags.map(p => `- [!] ${p}`).join("\n")}
 
   return (
     <div className="space-y-8 text-left pb-16">
+      {carouselBlocked && <div className="space-y-2 rounded-lg border p-3">
+        <p role="alert">{carouselBlocked}</p>
+        <Button type="button" variant="outline" onClick={() => {
+          if (window.confirm("Konfirmasi bahwa carousel lama sudah diperiksa terhadap Offer dan konteks kampanye saat ini.")) {
+            onSaveProject({ outputRegistry: carouselOfferReview(project) });
+          }
+        }}>Validasi ulang carousel</Button>
+      </div>}
 
       {/* 🚀 TOP HERO BANNER: CAMPAIGN LAUNCH CONTROL CONSOLE & READINESS METER */}
       <div className="p-6 md:p-8 rounded-[2.5rem] bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white shadow-2xl relative overflow-hidden border border-slate-800">
@@ -807,7 +817,8 @@ ${campaignPack.policy_flags.map(p => `- [!] ${p}`).join("\n")}
                   <button
                     type="button"
                     onClick={() => {
-                      downloadMetaAdsCampaignPack(project);
+                      const blocked = downloadMetaAdsCampaignPack(project);
+                      if (blocked) { toast.error(blocked); return; }
                       toast.success("Export Khusus Meta Ads (.JSON) berhasil diunduh!");
                       setShowAdvancedExport(false);
                     }}
@@ -971,7 +982,7 @@ ${campaignPack.policy_flags.map(p => `- [!] ${p}`).join("\n")}
         </div>
         <div className="flex items-center gap-2 shrink-0 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-3 py-1.5 rounded-full border border-emerald-500/20">
           <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-          <span>Status: Siap di-Export</span>
+          <span>{carouselBlocked ? "Carousel perlu ditinjau" : "Status: Siap di-Export"}</span>
         </div>
       </div>
 
@@ -1517,7 +1528,7 @@ ${campaignPack.policy_flags.map(p => `- [!] ${p}`).join("\n")}
                     <Download className="w-3.5 h-3.5 mr-1" /> Download (.md)
                   </Button>
                   <Button
-                    onClick={() => handleCopyText(generateReleaseDocMarkdown(), "Dokumentasi Release Pack")}
+                    onClick={() => carouselBlocked ? toast.error(carouselBlocked) : handleCopyText(generateReleaseDocMarkdown(), "Dokumentasi Release Pack")}
                     size="sm"
                     variant="outline"
                     className="h-8 text-[10px] font-bold uppercase rounded-xl"

@@ -1,4 +1,4 @@
-import { readOfferDraft, rupiahAmount } from "@/lib/workflowData";
+import { readOffer, readOfferDraft, rupiahAmount } from "@/lib/workflowData";
 import React from "react";
 import { 
   Gift, 
@@ -55,7 +55,10 @@ import LiveOfferPreview from "./offer/LiveOfferPreview";
 export default function OfferStep({ project, onSave }: any) {
   const [loading, setLoading] = React.useState(false);
   const [extraContext, setExtraContext] = React.useState("");
-  const source = React.useMemo(() => readOfferDraft(project), [project?.id, project?.offerData, project?.initialProductData]);
+  const source = React.useMemo(() => {
+    const offer = readOffer(project, "editor")!;
+    return { ...offer, pricing: { ...offer.pricing, finalPrice: offer.structureType === "tiered" ? offer.pricing.finalPrice : offer.finalPrice ?? 0 } };
+  }, [project?.id, project?.offerData, project?.initialProductData]);
   const [structureType, setStructureType] = React.useState<OfferStructureType>(source.structureType);
   const [mainOffers, setMainOffers] = React.useState<MainOfferItem[]>(source.mainOffers);
   const [bonuses, setBonuses] = React.useState<BonusItem[]>(source.bonuses);
@@ -236,7 +239,9 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
       if (Array.isArray(recommendation.tierPackages)) setTierPackages(draft.tierPackages.map((item: any, index: number) => ({
         id: item.id || "ai-tier-" + index, name: item.name || "", tagline: item.tagline || "",
         isRecommended: !!item.isRecommended, features: Array.isArray(item.features) ? item.features : [],
-        bonuses: Array.isArray(item.bonuses) ? item.bonuses : [],
+        bonuses: Array.isArray(item.bonuses) ? item.bonuses.map((bonus: BonusItem) => ({
+          ...bonus, id: bonus.id || crypto.randomUUID(),
+        })) : [],
         guarantee: item.guarantee || { id: "", title: "", duration: "", description: "" },
         totalValue: rupiahAmount(item.totalValue) ?? 0, normalPrice: rupiahAmount(item.normalPrice) ?? 0,
         discountType: item.discountType === "fixed" ? "fixed" : "percentage",
@@ -275,7 +280,8 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
     const priceText = price > 0
       ? (rupiahAmount(original) === price ? original : "Rp " + formatRp(price))
       : original;
-    const draft = { structureType, mainOffers, bonuses, guarantees, pricing, tierPackages, orderBump, upsells, priceText };
+    const draft = { structureType, mainOffers, bonuses, guarantees, pricing, tierPackages, orderBump, upsells, priceText,
+      productName: source.title, productFormat: source.format };
     setSaving(true);
     try {
       if (!approve) {
@@ -284,10 +290,11 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
       }
       const sellingBonuses = activeTier ? activeTier.bonuses.filter(b => b.name?.trim()) : namedBonuses;
       const sellingGuarantees = activeTier ? (activeTier.guarantee?.title?.trim() ? [activeTier.guarantee] : []) : namedGuarantees;
-      const productName = project?.initialProductData?.productName || namedMain[0]?.name || name;
+      const productName = source.title || namedMain[0]?.name || name;
       await onSave?.({ ...draft, draft: null, mainOffers: namedMain, bonuses: namedBonuses, guarantees: namedGuarantees,
         orderBump: orderBump.name?.trim() ? orderBump : null, upsells: upsells.filter(item => item.name?.trim()),
-        selectedOption: { structureType, product_name: productName, main_offer: name, price, pricing: price,
+        selectedOption: { structureType, product_name: productName, ...(source.format ? { product_type: source.format } : {}),
+          main_offer: name, price, pricing: price,
           price_point: priceText, pricing_strategy: priceText, bonuses: sellingBonuses.map(b => b.name),
           ...(sellingGuarantees.length ? { guarantee: sellingGuarantees[0].title } : {}), guarantees: sellingGuarantees,
           urgency: pricing.urgencyNote, cta: activeTier?.ctaText || pricing.ctaText,

@@ -1,4 +1,5 @@
 import { ForgeProductionAction } from "./ForgeProductionAction";
+import { offerCampaignContext } from "@/lib/workflowData";
 import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React from "react";
 import { 
@@ -48,7 +49,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import UGCCharacterFlow from "./UGCCharacterFlow";
 import LandingBuilder from "./LandingBuilder";
 import CampaignPackReviewHub from "./CampaignPackReviewHub";
-import { downloadMetaAdsCampaignPack } from "@/lib/metaAdsCampaignPack";
+import { carouselOfferReview, carouselReviewFingerprint } from "@/lib/metaAdsCampaignPack";
 import { downloadEcosystemBlueprint } from "@/lib/ecosystemBlueprint";
 import { buildRevisionPromptContext } from "@/utils/revisionPromptHelper";
 
@@ -162,6 +163,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
     }
   });
   const [generatedCarousel, setGeneratedCarousel] = React.useState<any[]>([]);
+  const generatedCarouselReview = React.useRef("");
   const [carouselLoading, setCarouselLoading] = React.useState<boolean>(false);
   const [selectedCarouselOption, setSelectedCarouselOption] = React.useState<string>("A");
 
@@ -432,7 +434,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
     const painStr = getStepValue(project?.painPointData);
     const validationStr = getStepValue(project?.validationData);
     const positioningStr = getStepValue(project?.positioningData);
-    const offerStr = getStepValue(project?.offerData);
+    const offerStr = JSON.stringify(offerCampaignContext(project));
     const angleStr = getStepValue(project?.marketingAngles);
     const copyStr = getStepValue(project?.copyDirection);
     
@@ -756,6 +758,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
 
   // Save current input state and generated results manually to project
   const saveStateToProject = (extraUpdates: any = {}) => {
+    const { adsInputState: inputUpdates, ...otherUpdates } = extraUpdates;
     const dataToSave = {
       adsInputState: {
         platform,
@@ -797,13 +800,16 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
         ugcProductCoverImage,
         selectedCharacterId,
         characterLibrary,
-        ugcOutput
+        ugcOutput,
+        ...inputUpdates,
       },
       adsRecommendationsState: recommendations,
       adsGeneratedAngles: generatedAngles,
-      ...extraUpdates
+      ...otherUpdates
     };
-    onSaveProject(dataToSave);
+    const next = { ...project, ...dataToSave };
+    onSaveProject(generatedCarouselReview.current === carouselReviewFingerprint(next)
+      ? { ...dataToSave, outputRegistry: carouselOfferReview(next) } : dataToSave);
   };
 
   const handleManualSaveTrigger = () => {
@@ -1274,6 +1280,8 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
 
       setGeneratedCarousel(parsed.options);
       setSelectedCarouselOption("A");
+      const adsInputState = { ...project.adsInputState, generatedCarousel: parsed.options, selectedCarouselOption: "A" };
+      generatedCarouselReview.current = carouselReviewFingerprint({ ...project, adsInputState });
       setActiveSubTab("output");
       toast.success("Carousel Slides Berhasil Dihasilkan!");
       // scroll to top of content

@@ -1,3 +1,4 @@
+import { offerCampaignContext } from "@/lib/workflowData";
 import React from "react";
 import { FileText, Brain, CheckCircle2, Type, Layout, Sparkles, Palette } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -120,7 +121,7 @@ export default function CopyStep({ project, onSave, onSaveProject }: any) {
           Audience: ${JSON.stringify(project.audienceData?.selectedOption || {})}.
           Problem: ${JSON.stringify(project.painPointData?.selectedOption || {})}.
           Positioning: ${JSON.stringify(project.positioningData?.selectedOption || {})}.
-          Offer: ${JSON.stringify(project.offerData?.selectedOption || {})}.
+          Offer: ${JSON.stringify(offerCampaignContext(project))}.
           Angles: ${JSON.stringify(project.marketingAngles?.selectedOption || {})}.
           Additional Context: ${extraContext}
           PROJECT HISTORY: ${JSON.stringify(project)}
