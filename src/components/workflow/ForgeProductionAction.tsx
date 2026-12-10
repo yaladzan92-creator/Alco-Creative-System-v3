@@ -3,8 +3,8 @@ import { exportOfferHandoff, getForgeReadiness } from "@/lib/forgeHandoff";
 import { toast } from "sonner";
 import { ProductionPlanAction } from "./ProductionPlanAction";
 
-export async function downloadForgeOffer(project: unknown, mode: "approved" | "express" = "approved") {
-  const raw = await exportOfferHandoff(project, mode);
+async function downloadLegacyForgeOffer(project: unknown) {
+  const raw = await exportOfferHandoff(project);
   const href = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
   const anchor = document.createElement("a");
   anchor.href = href;
@@ -29,11 +29,20 @@ export function ForgeProductionAction({ project, onExport, disabled, mode = "app
 }) {
   const { eligible, completed, missing, ready } = getForgeReadiness(project, mode);
   if (!eligible) return null;
-  const plan = mode === "approved" && <ProductionPlanAction project={project} />;
-  if (completed) return plan;
+  if (completed) return mode === "approved" ? <ProductionPlanAction project={project} /> : null;
   if (!ready) return <p className="text-xs text-muted-foreground">Data produksi yang diperlukan: {missing.map(field => labels[field]).join(", ")}.</p>;
-  return <>{plan}<Button type="button" variant="outline" disabled={disabled} onClick={async () => {
-    try { await (onExport ? onExport() : downloadForgeOffer(project, mode)); }
+  if (mode === "express") return <Button type="button" disabled={disabled} onClick={async () => {
+    try { await onExport?.(); }
     catch (error) { toast.error(error instanceof Error ? error.message : "Offer tidak dapat diekspor."); }
-  }}>Buat Produk di APF</Button></>;
+  }}>Ekspor Production Plan</Button>;
+  return <div className="space-y-2">
+    <ProductionPlanAction project={project} />
+    <details className="text-xs text-muted-foreground">
+      <summary className="cursor-pointer">Kompatibilitas APF lama</summary>
+      <Button type="button" variant="ghost" size="sm" onClick={async () => {
+        try { await downloadLegacyForgeOffer(project); }
+        catch (error) { toast.error(error instanceof Error ? error.message : "Offer legacy tidak dapat diekspor."); }
+      }}>Unduh Offer V1.0 (legacy)</Button>
+    </details>
+  </div>;
 }

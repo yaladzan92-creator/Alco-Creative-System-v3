@@ -8,6 +8,29 @@ import { prepareProductionPlan, productionPlanSource, type TierReviews } from "@
 import { canonical, invariant, isUuid } from "@/lib/productionWire";
 import { toast } from "sonner";
 
+export async function downloadProductionPlan(current: any, choices: TierReviews, mode: "approved" | "express" = "approved") {
+  const candidate = { ...current, ecosystemProjectId: current.ecosystemProjectId ?? crypto.randomUUID() };
+  invariant(isUuid(candidate.ecosystemProjectId), "Identitas ekosistem proyek tidak valid.");
+  const checkpoint = (value: any) => canonical([
+    value.ecosystemProjectId, value.productionPlan, productionPlanSource(value, mode), getForgeReadiness(value, mode).result,
+  ]);
+  const expected = checkpoint(current);
+  const next = await prepareProductionPlan(candidate, choices, mode);
+  const saved = await saveWorkflowProject(current.id, latest => {
+    invariant(checkpoint(latest) === expected, "Offer telah berubah. Buka kembali review Production Plan.");
+    return { ...latest, ecosystemProjectId: candidate.ecosystemProjectId, productionPlan: next.metadata };
+  });
+  invariant(canonical(saved.productionPlan) === canonical(next.metadata) &&
+    saved.ecosystemProjectId === candidate.ecosystemProjectId, "Production Plan belum terverifikasi pada penyimpanan.");
+  const url = URL.createObjectURL(new Blob([next.raw], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "alco-production-plan.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return saved;
+}
+
 export function ProductionPlanAction({ project }: { project: any }) {
   const [review, setReview] = React.useState<{ project: any; choices: TierReviews } | null>(null);
   const busy = React.useRef(false);
@@ -23,25 +46,7 @@ export function ProductionPlanAction({ project }: { project: any }) {
     finally { busy.current = false; }
   };
   const exportPlan = async (current: any, choices: TierReviews) => {
-    const candidate = { ...current, ecosystemProjectId: current.ecosystemProjectId ?? crypto.randomUUID() };
-    invariant(isUuid(candidate.ecosystemProjectId), "Identitas ekosistem proyek tidak valid.");
-    const checkpoint = (value: any) => canonical([
-      value.ecosystemProjectId, value.productionPlan, productionPlanSource(value), getForgeReadiness(value).result,
-    ]);
-    const expected = checkpoint(current);
-    const next = await prepareProductionPlan(candidate, choices);
-    const saved = await saveWorkflowProject(id, latest => {
-      invariant(checkpoint(latest) === expected, "Offer telah berubah. Buka kembali review Production Plan.");
-      return { ...latest, ecosystemProjectId: candidate.ecosystemProjectId, productionPlan: next.metadata };
-    });
-    invariant(canonical(saved.productionPlan) === canonical(next.metadata) &&
-      saved.ecosystemProjectId === candidate.ecosystemProjectId, "Production Plan belum terverifikasi pada penyimpanan.");
-    const url = URL.createObjectURL(new Blob([next.raw], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "alco-production-plan.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    await downloadProductionPlan(current, choices);
     setReview(null);
   };
   const openPlan = (forceReview: boolean) => void run(async () => {
@@ -55,7 +60,7 @@ export function ProductionPlanAction({ project }: { project: any }) {
       } else await exportPlan(current, choices);
   });
   return <>
-    <Button type="button" variant="outline" onClick={() => openPlan(false)}>Ekspor Production Plan</Button>
+    <Button type="button" onClick={() => openPlan(false)}>Ekspor Production Plan</Button>
     {approved.structureType === "tiered" && <Button type="button" variant="ghost" onClick={() => openPlan(true)}>Tinjau pemetaan</Button>}
     <Dialog open={!!review} onOpenChange={open => { if (!open && !busy.current) setReview(null); }}>
       <DialogContent className="max-h-[85vh] overflow-auto">

@@ -321,7 +321,7 @@ export default function SummaryStep({ project, onSave, onNext }: SummaryStepProp
                     Download ALCO Ecosystem Blueprint
                   </h3>
                   <p className="text-xs text-slate-300 font-medium leading-relaxed">
-                    Gunakan file ini untuk ALCO Content Engine dan ALCO Product Forge.
+                    Gunakan Blueprint ini untuk ALCO Content Engine.
                   </p>
                 </div>
 

@@ -1888,7 +1888,7 @@ Important rules:
                 }}
                 variant="outline"
                 size="sm"
-                title="Gunakan file ini untuk Content Engine dan Product Forge"
+                title="Unduh Blueprint untuk Content Engine"
                 className="border-emerald-500/30 hover:border-emerald-500 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 font-extrabold uppercase tracking-wider text-[10.5px] h-8.5 px-3.5 rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm"
               >
                 <Download className="w-3 h-3 text-emerald-400" />

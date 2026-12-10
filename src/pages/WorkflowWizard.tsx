@@ -1,5 +1,5 @@
 import { WorkflowCandidateEditor } from "@/components/workflow/WorkflowCandidateEditor";
-import { downloadForgeOffer } from "@/components/workflow/ForgeProductionAction";
+import { downloadProductionPlan } from "@/components/workflow/ProductionPlanAction";
 import { getForgeReadiness } from "@/lib/forgeHandoff";
 import { approvedWorkflowValue, mergeWorkflowStep, readOffer } from "@/lib/workflowData";
 import React from "react";
@@ -261,7 +261,9 @@ export default function WorkflowWizard() {
         }
         setProject(saved);
         setActiveProject(saved);
-        await downloadForgeOffer(saved, "express");
+        const savedPlan = await downloadProductionPlan(saved, saved.productionPlan?.reviews ?? {}, "express");
+        setProject(savedPlan);
+        setActiveProject(savedPlan);
         return;
       }
       const updatedProj = { ...project, ...updates };

@@ -5,6 +5,8 @@ const { prepareProductionPlan, productionPlanSource } = require('../src/lib/prod
 const { readPlan, validatePlan } = require('../src/lib/productionWire.ts');
 const { readReport, wrap } = require('../src/lib/productionWire.ts');
 const { acceptProductionReport, reportFingerprint, reportIsCurrent, hasProductionReceipt, productionAdsOfferContext } = require('../src/lib/productionReport.ts');
+const { exportOfferHandoff } = require('../src/lib/forgeHandoff.ts');
+const { createExpressWorkflow } = require('../src/lib/workflowData.ts');
 
 const source = {
   id: 'acs-local', name: 'Fixture', productStatus: 'no_product', ecosystemProjectId: '12345678-1234-4234-8234-123456789abc',
@@ -232,3 +234,55 @@ test('A.4 shared bonus counts once and readiness is scoped to selected tier; opt
     const report = await readReport((await prepareReport(workspace, [], [pkg.packageId])).raw);
     assert.equal(report.envelope.payload.results.filter(i => i.status === 'pending').length, 2);
   });
+
+test('A.5 routes V1 and V1.1 through one importer while keeping strict version and schema checks',
+  { skip: !process.env.ALCO_APF_FIXTURE }, async () => {
+    const path = require('node:path');
+    const apf = leaf => require(path.join(process.env.ALCO_APF_FIXTURE, leaf));
+    const { readImportJson } = apf('src/lib/jsonImport.ts');
+    const { acceptPlan } = apf('src/lib/productionWorkspace.ts');
+    const offer = structuredClone(tiered);
+    offer.offerData.tierPackages[1].bonuses.push({ id: 'bonus-c', name: 'Template Pro', description: 'Template aktual', value: 22000 });
+    const legacy = await exportOfferHandoff(offer);
+    assert.equal((await readImportJson(legacy)).kind, 'offer');
+    const model = productionPlanSource(offer);
+    const [starter, pro] = model.packages;
+    const prepared = await prepareProductionPlan(offer, {
+      [starter.key]: { signature: starter.signature, main: [model.main[0].key], share: {} },
+      [pro.key]: { signature: pro.signature, main: model.main.map(item => item.key), share: {
+        [pro.bonuses[0].key]: starter.bonuses[0].key,
+      } },
+    });
+    const routed = await readImportJson(prepared.raw);
+    assert.equal(routed.kind, 'plan');
+    const { items, packages } = routed.preview.envelope.payload;
+    assert.equal(items.filter(item => item.title === 'Checklist').length, 1);
+    assert.equal(packages[0].placements.find(item => item.role === 'bonus').itemId,
+      packages[1].placements.find(item => item.role === 'bonus').itemId);
+    const accepted = acceptPlan(routed.preview, [], [], Object.fromEntries(items.map(item =>
+      [item.itemId, { fulfillment: 'external', externalNote: 'Diverifikasi.' }])));
+    assert.deepEqual(accepted.brandIntelligence.offer_blueprint.bonuses, ['Checklist', 'Template Pro']);
+    assert.equal((await readImportJson('{"brand_name":"Fixture BI"}')).kind, 'local');
+    await assert.rejects(readImportJson('{oops'), /Sintaks JSON/);
+    await assert.rejects(readImportJson('{"envelope":null}'), /objek envelope/);
+    await assert.rejects(readImportJson(JSON.stringify({ envelope: { type: 'alco.forge-to-creative' } })), /ditujukan untuk ACS/);
+    await assert.rejects(readImportJson(JSON.stringify({ envelope: { ...prepared.envelope, version: '2.0.0' } })), /Versi handoff tidak didukung/);
+    await assert.rejects(readImportJson(JSON.stringify({ envelope: prepared.envelope, checksum: '0'.repeat(64) })), /Checksum/);
+    const invalid = await wrap({ ...prepared.envelope, payload: { ...prepared.envelope.payload, items: [] } });
+    await assert.rejects(readImportJson(invalid), /Schema|item/i);
+  });
+
+test('A.5 confirmed Express exports all generated bonuses with persistent plan item IDs', async () => {
+  const express = createExpressWorkflow({
+    title: 'Toolkit', topic: 'Edukasi', format: 'ebook', targetMarket: 'Guru', audiencePainPoint: 'Waktu',
+    mainPromise: 'Lebih siap', priceRange: 'Rp 79000',
+  }, { bonuses: ['Daftar cek', { name: 'Contoh', description: 'Lampiran', value: 10000 }] }, '');
+  const project = { ...source, ...express,
+    initialProductData: { ...express.initialProductData, brandName: 'Brand', audiencePainPoint: 'Waktu' } };
+  const first = await prepareProductionPlan(project, {}, 'express');
+  const plan = first.envelope.payload;
+  assert.equal(plan.offerMode, 'express_confirmed');
+  assert.deepEqual(plan.items.map(item => item.title), ['Toolkit', 'Daftar cek', 'Contoh']);
+  assert.equal(new Set(plan.offerDetails.bonuses.map(item => item.id)).size, 2);
+  assert.equal((await prepareProductionPlan({ ...project, productionPlan: first.metadata }, {}, 'express')).raw, first.raw);
+});

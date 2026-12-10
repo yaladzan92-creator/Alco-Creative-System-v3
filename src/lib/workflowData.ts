@@ -145,6 +145,14 @@ export function createExpressWorkflow(idea: any, generated: any, preferredPrice:
     productTopic: niche, targetMarket: audience, mainBenefit: benefit, price, productIdeaReasoning: text(idea.reasoning) };
   const offerDraft = readOfferDraft({ initialProductData, offerData: { priceText: price,
     selectedOption: { main_offer: productName, description: benefit, bonuses, guarantee, cta: ctas[0] } } });
+  const bonusIds = new Set<string>();
+  offerDraft.bonuses = offerDraft.bonuses.map((bonus: any) => {
+    const suppliedId = text(bonus.id);
+    const id = suppliedId && !/^(?:bonus-\d{1,3}|ai-bonus-\d+|legacy-tier-\d+-bonus-\d+)$/.test(suppliedId) &&
+      !bonusIds.has(suppliedId) ? suppliedId : crypto.randomUUID();
+    bonusIds.add(id);
+    return { ...bonus, id };
+  });
   return {
     initialSetupCompleted: true, productStatus: "no_product" as const, initialProductData,
     nicheData: candidate("express-niche", { name: niche, summary: benefit }, { interest: niche, niche }),

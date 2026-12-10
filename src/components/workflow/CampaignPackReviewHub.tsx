@@ -1,5 +1,4 @@
 import { readApprovedBrand } from "@/lib/workflowData";
-import { ForgeProductionAction } from "./ForgeProductionAction";
 import React from "react";
 import { 
   Sparkles, 
@@ -744,8 +743,6 @@ ${campaignPack.policy_flags.map(p => `- [!] ${p}`).join("\n")}
                 <ArrowRight className="w-3.5 h-3.5 text-indigo-200 ml-auto" />
               </Button>
             </div>
-
-            <ForgeProductionAction project={project} />
 
             {/* 3. TOMBOL KETIGA: DOWNLOAD BLUEPRINT ALCO */}
             <div className="p-4 rounded-2xl bg-gradient-to-br from-emerald-950/70 via-slate-900 to-emerald-900/40 border border-emerald-500/40 shadow-lg flex flex-col justify-between gap-3 text-left">
