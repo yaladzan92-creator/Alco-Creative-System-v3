@@ -150,3 +150,49 @@ test('A.4 actual APF export and ACS receiver gate packages, bind snapshot, and h
     const tampered = await readReport(await wrap({ ...revised.envelope, correlationId: crypto.randomUUID() }));
     assert.throws(() => acceptProductionReport(saved, tampered, hash, 'ok'), /correlation/);
   });
+
+test('A.4 shared bonus counts once and readiness is scoped to selected tier; optional funnel items do not block',
+  { skip: !process.env.ALCO_APF_FIXTURE }, async () => {
+    const path = require('node:path');
+    const apf = leaf => require(path.join(process.env.ALCO_APF_FIXTURE, leaf));
+    const work = apf('src/lib/productionWorkspace.ts');
+    const { prepareReport } = apf('src/lib/productionReport.ts');
+    const model = productionPlanSource(tiered);
+    const [starter, pro] = model.packages;
+    const plan = await prepareProductionPlan(tiered, {
+      [starter.key]: { signature: starter.signature, main: [model.main[0].key], share: {} },
+      [pro.key]: { signature: pro.signature, main: model.main.map(item => item.key), share: {
+        [pro.bonuses[0].key]: starter.bonuses[0].key,
+      } },
+    });
+    const choices = items => Object.fromEntries(items.map(item => [
+      item.itemId, { fulfillment: 'external', externalNote: 'Aset tersedia dan diperiksa.' },
+    ]));
+    const confirm = async (workspace, itemId) => {
+      const revision = workspace.productionWorkspace.active;
+      const item = workspace.productionWorkspace.revisions[revision].items[itemId];
+      const ready = await work.confirmResult(workspace, item, []);
+      return work.updateWorkItem(workspace, revision, itemId, () => ready);
+    };
+    const preview = await work.previewPlan(plan.raw);
+    const [first, second] = preview.envelope.payload.packages;
+    let workspace = work.acceptPlan(preview, [], [], choices(preview.envelope.payload.items));
+    workspace = await confirm(workspace, first.placements[0].itemId);
+    await assert.rejects(prepareReport(workspace, [], [first.packageId]), /belum siap/);
+    const shared = first.placements.find(p => p.role === 'bonus').itemId;
+    workspace = await confirm(workspace, shared);
+    const selected = await readReport((await prepareReport(workspace, [], [first.packageId])).raw);
+    assert.equal(selected.envelope.payload.results.filter(item => item.itemId === shared).length, 1);
+    assert.equal(selected.envelope.payload.results.filter(item => item.status === 'pending').length, 1);
+    await assert.rejects(prepareReport(workspace, [], [first.packageId, second.packageId]), /belum siap/);
+    const funnel = { ...source, offerData: { ...source.offerData, structureType: 'upsell',
+      orderBump: { id: 'bump-a', name: 'Bump', description: 'Tambahan', price: 12000 },
+      upsells: [{ id: 'up-a', name: 'Upsell', description: 'Tambahan', normalPrice: 20000, upsellPrice: 12000 }],
+    } };
+    const funnelPreview = await work.previewPlan((await prepareProductionPlan(funnel, {})).raw);
+    const [pkg] = funnelPreview.envelope.payload.packages;
+    workspace = work.acceptPlan(funnelPreview, [], [], choices(funnelPreview.envelope.payload.items));
+    for (const item of pkg.placements.filter(p => p.required)) workspace = await confirm(workspace, item.itemId);
+    const report = await readReport((await prepareReport(workspace, [], [pkg.packageId])).raw);
+    assert.equal(report.envelope.payload.results.filter(i => i.status === 'pending').length, 2);
+  });

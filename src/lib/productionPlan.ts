@@ -48,10 +48,12 @@ export function productionPlanSource(project: any, mode: "approved" | "express" 
       invariant(populated(tier.id) && populated(tier.name), "Lengkapi ID dan nama setiap tier.");
       const key = "tier:" + tier.id;
       const bonuses = named(tier.bonuses).map(row => sourceItem("bonus", row, key));
+      const priceText = populated(tier.priceText) ? tier.priceText
+        : tier.id === activeTier?.id && storedText && rupiahAmount(storedText) === tier.finalPrice ? storedText : undefined;
       return {
         key, title: tier.name, bonuses,
         signature: canonical({ main: main.map(i => i.key).sort(), features: tier.features, bonuses }),
-        priceText: tier.id === activeTier?.id && storedText && rupiahAmount(storedText) === tier.finalPrice ? storedText : undefined,
+        priceText,
       };
     }) : [{ key: "primary", title: offer.mainOffer, bonuses: standardBonuses, priceText: storedText, signature: "" }];
   invariant(packages.length > 0 && new Set(packages.map(pkg => pkg.key)).size === packages.length, "ID paket tidak unik.");

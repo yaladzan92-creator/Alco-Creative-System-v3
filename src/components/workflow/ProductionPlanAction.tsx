@@ -11,7 +11,8 @@ import { toast } from "sonner";
 export function ProductionPlanAction({ project }: { project: any }) {
   const [review, setReview] = React.useState<{ project: any; choices: TierReviews } | null>(null);
   const busy = React.useRef(false);
-  if (!project?.id || project.productStatus !== "no_product" || !readOffer(project)) return null;
+  const approved = readOffer(project);
+  if (!project?.id || project.productStatus !== "no_product" || !approved) return null;
   const id = project.id;
   const source = review ? productionPlanSource(review.project) : null;
   const run = async (action: () => Promise<void>) => {
@@ -43,17 +44,19 @@ export function ProductionPlanAction({ project }: { project: any }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     setReview(null);
   };
-  return <>
-    <Button type="button" variant="outline" onClick={() => void run(async () => {
+  const openPlan = (forceReview: boolean) => void run(async () => {
       const snapshot = await getDoc(doc(db, "projects", id));
       invariant(snapshot.exists(), "Proyek tidak ditemukan.");
       const current = { ...snapshot.data(), id };
       const model = productionPlanSource(current);
       const choices = current.productionPlan?.reviews ?? {};
-      if (model.tiered && model.packages.some(pkg => choices[pkg.key]?.signature !== pkg.signature)) {
+      if (model.tiered && (forceReview || model.packages.some(pkg => choices[pkg.key]?.signature !== pkg.signature))) {
         setReview({ project: current, choices });
       } else await exportPlan(current, choices);
-    })}>Ekspor Production Plan</Button>
+  });
+  return <>
+    <Button type="button" variant="outline" onClick={() => openPlan(false)}>Ekspor Production Plan</Button>
+    {approved.structureType === "tiered" && <Button type="button" variant="ghost" onClick={() => openPlan(true)}>Tinjau pemetaan</Button>}
     <Dialog open={!!review} onOpenChange={open => { if (!open && !busy.current) setReview(null); }}>
       <DialogContent className="max-h-[85vh] overflow-auto">
         <DialogTitle>Pemetaan item per tier</DialogTitle>
