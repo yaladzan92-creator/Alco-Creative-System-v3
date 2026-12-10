@@ -3,16 +3,34 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { db, doc, getDoc, saveWorkflowProject } from "@/lib/firebase";
 import { readOffer } from "@/lib/workflowData";
+import { Link } from "react-router-dom";
 import { getForgeReadiness } from "@/lib/forgeHandoff";
-import { prepareProductionPlan, productionPlanSource, type TierReviews } from "@/lib/productionPlan";
+import { OfferIdentityConflict, prepareProductionPlan, productionPlanSource, recoverProductionItemIds, type TierReviews } from "@/lib/productionPlan";
 import { canonical, invariant, isUuid } from "@/lib/productionWire";
 import { toast } from "sonner";
 
-export async function downloadProductionPlan(current: any, choices: TierReviews, mode: "approved" | "express" = "approved") {
+const identityCheckpoint = (project: any) => canonical([project.offerData, project.productionPlan]);
+
+async function persistRecoveredIds(current: any, mode: "approved" | "express") {
+  const recovered = recoverProductionItemIds(current, mode);
+  if (recovered === current) return current;
+  const expected = identityCheckpoint(current);
+  await saveWorkflowProject(current.id, latest => {
+    invariant(identityCheckpoint(latest) === expected, "Offer telah berubah. Ulangi pemeriksaan ID sebelum ekspor.");
+    return { ...latest, offerData: recovered.offerData, ...(recovered.productionPlan ? { productionPlan: recovered.productionPlan } : {}) };
+  });
+  const snapshot = await getDoc(doc(db, "projects", current.id));
+  invariant(snapshot.exists() && identityCheckpoint(snapshot.data()) === identityCheckpoint(recovered),
+    "ID item yang dipulihkan belum terverifikasi pada penyimpanan.");
+  return { ...snapshot.data(), id: current.id };
+}
+
+export async function downloadProductionPlan(project: any, choices: TierReviews, mode: "approved" | "express" = "approved") {
+  const current = await persistRecoveredIds(project, mode);
   const candidate = { ...current, ecosystemProjectId: current.ecosystemProjectId ?? crypto.randomUUID() };
   invariant(isUuid(candidate.ecosystemProjectId), "Identitas ekosistem proyek tidak valid.");
   const checkpoint = (value: any) => canonical([
-    value.ecosystemProjectId, value.productionPlan, productionPlanSource(value, mode), getForgeReadiness(value, mode).result,
+      value.ecosystemProjectId, value.offerData, value.productionPlan, getForgeReadiness(value, mode).result,
   ]);
   const expected = checkpoint(current);
   const next = await prepareProductionPlan(candidate, choices, mode);
@@ -33,6 +51,7 @@ export async function downloadProductionPlan(current: any, choices: TierReviews,
 
 export function ProductionPlanAction({ project }: { project: any }) {
   const [review, setReview] = React.useState<{ project: any; choices: TierReviews } | null>(null);
+  const [conflicts, setConflicts] = React.useState<string[]>([]);
   const busy = React.useRef(false);
   const approved = readOffer(project);
   if (!project?.id || project.productStatus !== "no_product" || !approved) return null;
@@ -41,8 +60,12 @@ export function ProductionPlanAction({ project }: { project: any }) {
   const run = async (action: () => Promise<void>) => {
     if (busy.current) return;
     busy.current = true;
+    setConflicts([]);
     try { await action(); }
-    catch (error) { toast.error(error instanceof Error ? error.message : "Production Plan gagal diekspor."); }
+    catch (error) {
+      if (error instanceof OfferIdentityConflict) setConflicts(error.items);
+      else toast.error(error instanceof Error ? error.message : "Production Plan gagal diekspor.");
+    }
     finally { busy.current = false; }
   };
   const exportPlan = async (current: any, choices: TierReviews) => {
@@ -52,7 +75,7 @@ export function ProductionPlanAction({ project }: { project: any }) {
   const openPlan = (forceReview: boolean) => void run(async () => {
       const snapshot = await getDoc(doc(db, "projects", id));
       invariant(snapshot.exists(), "Proyek tidak ditemukan.");
-      const current = { ...snapshot.data(), id };
+      const current = await persistRecoveredIds({ ...snapshot.data(), id }, "approved");
       const model = productionPlanSource(current);
       const choices = current.productionPlan?.reviews ?? {};
       if (model.tiered && (forceReview || model.packages.some(pkg => choices[pkg.key]?.signature !== pkg.signature))) {
@@ -61,6 +84,12 @@ export function ProductionPlanAction({ project }: { project: any }) {
   });
   return <>
     <Button type="button" onClick={() => openPlan(false)}>Ekspor Production Plan</Button>
+    {!!conflicts.length && <div role="alert" className="space-y-2 rounded-xl border border-amber-500/40 p-3 text-sm">
+      <p>Identitas item belum bisa dipastikan. Periksa item dan paket berikut sebelum ekspor.</p>
+      <ul className="list-disc pl-5">{conflicts.map(item => <li key={item}>{item}</li>)}</ul>
+      <p>Jika item ganda adalah satu produk, sisakan satu entri. Jika berbeda, beri nama yang membedakan dan tambahkan entri baru melalui editor. Setujui kembali perubahan sebelum ekspor.</p>
+      <Button asChild variant="outline" size="sm"><Link to={`/wizard/${encodeURIComponent(id)}?step=6`}>Buka editor Paket Penawaran</Link></Button>
+    </div>}
     {approved.structureType === "tiered" && <Button type="button" variant="ghost" onClick={() => openPlan(true)}>Tinjau pemetaan</Button>}
     <Dialog open={!!review} onOpenChange={open => { if (!open && !busy.current) setReview(null); }}>
       <DialogContent className="max-h-[85vh] overflow-auto">

@@ -1,4 +1,3 @@
-import { ForgeProductionAction } from "./ForgeProductionAction";
 import { toScalarNumber, toScalarString } from "@/lib/workflowData";
 import { productionAdsOfferContext } from "@/lib/productionReport";
 import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
@@ -1898,8 +1897,6 @@ Important rules:
           </div>
         </div>
       )}
-
-      <ForgeProductionAction project={project} />
 
       {/* CREATIVE AD FORMAT SELECTOR HUB - 5 MASTER CREATOR STUDIOS */}
       <div className="space-y-2.5">

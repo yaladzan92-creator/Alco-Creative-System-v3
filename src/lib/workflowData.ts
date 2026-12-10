@@ -1,5 +1,11 @@
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const strings = (value: unknown) => Array.isArray(value) ? value.map(text).filter(Boolean) : text(value) ? [text(value)] : [];
+export const isLegacyBonusId = (id: string) => /^(?:bonus-\d{1,3}|ai-bonus-\d+|legacy-tier-\d+-bonus-\d+)$/.test(id);
+
+function readBonus(item: any, fallbackId: string) {
+  if (typeof item === "string") return { id: fallbackId, name: item, description: "", value: 0 };
+  return { ...item, id: text(item?.id) ? item.id : fallbackId };
+}
 
 export function toScalarString(val: any, defaultVal = ""): string {
   if (val === null || val === undefined) return defaultVal;
@@ -43,8 +49,7 @@ export function readOfferDraft(project: any) {
       text(initial.mainBenefit), price: finalPrice ?? 0,
   }];
   const bonuses = (Array.isArray(source.bonuses) ? source.bonuses : Array.isArray(picked.bonuses) ? picked.bonuses : [])
-    .map((item: any, index: number) => typeof item === "string"
-      ? { id: "bonus-" + index, name: item, description: "", value: 0 } : item);
+    .map((item: any, index: number) => readBonus(item, "bonus-" + index));
   const legacyGuarantee = typeof source.output?.selectedOption?.guarantee === "string"
     ? source.output.selectedOption.guarantee : picked.guarantee;
   const guarantees = Array.isArray(source.guarantees) ? source.guarantees : Array.isArray(picked.guarantees)
@@ -58,9 +63,8 @@ export function readOfferDraft(project: any) {
       urgencyNote: text(picked.urgency), ctaText: text(picked.cta), ...source.pricing, finalPrice: finalPrice ?? 0 },
     tierPackages: (Array.isArray(tierPackages) ? tierPackages : []).map((tier: any, tierIndex: number) => ({
       ...tier,
-      bonuses: (Array.isArray(tier.bonuses) ? tier.bonuses : []).map((bonus: any, bonusIndex: number) => ({
-        ...bonus, id: text(bonus.id) || `legacy-tier-${tierIndex}-bonus-${bonusIndex}`,
-      })),
+      bonuses: (Array.isArray(tier?.bonuses) ? tier.bonuses : []).map((bonus: any, bonusIndex: number) =>
+        readBonus(bonus, `legacy-tier-${tierIndex}-bonus-${bonusIndex}`)),
     })),
     orderBump: (Object.hasOwn(source, "orderBump") ? source.orderBump : picked.orderBump) ?? { id: "bump-1", name: "", description: "", price: 0 },
     upsells: source.upsells ?? picked.upsells ?? [],
@@ -148,7 +152,7 @@ export function createExpressWorkflow(idea: any, generated: any, preferredPrice:
   const bonusIds = new Set<string>();
   offerDraft.bonuses = offerDraft.bonuses.map((bonus: any) => {
     const suppliedId = text(bonus.id);
-    const id = suppliedId && !/^(?:bonus-\d{1,3}|ai-bonus-\d+|legacy-tier-\d+-bonus-\d+)$/.test(suppliedId) &&
+    const id = suppliedId && !isLegacyBonusId(suppliedId) &&
       !bonusIds.has(suppliedId) ? suppliedId : crypto.randomUUID();
     bonusIds.add(id);
     return { ...bonus, id };

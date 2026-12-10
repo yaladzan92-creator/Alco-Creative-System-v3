@@ -1,7 +1,7 @@
 import { exportOfferHandoff } from "./forgeHandoff.ts";
 import { canonical, fingerprint, invariant, isUuid, validatePlan, version, wrap,
   type Envelope, type Item, type OfferDetails, type Package, type Plan, type Role } from "./productionWire.ts";
-import { readOffer, rupiahAmount } from "./workflowData.ts";
+import { isLegacyBonusId, readOffer, rupiahAmount } from "./workflowData.ts";
 
 type PlacementReview = { signature: string; main: string[]; share: Record<string, string> };
 export type TierReviews = Record<string, PlacementReview>;
@@ -15,6 +15,112 @@ export type StoredPlan = {
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const populated = (value: unknown) => !!text(value).trim();
 const named = (rows: any[]) => rows.filter(row => populated(row?.name));
+const itemKey = (scope: string, role: Role, id: string) => JSON.stringify([scope, role, id]);
+const stableId = (role: Role, id: unknown): id is string =>
+  typeof id === "string" && !!id.trim() && (role !== "bonus" || !isLegacyBonusId(id.trim()));
+
+export class OfferIdentityConflict extends Error {
+  constructor(readonly items: string[]) {
+    super("Identitas item Offer perlu diperiksa di editor Paket Penawaran.");
+  }
+}
+
+export function recoverProductionItemIds(project: any, mode: "approved" | "express" = "approved") {
+  const offer = readOffer(project, mode);
+  invariant(offer, "Offer belum disetujui atau snapshot Express belum tersedia.");
+  const source = mode === "express" ? project.offerData.draft : project.offerData;
+  const selection = mode === "approved" ? offer.selection : source.selectedOption ?? source.selectedOffer ?? source.output?.selectedOption;
+  const plan: StoredPlan | undefined = project.productionPlan;
+  const aliases = new Map<string, string>();
+  const conflicts = new Set<string>();
+  const changed: Record<string, unknown> = {};
+  const tiered = offer.structureType === "tiered";
+  const packageTitle = text(offer.mainOffer) || "Paket utama";
+  const tierTitles = offer.tierPackages.map((tier: any) => tier.name).filter(populated).join(", ");
+
+  function recoverRows(rows: any[], stored: any[], role: Role, scope: string, title: string) {
+    let migrated = false;
+    const next = rows.map((row, index) => {
+      const original = stored[index];
+      if (!populated(row?.name)) return original;
+      const label = `${row.name} (${title})`;
+      const hasId = stableId(role, row.id);
+      const duplicateId = populated(row.id) && rows.some((other, i) =>
+        i !== index && populated(other?.name) && text(other.id).trim() === row.id.trim());
+      const duplicateName = !hasId && rows.some((other, i) => i !== index &&
+        text(other?.name).trim().toLocaleLowerCase("id") === row.name.trim().toLocaleLowerCase("id"));
+      if (duplicateId || duplicateName) {
+        conflicts.add(label);
+        return original;
+      }
+      if (hasId) return original;
+      const id = crypto.randomUUID();
+      const oldKey = itemKey(scope, role, text(row.id));
+      const wireId = plan?.itemIds[oldKey];
+      if (wireId) {
+        const prior = plan?.revisions[plan.active]?.envelope.payload.items.find(item => item.itemId === wireId);
+        if (prior?.title !== row.name || prior?.description !== text(row.description)) {
+          conflicts.add(label);
+          return original;
+        }
+        aliases.set(oldKey, itemKey(scope, role, id));
+      }
+      migrated = true;
+      return { ...(typeof original === "string" ? row : original), id };
+    });
+    return migrated ? next : stored;
+  }
+
+  const main = source.mainOffers ?? selection?.mainOffers;
+  if (Array.isArray(main)) {
+    const next = recoverRows(offer.mainOffers, main, "main", "", tiered ? tierTitles || packageTitle : packageTitle);
+    if (next !== main) changed.mainOffers = next;
+  }
+  const bonuses = Array.isArray(source.bonuses) ? source.bonuses : selection?.bonuses;
+  if (Array.isArray(bonuses)) {
+    const next = recoverRows(offer.bonuses, bonuses, "bonus", "", tiered ? "Bonus penawaran umum" : packageTitle);
+    if (next !== bonuses) changed.bonuses = next;
+  }
+  if (tiered) {
+    const tiers = source.tierPackages ?? selection?.tierPackages;
+    const next = offer.tierPackages.map((tier: any, index: number) => {
+      const original = tiers[index];
+      const title = text(tier.name) || `Paket ${index + 1}`;
+      if (!populated(tier.id) || !populated(tier.name) ||
+          offer.tierPackages.some((other: any, i: number) => i !== index && text(other.id).trim() === tier.id.trim())) {
+        conflicts.add(title);
+        return original;
+      }
+      if (!Array.isArray(original.bonuses)) return original;
+      const bonuses = recoverRows(tier.bonuses, original.bonuses, "bonus", "tier:" + tier.id, title);
+      return bonuses === original.bonuses ? original : { ...original, bonuses };
+    });
+    if (next.some((tier: any, i: number) => tier !== tiers[i])) changed.tierPackages = next;
+  }
+  if (offer.structureType === "upsell") {
+    if (populated(offer.orderBump?.name)) {
+      const bump = [offer.orderBump];
+      const next = recoverRows(bump, bump, "bump", "", packageTitle);
+      if (next !== bump) changed.orderBump = next[0];
+    }
+    const upsells = offer.upsells;
+    const next = recoverRows(upsells, upsells, "upsell", "", packageTitle);
+    if (next !== upsells) changed.upsells = next;
+  }
+  if (conflicts.size) throw new OfferIdentityConflict([...conflicts]);
+  if (!Object.keys(changed).length) return project;
+
+  const offerData = mode === "express" ? { ...project.offerData, draft: { ...source, ...changed } } : { ...source, ...changed };
+  if (!plan || !aliases.size) return { ...project, offerData };
+  const itemIds = { ...plan.itemIds };
+  for (const [oldKey, newKey] of aliases) itemIds[newKey] = itemIds[oldKey];
+  const keyFor = (key: string) => aliases.get(key) ?? key;
+  const reviews = Object.fromEntries(Object.entries(plan.reviews).map(([key, review]) => [key, {
+    ...review, main: review.main.map(keyFor),
+    share: Object.fromEntries(Object.entries(review.share).map(([from, to]) => [keyFor(from), keyFor(to)])),
+  }]));
+  return { ...project, offerData, productionPlan: { ...plan, itemIds, reviews } };
+}
 function pick(row: any, keys: readonly string[]) {
   return Object.fromEntries(keys.filter(key => row?.[key] !== undefined && row[key] !== null).map(key => [key, row[key]]));
 }
@@ -78,9 +184,9 @@ export function productionPlanSource(project: any, mode: "approved" | "express" 
 }
 
 function sourceItem(role: Role, row: any, scope = ""): SourceItem {
-  invariant(populated(row.id) && (role !== "bonus" || !/^(?:bonus-\d{1,3}|ai-bonus-\d+|legacy-tier-\d+-bonus-\d+)$/.test(row.id)),
+  invariant(stableId(role, row.id),
     "Item legacy belum memiliki ID stabil. Simpan ulang item yang ambigu di editor sebelum ekspor.");
-  return { key: JSON.stringify([scope, role, row.id]), title: row.name, description: text(row.description), role };
+  return { key: itemKey(scope, role, row.id), title: row.name, description: text(row.description), role };
 }
 
 export async function prepareProductionPlan(project: any, reviews: TierReviews, mode: "approved" | "express" = "approved") {

@@ -1,4 +1,5 @@
 import { readApprovedBrand } from "@/lib/workflowData";
+import { ForgeProductionAction } from "./ForgeProductionAction";
 import React from "react";
 import { 
   Sparkles, 
@@ -742,6 +743,22 @@ ${campaignPack.policy_flags.map(p => `- [!] ${p}`).join("\n")}
                 <span>Lanjut ke Content Engine</span>
                 <ArrowRight className="w-3.5 h-3.5 text-indigo-200 ml-auto" />
               </Button>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-violet-950/70 via-slate-900 to-violet-900/40 border border-violet-500/40 shadow-lg flex flex-col justify-between gap-3 text-left">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-full bg-violet-500/20 text-violet-400 font-black text-[10px] flex items-center justify-center">2</span>
+                  <span className="text-[10px] font-black uppercase tracking-wider text-violet-400">Produksi</span>
+                </div>
+                <h4 className="text-sm font-heading font-black text-white">Product Forge</h4>
+                <p className="text-[11px] text-slate-300 font-sans leading-snug">
+                  Ekspor Production Plan untuk produksi item penawaran di APF.
+                </p>
+              </div>
+              {project?.productStatus === "no_product"
+                ? <ForgeProductionAction project={project} />
+                : <p className="text-xs text-slate-400">Tersedia untuk proyek yang belum memiliki produk.</p>}
             </div>
 
             {/* 3. TOMBOL KETIGA: DOWNLOAD BLUEPRINT ALCO */}

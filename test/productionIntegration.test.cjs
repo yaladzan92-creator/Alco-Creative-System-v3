@@ -1,12 +1,12 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 require('tsx/cjs');
-const { prepareProductionPlan, productionPlanSource } = require('../src/lib/productionPlan.ts');
+const { OfferIdentityConflict, prepareProductionPlan, productionPlanSource, recoverProductionItemIds } = require('../src/lib/productionPlan.ts');
 const { readPlan, validatePlan } = require('../src/lib/productionWire.ts');
 const { readReport, wrap } = require('../src/lib/productionWire.ts');
 const { acceptProductionReport, reportFingerprint, reportIsCurrent, hasProductionReceipt, productionAdsOfferContext } = require('../src/lib/productionReport.ts');
 const { exportOfferHandoff } = require('../src/lib/forgeHandoff.ts');
-const { createExpressWorkflow } = require('../src/lib/workflowData.ts');
+const { createExpressWorkflow, readOffer } = require('../src/lib/workflowData.ts');
 
 const source = {
   id: 'acs-local', name: 'Fixture', productStatus: 'no_product', ecosystemProjectId: '12345678-1234-4234-8234-123456789abc',
@@ -285,4 +285,59 @@ test('A.5 confirmed Express exports all generated bonuses with persistent plan i
   assert.deepEqual(plan.items.map(item => item.title), ['Toolkit', 'Daftar cek', 'Contoh']);
   assert.equal(new Set(plan.offerDetails.bonuses.map(item => item.id)).size, 2);
   assert.equal((await prepareProductionPlan({ ...project, productionPlan: first.metadata }, {}, 'express')).raw, first.raw);
+});
+
+test('A.5 recovers three legacy bonus IDs while preserving offer content, approval and retry identity', async () => {
+  const project = structuredClone(source);
+  project.offerData.selectedOption.bonuses = [
+    'Checklist',
+    { name: 'Template', description: 'Template asli', value: 12500, note: 'Metadata owner' },
+    { id: 'bonus-345329934552', name: 'Workbook', description: 'Latihan asli', value: 45000 },
+  ];
+  project.offerData.draft = { bonuses: [{ id: 'bonus-0', name: 'Draft terpisah' }] };
+  const before = structuredClone(project);
+  const recovered = recoverProductionItemIds(project);
+  const content = offer => offer.bonuses.map(({ id, ...bonus }) => bonus);
+  assert.deepEqual(content(readOffer(recovered)), content(readOffer(project)));
+  assert.deepEqual(recovered.offerData.selectedOption, project.offerData.selectedOption);
+  assert.deepEqual(recovered.offerData.draft, project.offerData.draft);
+  assert.deepEqual(project, before);
+  assert.equal(recovered.offerData.bonuses[2].id, 'bonus-345329934552');
+  assert.notEqual(recovered.offerData.bonuses[0].id, 'bonus-0');
+  assert.equal(new Set(recovered.offerData.bonuses.map(item => item.id)).size, 3);
+  const first = await prepareProductionPlan(recovered, {});
+  assert.equal(first.envelope.payload.packages[0].placements.filter(item => item.role === 'bonus').length, 3);
+  const fromDisk = JSON.parse(JSON.stringify({ ...recovered, productionPlan: first.metadata }));
+  assert.equal(recoverProductionItemIds(fromDisk), fromDisk);
+  assert.equal((await prepareProductionPlan(fromDisk, {})).raw, first.raw);
+});
+
+test('A.5 preserves a proven historical item mapping and holds ambiguous or conflicting mappings', async () => {
+  const project = structuredClone(source);
+  project.offerData.bonuses = [{ id: 'known-bonus', name: 'Template', description: 'Isi', value: 10000 }];
+  const first = await prepareProductionPlan(project, {});
+  const oldKey = JSON.stringify(['', 'bonus', 'ai-bonus-0']);
+  const wireId = first.metadata.itemIds[JSON.stringify(['', 'bonus', 'known-bonus'])];
+  project.productionPlan = { ...first.metadata, itemIds: { ...first.metadata.itemIds, [oldKey]: wireId } };
+  project.offerData.bonuses[0].id = 'ai-bonus-0';
+  const recovered = recoverProductionItemIds(project);
+  const next = await prepareProductionPlan(recovered, {});
+  assert.equal(next.envelope.payload.items.find(item => item.title === 'Template').itemId, wireId);
+  assert.deepEqual(recovered.productionPlan.revisions, first.metadata.revisions);
+  assert.equal(recovered.productionPlan.itemIds[oldKey], wireId);
+  const mismatch = structuredClone(project);
+  mismatch.offerData.bonuses[0].description = 'Berbeda dari revisi tersimpan';
+  assert.throws(() => recoverProductionItemIds(mismatch), error => error instanceof OfferIdentityConflict &&
+    error.items.includes('Template (Paket)'));
+  const ambiguous = structuredClone(tiered);
+  ambiguous.offerData.tierPackages[0].bonuses = ['Checklist', { name: 'Checklist', id: 'stable-id' }];
+  const copy = structuredClone(ambiguous);
+  assert.throws(() => recoverProductionItemIds(ambiguous), error => error instanceof OfferIdentityConflict &&
+    error.items.includes('Checklist (Starter)'));
+  assert.deepEqual(ambiguous, copy);
+  ambiguous.offerData.tierPackages[0].bonuses[1].name = 'Checklist lanjutan';
+  const repaired = recoverProductionItemIds(ambiguous);
+  assert.equal(repaired.offerData.tierPackages[0].bonuses[1].id, 'stable-id');
+  assert.equal(repaired.offerData.tierPackages[0].bonuses[0].name, 'Checklist');
+  assert.equal(repaired.offerData.tierPackages[1], ambiguous.offerData.tierPackages[1]);
 });
