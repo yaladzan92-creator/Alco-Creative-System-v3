@@ -88,10 +88,34 @@ test('A.3 accepts exact plan, resumes one reserved Product, and preserves the ol
     const ready = await work.confirmResult(stored.projects[0], item, stored.products);
     project = work.updateWorkItem(stored.projects[0], revision, first.itemId, () => ready);
     assert.equal(ready.status, 'ready');
-    const changed = structuredClone(source);
+    const external = await work.confirmResult(project, project.productionWorkspace.revisions[revision].items[second.itemId], stored.products);
+    project = work.updateWorkItem(project, revision, second.itemId, () => external);
+    const priceOnly = structuredClone(source);
+    priceOnly.offerData.mainOffers[0].price += 1000;
+    priceOnly.offerData.selectedOption.pricing_strategy = 'IDR 80000';
+    const pricePlan = await prepareProductionPlan({ ...priceOnly, productionPlan: prepared.metadata }, {});
+    const pricePreview = await work.previewPlan(pricePlan.raw);
+    const repriced = work.acceptPlan(pricePreview, [project], stored.products, decisions);
+    await createDatabase(root).save({ ...stored, projects: [repriced] });
+    stored = await createDatabase(root).load(async () => []);
+    const resumed = stored.projects[0];
+    assert.notEqual(resumed.productionWorkspace.active, revision);
+    assert.deepEqual(resumed.productionWorkspace.revisions[resumed.productionWorkspace.active].items, {
+      [first.itemId]: ready, [second.itemId]: external,
+    });
+    assert.deepEqual(stored.products, [product]);
+    const changed = structuredClone(priceOnly);
     changed.offerData.mainOffers[0].description = 'Brief baru';
-    const revised = await prepareProductionPlan({ ...changed, productionPlan: prepared.metadata }, {});
+    const revised = await prepareProductionPlan({ ...changed, productionPlan: pricePlan.metadata }, {});
     const revisionPreview = await work.previewPlan(revised.raw);
+    const retained = work.acceptPlan(revisionPreview, [resumed], stored.products, decisions);
+    const retainedItems = retained.productionWorkspace.revisions[retained.productionWorkspace.active].items;
+    assert.deepEqual(retainedItems[first.itemId], { ...ready, status: 'needs_review' });
+    assert.deepEqual(retainedItems[second.itemId], external);
+    const replacement = work.startReplacement(retainedItems[first.itemId]);
+    assert.notEqual(replacement.reservedProductId, product.id);
+    assert.equal(replacement.productId, undefined);
+    assert.equal(retained.productionWorkspace.revisions[revision].items[first.itemId].productId, product.id);
     const next = work.acceptPlan(revisionPreview, [project], stored.products, {
       ...decisions, [first.itemId]: { fulfillment: 'existing_apf', productId: product.id, productType: 'ebook' },
     });
@@ -111,7 +135,10 @@ test('A.4 actual APF export and ACS receiver gate packages, bind snapshot, and h
     const project = { ...source, productionPlan: prepared.metadata };
     const preview = await work.previewPlan(prepared.raw);
     const [first, second] = preview.envelope.payload.items;
-    const existing = { id: 'prod-1', projectId: 'old-library', title: 'Panduan', type: 'ebook', content: 'konten' };
+    const summary = 'Panduan ini memuat langkah menyiapkan materi pembelajaran dan latihan yang dapat digunakan oleh guru.';
+    const existing = { id: 'prod-1', projectId: 'old-library', title: 'Panduan', type: 'ebook',
+      content: ['# Panduan', '## Ringkasan', summary, '## Persiapan materi', '### Latihan evaluasi',
+        '```md', '## Judul contoh dalam kode', '```'].join('\n\n') };
     let workspace = work.acceptPlan(preview, [], [existing], {
       [first.itemId]: { fulfillment: 'existing_apf', productId: existing.id, productType: 'ebook' },
       [second.itemId]: { fulfillment: 'external', externalNote: 'Pemenuhan dikonfirmasi.' },
@@ -126,6 +153,12 @@ test('A.4 actual APF export and ACS receiver gate packages, bind snapshot, and h
     const report = await prepareReport(workspace, [existing], packages);
     assert.equal((await prepareReport(report.project, [existing], packages)).raw, report.raw);
     const received = await readReport(report.raw);
+    const result = received.envelope.payload.results.find(row => row.itemId === first.itemId);
+    assert.equal(result.productSummary, summary);
+    assert.equal(result.scope, 'Persiapan materi · Latihan evaluasi');
+    const external = received.envelope.payload.results.find(row => row.itemId === second.itemId);
+    assert.equal(external.productSummary, undefined);
+    assert.equal(external.scope, undefined);
     assert.equal(await reportIsCurrent(project, received), true);
     const hash = await reportFingerprint(received);
     const saved = acceptProductionReport(project, received, hash, '2026-12-10T00:00:00Z', false, true);
@@ -143,6 +176,9 @@ test('A.4 actual APF export and ACS receiver gate packages, bind snapshot, and h
     const changedResult = await work.confirmResult(report.project, report.project.productionWorkspace.revisions[id].items[first.itemId], [changedProduct]);
     const changedWorkspace = work.updateWorkItem(report.project, id, first.itemId, () => changedResult);
     const revised = await readReport((await prepareReport(changedWorkspace, [changedProduct], packages)).raw);
+    const withoutMetadata = revised.envelope.payload.results.find(row => row.itemId === first.itemId);
+    assert.equal(withoutMetadata.productSummary, undefined);
+    assert.equal(withoutMetadata.scope, undefined);
     const accepted = acceptProductionReport(saved, revised, await reportFingerprint(revised), '2026-12-10T00:02:00Z', false, true);
     assert.notEqual(revised.envelope.payload.results[0].resultRevisionId, received.envelope.payload.results[0].resultRevisionId);
     assert.equal(Object.values(accepted.productionReports)[0].latest.confirmedAt, '2026-12-10T00:02:00Z');

@@ -816,8 +816,9 @@ export default function Dashboard() {
               return <li key={result.itemId}>{item?.title} · {result.status} · {result.fulfillment}
                 {result.product ? " · " + result.product.title : ""}
                 {result.externalNote ? " · " + result.externalNote : ""}
-                {result.scope || result.productSummary ? " · " + [result.scope, result.productSummary].filter(Boolean).join(" · ") :
-                  result.status === "ready" && result.fulfillment !== "external" ? " · Cakupan perlu review manual" : ""}
+                {(result.scope || result.productSummary) ? " · " + [result.scope, result.productSummary].filter(Boolean).join(" · ") : ""}
+                {result.status === "ready" && result.fulfillment !== "external" && (!result.scope || !result.productSummary)
+                  ? " · Ringkasan atau cakupan belum lengkap. Periksa manual." : ""}
               </li>;
             })}</ul>
             {completionProject && reportConflicts(completionProject, productionReport).map(conflict =>
