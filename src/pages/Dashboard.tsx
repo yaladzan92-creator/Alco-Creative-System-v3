@@ -1,5 +1,6 @@
 import { readApprovedBrand } from "@/lib/workflowData";
 import { ForgeProductionAction } from "@/components/workflow/ForgeProductionAction";
+import { hasProjectOutput, openProjectOutput } from "@/lib/projectOutput";
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Card, CardContent, CardHeader } from "../components/ui/card";
@@ -1125,6 +1126,13 @@ export default function Dashboard() {
                                   <span>Unduh Blueprint Ekosistem (.JSON)</span>
                                 </button>
                                 <ForgeProductionAction project={project} />
+                                {hasProjectOutput() && <button type="button"
+                                  className="w-full rounded-xl px-3 py-2 text-left text-xs font-semibold hover:bg-secondary"
+                                  onClick={async () => {
+                                    setActiveMenuProjectId(null);
+                                    try { toast.success((await openProjectOutput(project.id)).location); }
+                                    catch (error) { toast.error(error instanceof Error ? error.message : "Folder proyek gagal dibuka."); }
+                                  }}>Buka Folder Proyek</button>}
 
                                 <button
                                   type="button"

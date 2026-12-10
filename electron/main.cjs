@@ -13,6 +13,7 @@ const {
 } = require('./licenseVerifier.cjs');
 
 const { createProjectStorage } = require('./projectStorage.cjs');
+const { createProjectOutput, registerProjectOutput } = require('./projectOutput.cjs');
 let mainWindow = null;
 let serverProcess = null;
 let logFilePath = null;
@@ -165,12 +166,19 @@ async function loadApp(port) {
   void window.loadURL(origin);
 }
 function assertStorageSender(event) {
-  if (!mainWindow || event.sender !== mainWindow.webContents ||
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || !event.senderFrame ||
       event.senderFrame !== mainWindow.webContents.mainFrame ||
       !appOrigin || new URL(event.senderFrame.url).origin !== appOrigin) {
     throw new Error('Akses penyimpanan ditolak.');
   }
 }
+
+registerProjectOutput({
+  ipcMain, channel: 'acs-project-output', authorize: assertStorageSender,
+  readProject: async id => JSON.parse((await projectStorage.read()) ?? '{}')['projects/' + id],
+  resolve: createProjectOutput({ documents: () => app.getPath('documents') }),
+  openPath: location => shell.openPath(location),
+});
 
 ipcMain.handle('acs-storage-migration-status', (event) => {
   assertStorageSender(event);

@@ -428,12 +428,17 @@ export async function deleteDoc(docRef: DocumentReference) {
 
 export async function addDoc(collectionRef: CollectionReference, data: any) {
   const { path } = collectionRef;
+  let record = data;
+  if (path === "projects") {
+    const { ecosystemProjectId, projectOutputBinding, ...independent } = data;
+    record = { ...independent, ecosystemProjectId: crypto.randomUUID() };
+  }
   const id = await mutateDatabase(dbState => {
     const id = newLocalId();
-    dbState[path + "/" + id] = data;
+    dbState[path + "/" + id] = record;
     return id;
   });
-  triggerSnapshot(path + "/" + id, data);
+  triggerSnapshot(path + "/" + id, record);
   return { id };
 }
 

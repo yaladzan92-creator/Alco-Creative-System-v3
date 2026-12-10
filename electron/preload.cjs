@@ -21,6 +21,11 @@ contextBridge.exposeInMainWorld('acsStorage', {
   write: (expected, raw, snapshot) => ipcRenderer.invoke('acs-storage-write', expected, raw, snapshot)
 });
 
+contextBridge.exposeInMainWorld('acsProjectOutput', {
+  resolve: (projectId, category) => ipcRenderer.invoke('acs-project-output', projectId, 'resolve', category),
+  open: projectId => ipcRenderer.invoke('acs-project-output', projectId, 'open')
+});
+
 contextBridge.exposeInMainWorld('acsBusinessBackup', {
   status: () => ipcRenderer.invoke('acs-backup-status'),
   locationStatus: () => ipcRenderer.invoke('acs-backup-locationStatus'),

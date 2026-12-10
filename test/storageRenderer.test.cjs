@@ -80,7 +80,8 @@ test('portable backup verifies checksum and version while accepting legacy JSON'
   });
   const exports = {};
   vm.runInNewContext(outputText, { exports, crypto: webcrypto, TextEncoder });
-  const project = { name: 'Lama', image: 'data:image/png;base64,AAAA' };
+  const project = { name: 'Lama', image: 'data:image/png;base64,AAAA',
+    ecosystemProjectId: '12345678-1234-4234-8234-123456789abc', projectOutputBinding: 'Lama' };
   const backup = await exports.makeProjectBackup(project, 'pseudonymous-device');
   for (const candidate of [project, [project], backup]) {
     const restored = await exports.parseProjectBackup(JSON.stringify(candidate));
@@ -90,6 +91,25 @@ test('portable backup verifies checksum and version while accepting legacy JSON'
   backup._acsBackup.backupFormatVersion++;
   await assert.rejects(exports.parseProjectBackup(JSON.stringify(backup)), /Versi/);
   await assert.rejects(exports.parseProjectBackup('broken'));
+  assert.equal((await exports.parseProjectBackup('{"name":"Legacy"}'))[0].ecosystemProjectId, undefined);
+});
+
+test('ACS independent copies get a fresh UUID while restores preserve existing identity and binding', async () => {
+  const { api } = await renderer(memoryStorage(), memoryStorage());
+  const original = { name: 'Sama', ecosystemProjectId: '12345678-1234-4234-8234-123456789abc', projectOutputBinding: 'Sama' };
+  await api.restoreProjectCopies([original]);
+  const independent = await api.addDoc(api.collection(api.db, 'projects'), original);
+  const rows = (await api.getDocs(api.collection(api.db, 'projects'))).docs;
+  const restoredRow = rows.find(row => row.data().ecosystemProjectId === original.ecosystemProjectId);
+  assert.ok(restoredRow);
+  assert.notEqual(restoredRow.id, independent.id);
+  const restored = restoredRow.data();
+  assert.equal(restored.ecosystemProjectId, original.ecosystemProjectId);
+  assert.equal(restored.projectOutputBinding, original.projectOutputBinding);
+  const copy = (await api.getDoc(api.doc(api.db, 'projects', independent.id))).data();
+  assert.match(copy.ecosystemProjectId, /^[0-9a-f-]{36}$/);
+  assert.notEqual(copy.ecosystemProjectId, original.ecosystemProjectId);
+  assert.equal(copy.projectOutputBinding, undefined);
 });
 
 test('APF completion saves a separate result, survives reopening and rejects a missing target', async t => {
