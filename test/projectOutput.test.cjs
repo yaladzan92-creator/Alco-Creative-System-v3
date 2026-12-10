@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
+const { once } = require('node:events');
 const { test } = require('node:test');
 const { createProjectOutput, registerProjectOutput } = require('../electron/projectOutput.cjs');
 
@@ -58,6 +59,51 @@ test('concurrent resolutions cannot create two folders for the same ID', async t
   assert.deepEqual(await fs.readdir(root), [first.binding]);
 });
 
+test('Windows recovers a terminated owner without removing a live or unknown lock',
+  { skip: process.platform !== 'win32', timeout: 20000 }, async t => {
+    const { documents, root } = await fixture(t);
+    const localModule = require.resolve('../electron/projectOutput.cjs');
+    const otherModule = process.env.ALCO_OTHER_OUTPUT_RESOLVER || localModule;
+    const resolve = require(otherModule).createProjectOutput({ documents: () => documents });
+    const child = spawn(process.execPath, ['-e', `
+      const fs = require('node:fs/promises');
+      const [modulePath, documents, input] = process.argv.slice(1);
+      const io = { ...fs, link: async (source, target) => {
+        await fs.link(source, target);
+        if (target.endsWith('.alco-project.json')) {
+          process.stdout.write('marker-published');
+          await new Promise(() => setInterval(() => {}, 1000));
+        }
+      } };
+      require(modulePath).createProjectOutput({ documents: () => documents, io })(JSON.parse(input))
+        .catch(error => { console.error(error); process.exitCode = 1; });
+    `, localModule, documents, JSON.stringify(project)], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const exited = once(child, 'exit');
+    t.after(async () => { if (child.exitCode === null && child.signalCode === null) child.kill(); await exited; });
+    await Promise.race([
+      once(child.stdout, 'data').then(([value]) => assert.equal(value.toString(), 'marker-published')),
+      exited.then(() => { throw new Error('Lock owner exited before writing fixture marker.'); }),
+    ]);
+    const lockPath = path.join(root, '.alco-' + id + '.lock');
+    const live = await fs.readFile(lockPath, 'utf8');
+    await assert.rejects(resolve(project), /sedang digunakan/);
+    assert.equal(await fs.readFile(lockPath, 'utf8'), live);
+    await assert.rejects(fs.open(lockPath, 'wx'), { code: 'EEXIST' });
+    child.kill();
+    await exited;
+    const recoveredProject = { ...project, name: 'Nama baru', projectOutputBinding: project.name };
+    const [recovered, second] = await Promise.all([
+      resolve(recoveredProject), createProjectOutput({ documents: () => documents })(recoveredProject),
+    ]);
+    assert.equal(recovered.location, path.join(root, project.name));
+    assert.deepEqual(second, recovered);
+    await assert.rejects(fs.stat(lockPath), { code: 'ENOENT' });
+    assert.deepEqual(await fs.readdir(root), [project.name]);
+    await fs.writeFile(lockPath, '', { flag: 'wx' });
+    await assert.rejects(resolve(project), /Lock resolver lama atau tidak dikenal/);
+    assert.equal(await fs.readFile(lockPath, 'utf8'), '');
+  });
+
 test('holds duplicate and damaged markers, missing bindings, traversal, and redirects outside root', async t => {
   const { documents, root } = await fixture(t);
   const resolve = createProjectOutput({ documents: () => documents });
@@ -90,7 +136,10 @@ test('reports permission and disk failures without publishing a false success', 
   const resolve = createProjectOutput({ documents: () => documents });
   const first = await resolve(project);
   for (const code of ['EACCES', 'ENOSPC']) {
-    const io = { ...fs, link: async () => { throw Object.assign(new Error(code), { code }); } };
+    const io = { ...fs, link: async (source, target) => {
+      if (path.basename(target) === marker) throw Object.assign(new Error(code), { code });
+      return fs.link(source, target);
+    } };
     const failing = createProjectOutput({ documents: () => documents, io });
     await assert.rejects(failing({
       name: 'Gagal', ecosystemProjectId: '32345678-1234-4234-8234-123456789abc',
