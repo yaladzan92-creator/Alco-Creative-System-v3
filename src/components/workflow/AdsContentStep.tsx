@@ -1,5 +1,6 @@
 import { ForgeProductionAction } from "./ForgeProductionAction";
-import { offerCampaignContext, toScalarNumber, toScalarString } from "@/lib/workflowData";
+import { toScalarNumber, toScalarString } from "@/lib/workflowData";
+import { productionAdsOfferContext } from "@/lib/productionReport";
 import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
 import React from "react";
 import { 
@@ -414,7 +415,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
     const painStr = getStepValue(project?.painPointData);
     const validationStr = getStepValue(project?.validationData);
     const positioningStr = getStepValue(project?.positioningData);
-    const offerStr = JSON.stringify(offerCampaignContext(project));
+    const offerStr = JSON.stringify(productionAdsOfferContext(project));
     const angleStr = getStepValue(project?.marketingAngles);
     const copyStr = getStepValue(project?.copyDirection);
     

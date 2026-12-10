@@ -1,0 +1,152 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+require('tsx/cjs');
+const { prepareProductionPlan, productionPlanSource } = require('../src/lib/productionPlan.ts');
+const { readPlan, validatePlan } = require('../src/lib/productionWire.ts');
+const { readReport, wrap } = require('../src/lib/productionWire.ts');
+const { acceptProductionReport, reportFingerprint, reportIsCurrent, hasProductionReceipt, productionAdsOfferContext } = require('../src/lib/productionReport.ts');
+
+const source = {
+  id: 'acs-local', name: 'Fixture', productStatus: 'no_product', ecosystemProjectId: '12345678-1234-4234-8234-123456789abc',
+  initialProductData: { brandName: 'Brand', productName: 'Panduan', productFormat: 'ebook', productTopic: 'Edukasi',
+    targetMarket: 'Guru', audiencePainPoint: 'Waktu' },
+  offerData: { selectedOption: { main_offer: 'Paket', pricing_strategy: 'IDR 79000', promise: 'Lebih siap' },
+    mainOffers: [{ id: 'main-a', name: 'Panduan', description: 'Materi', price: 49000 },
+      { id: 'main-b', name: 'Workbook', description: 'Latihan', price: 30000 }] },
+};
+const bonus = { name: 'Checklist', description: 'Daftar cek', value: 15000 };
+const tiered = {
+  ...source, offerData: { ...source.offerData, structureType: 'tiered', tierPackages: [
+    { id: 'tier-a', name: 'Starter', features: ['Akses dasar'], bonuses: [{ id: 'bonus-a', ...bonus }], finalPrice: 79000, isRecommended: true },
+    { id: 'tier-b', name: 'Pro', features: ['Akses pro'], bonuses: [{ id: 'bonus-b', ...bonus }], finalPrice: 119000 },
+  ] },
+};
+
+test('A.2 single offer maps multiple main items and retries the exact wire transaction', async () => {
+  const first = await prepareProductionPlan(source, {});
+  const loaded = await readPlan(first.raw);
+  assert.equal(loaded.envelope.version, '1.1.0');
+  assert.equal(loaded.envelope.payload.items.length, 2);
+  assert.ok(loaded.envelope.payload.items.every(item => !item.suggestedType));
+  assert.equal(loaded.envelope.payload.packages[0].priceText, 'IDR 79000');
+  const retried = await prepareProductionPlan({ ...source, productionPlan: first.metadata }, {});
+  assert.equal(retried.raw, first.raw);
+  assert.throws(() => validatePlan({ ...loaded.envelope.payload, offerDetails: { ...loaded.envelope.payload.offerDetails, extra: true } }), /Schema/);
+});
+
+test('A.2 requires review per tier and only shares explicit bonus mapping, preserving numeric tier price', async () => {
+  const model = productionPlanSource(tiered);
+  const [starter, pro] = model.packages;
+  await assert.rejects(prepareProductionPlan(tiered, {}), /Review pemetaan/);
+  const decisions = {
+    [starter.key]: { signature: starter.signature, main: [model.main[0].key], share: {} },
+    [pro.key]: { signature: pro.signature, main: model.main.map(item => item.key), share: {} },
+  };
+  const separate = await prepareProductionPlan(tiered, decisions);
+  assert.equal(separate.envelope.payload.items.length, 4);
+  decisions[pro.key].share[pro.bonuses[0].key] = starter.bonuses[0].key;
+  const shared = await prepareProductionPlan({ ...tiered, productionPlan: separate.metadata }, decisions);
+  const { packages, offerDetails, items, offerRevisionId } = shared.envelope.payload;
+  assert.equal(items.length, 3);
+  assert.equal(packages[0].placements.at(-1).itemId, packages[1].placements.at(-1).itemId);
+  assert.equal(packages[1].priceText, undefined);
+  assert.equal(offerDetails.tierPackages[1].finalPrice, 119000);
+  assert.notEqual(offerRevisionId, separate.envelope.payload.offerRevisionId);
+  const edited = structuredClone(tiered);
+  edited.offerData.tierPackages[1].bonuses[0].description = 'Deskripsi baru';
+  await assert.rejects(prepareProductionPlan({ ...edited, productionPlan: shared.metadata }, decisions), /Review pemetaan/);
+});
+
+test('A.3 accepts exact plan, resumes one reserved Product, and preserves the old revision',
+  { skip: !process.env.ALCO_APF_FIXTURE }, async t => {
+    const path = require('node:path');
+    const fs = require('node:fs/promises');
+    const os = require('node:os');
+    const apf = leaf => require(path.join(process.env.ALCO_APF_FIXTURE, leaf));
+    const work = apf('src/lib/productionWorkspace.ts');
+    const { createDatabase, APP_ID } = apf('electron/forgeDatabase.cjs');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'apf-workspace-test-'));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const prepared = await prepareProductionPlan(source, {});
+    const preview = await work.previewPlan(prepared.raw);
+    const [first, second] = preview.envelope.payload.items;
+    const decisions = {
+      [first.itemId]: { fulfillment: 'produce_apf', productType: 'ebook' },
+      [second.itemId]: { fulfillment: 'external', externalNote: 'Akses sudah diverifikasi.' },
+    };
+    let project = work.acceptPlan(preview, [], [], decisions);
+    assert.equal(work.acceptPlan(preview, [project], [], {}).id, project.id);
+    const revision = project.productionWorkspace.active;
+    project = work.updateWorkItem(project, revision, first.itemId, work.startProduction);
+    await createDatabase(root).save({ appId: APP_ID, schemaVersion: 1, projects: [project], products: [] });
+    let stored = await createDatabase(root).load(async () => []);
+    const item = stored.projects[0].productionWorkspace.revisions[revision].items[first.itemId];
+    assert.equal(work.startProduction(item).reservedProductId, item.reservedProductId);
+    const product = { id: item.reservedProductId, projectId: project.id, title: 'Panduan', type: 'ebook', content: 'Hasil aktual' };
+    await createDatabase(root).save({ ...stored, products: [product] });
+    stored = await createDatabase(root).load(async () => []);
+    const ready = await work.confirmResult(stored.projects[0], item, stored.products);
+    project = work.updateWorkItem(stored.projects[0], revision, first.itemId, () => ready);
+    assert.equal(ready.status, 'ready');
+    const changed = structuredClone(source);
+    changed.offerData.mainOffers[0].description = 'Brief baru';
+    const revised = await prepareProductionPlan({ ...changed, productionPlan: prepared.metadata }, {});
+    const revisionPreview = await work.previewPlan(revised.raw);
+    const next = work.acceptPlan(revisionPreview, [project], stored.products, {
+      ...decisions, [first.itemId]: { fulfillment: 'existing_apf', productId: product.id, productType: 'ebook' },
+    });
+    assert.equal(next.id, project.id);
+    assert.equal(next.productionWorkspace.revisions[revision].items[first.itemId].productId, product.id);
+    assert.equal(next.productionWorkspace.revisions[next.productionWorkspace.active].items[first.itemId].status, 'needs_review');
+    assert.throws(() => work.matchPlan(preview, [next]), /historis/);
+});
+
+test('A.4 actual APF export and ACS receiver gate packages, bind snapshot, and handle retries and revisions',
+  { skip: !process.env.ALCO_APF_FIXTURE }, async () => {
+    const path = require('node:path');
+    const apf = leaf => require(path.join(process.env.ALCO_APF_FIXTURE, leaf));
+    const work = apf('src/lib/productionWorkspace.ts');
+    const { prepareReport } = apf('src/lib/productionReport.ts');
+    const prepared = await prepareProductionPlan(source, {});
+    const project = { ...source, productionPlan: prepared.metadata };
+    const preview = await work.previewPlan(prepared.raw);
+    const [first, second] = preview.envelope.payload.items;
+    const existing = { id: 'prod-1', projectId: 'old-library', title: 'Panduan', type: 'ebook', content: 'konten' };
+    let workspace = work.acceptPlan(preview, [], [existing], {
+      [first.itemId]: { fulfillment: 'existing_apf', productId: existing.id, productType: 'ebook' },
+      [second.itemId]: { fulfillment: 'external', externalNote: 'Pemenuhan dikonfirmasi.' },
+    });
+    const id = workspace.productionWorkspace.active;
+    const packages = preview.envelope.payload.packages.map(pkg => pkg.packageId);
+    await assert.rejects(prepareReport(workspace, [existing], packages), /belum siap/);
+    for (const item of [first, second]) {
+      const confirmed = await work.confirmResult(workspace, workspace.productionWorkspace.revisions[id].items[item.itemId], [existing]);
+      workspace = work.updateWorkItem(workspace, id, item.itemId, () => confirmed);
+    }
+    const report = await prepareReport(workspace, [existing], packages);
+    assert.equal((await prepareReport(report.project, [existing], packages)).raw, report.raw);
+    const received = await readReport(report.raw);
+    assert.equal(await reportIsCurrent(project, received), true);
+    const hash = await reportFingerprint(received);
+    const saved = acceptProductionReport(project, received, hash, '2026-12-10T00:00:00Z', false, true);
+    assert.equal(hasProductionReceipt(saved, received, true), true);
+    assert.equal(productionAdsOfferContext(saved).production.packages[0].items.length, 2);
+    assert.deepEqual(saved.offerData, source.offerData);
+    assert.equal(acceptProductionReport(saved, received, hash, '2026-12-10T00:01:00Z'), saved);
+    assert.throws(() => acceptProductionReport({ ...project, id: 'same-name-other-id' }, received, hash, 'ok'), /binding/);
+    const changedSource = structuredClone(saved);
+    changedSource.offerData.selectedOption.promise = 'Revisi strategi';
+    assert.equal(await reportIsCurrent(changedSource, received), false);
+    assert.equal(productionAdsOfferContext(changedSource).production.status, 'not_confirmed_for_current_offer');
+    const changedProduct = { ...existing, content: 'Isi diubah tanpa perubahan readiness' };
+    await assert.rejects(prepareReport(report.project, [changedProduct], packages), /belum siap/);
+    const changedResult = await work.confirmResult(report.project, report.project.productionWorkspace.revisions[id].items[first.itemId], [changedProduct]);
+    const changedWorkspace = work.updateWorkItem(report.project, id, first.itemId, () => changedResult);
+    const revised = await readReport((await prepareReport(changedWorkspace, [changedProduct], packages)).raw);
+    const accepted = acceptProductionReport(saved, revised, await reportFingerprint(revised), '2026-12-10T00:02:00Z', false, true);
+    assert.notEqual(revised.envelope.payload.results[0].resultRevisionId, received.envelope.payload.results[0].resultRevisionId);
+    assert.equal(Object.values(accepted.productionReports)[0].latest.confirmedAt, '2026-12-10T00:02:00Z');
+    assert.equal(hasProductionReceipt(accepted, received, true), false);
+    const tampered = await readReport(await wrap({ ...revised.envelope, correlationId: crypto.randomUUID() }));
+    assert.throws(() => acceptProductionReport(saved, tampered, hash, 'ok'), /correlation/);
+  });

@@ -1,6 +1,9 @@
 import { readApprovedBrand } from "@/lib/workflowData";
 import { ForgeProductionAction } from "@/components/workflow/ForgeProductionAction";
 import { hasProjectOutput, openProjectOutput } from "@/lib/projectOutput";
+import { acceptProductionReport, hasProductionReceipt, productionCheckpoint, reportConflicts, reportFingerprint,
+  reportIsCurrent, verifyReportTarget, type IncomingReport } from "@/lib/productionReport";
+import { invariant, readReport } from "@/lib/productionWire";
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { Card, CardContent, CardHeader } from "../components/ui/card";
@@ -32,7 +35,7 @@ import {
   ArrowRight,
   Play
 } from "lucide-react";
-import { auth, db, collection, query, getDocs, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, restoreProjectCopies, getDoc, saveForgeResult, getBackupDeviceId, getBusinessValue } from "../lib/firebase";
+import { auth, db, collection, query, getDocs, addDoc, serverTimestamp, doc, deleteDoc, updateDoc, restoreProjectCopies, getDoc, saveForgeResult, getBackupDeviceId, getBusinessValue, saveWorkflowProject } from "../lib/firebase";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "../components/ui/button";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -227,6 +230,9 @@ export default function Dashboard() {
 
   const completionFileRef = React.useRef<HTMLInputElement>(null);
   const [completion, setCompletion] = React.useState<ForgeCompletion | null>(null);
+  const [productionReport, setProductionReport] = React.useState<IncomingReport | null>(null);
+  const [missingReportTarget, setMissingReportTarget] = React.useState(false);
+  const [reviewedReport, setReviewedReport] = React.useState(false);
   const [legacyCompletion, setLegacyCompletion] = React.useState<ReturnType<typeof readLegacyForgeCompletion> | null>(null);
   const completionPreview = completion ?? legacyCompletion;
   const consumedLegacyQuery = React.useRef("");
@@ -278,7 +284,23 @@ export default function Dashboard() {
     if (!file) return;
     try {
       if (file.size > handoffLimit) throw new Error("Handoff melebihi batas 10 MiB.");
-      const result = await readForgeCompletion(await file.text());
+      const raw = await file.text();
+      if (JSON.parse(raw)?.envelope?.version === "1.1.0") {
+        const report = await readReport(raw);
+        const target = report.envelope.payload.targetProject.id;
+        invariant(!target.includes("/") && !target.includes("\\"), "ID proyek sumber tidak valid.");
+        const initial = await getDoc(doc(db, "projects", target));
+        if (initial.exists()) verifyReportTarget({ ...initial.data(), id: target }, report);
+        setMissingReportTarget(!initial.exists());
+        setReviewedReport(false);
+        setCompletion(null);
+        setLegacyCompletion(null);
+        setProductionReport(report);
+        await selectCompletionTarget(initial.exists() ? target : "");
+        return;
+      }
+      const result = await readForgeCompletion(raw);
+      setProductionReport(null);
       setConfirmProductFinished(false);
       setLegacyCompletion(null);
       setCompletion(result);
@@ -286,6 +308,33 @@ export default function Dashboard() {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Completion gagal dibaca.");
     }
+  }
+
+  async function confirmProductionReport() {
+    if (!productionReport || !reviewedReport || !completionProject || savingCompletion) return;
+    const incoming = productionReport;
+    const selectedId = completionTarget;
+    const replacement = selectedId !== incoming.envelope.payload.targetProject.id;
+    setSavingCompletion(true);
+    try {
+      if (replacement) invariant(missingReportTarget &&
+        !(await getDoc(doc(db, "projects", incoming.envelope.payload.targetProject.id))).exists(),
+      "Proyek asal tersedia kembali. Tinjau ulang pilihan.");
+      const initial = { ...completionProject, id: selectedId };
+      const expected = productionCheckpoint(initial);
+      const current = await reportIsCurrent(initial, incoming, replacement);
+      const hash = await reportFingerprint(incoming);
+      const saved = await saveWorkflowProject(selectedId, latest => {
+        invariant(productionCheckpoint(latest) === expected, "Offer atau plan berubah. Buka kembali report.");
+        return acceptProductionReport(latest, incoming, hash, new Date().toISOString(), replacement, current);
+      });
+      invariant(hasProductionReceipt(saved, incoming), "Receipt report belum terverifikasi.");
+      setProductionReport(null);
+      if (current && hasProductionReceipt(saved, incoming, true)) navigate(`/wizard/${encodeURIComponent(selectedId)}?mode=ads`);
+      else toast.success("Report disimpan dalam riwayat produksi.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Production Report gagal disimpan.");
+    } finally { setSavingCompletion(false); }
   }
 
   async function confirmCompletion() {
@@ -745,6 +794,44 @@ export default function Dashboard() {
       </Dialog>
 
       <input type="file" accept=".json,application/json" ref={completionFileRef} className="hidden" onChange={importCompletion} />
+      <Dialog open={!!productionReport} onOpenChange={open => { if (!open && !savingCompletion) setProductionReport(null); }}>
+        <DialogContent className="max-h-[85vh] overflow-auto">
+          <DialogTitle>Review Production Report APF</DialogTitle>
+          <DialogDescription>Tinjau kesiapan, cakupan, dan konflik sebelum menyimpan ke proyek ACS.</DialogDescription>
+          {productionReport && <>
+            <p>Paket: {productionReport.envelope.payload.offerSnapshot.packages
+              .filter(pkg => productionReport.envelope.payload.selectedPackageIds.includes(pkg.packageId)).map(pkg => pkg.title).join(", ")}</p>
+            {missingReportTarget && <label>Proyek asal tidak ditemukan. Pilih proyek dengan binding yang sama.
+              <select value={completionTarget} disabled={savingCompletion} onChange={event => {
+                setReviewedReport(false);
+                void selectCompletionTarget(event.target.value);
+              }}>
+                <option value="">Pilih proyek</option>
+                {projects.filter(p => p.ecosystemProjectId === productionReport.envelope.payload.ecosystemProjectId)
+                  .map(p => <option key={p.id} value={p.id}>{p.name} ({p.id})</option>)}
+              </select>
+            </label>}
+            <ul>{productionReport.envelope.payload.results.map(result => {
+              const item = productionReport.envelope.payload.offerSnapshot.items.find(i => i.itemId === result.itemId);
+              return <li key={result.itemId}>{item?.title} · {result.status} · {result.fulfillment}
+                {result.product ? " · " + result.product.title : ""}
+                {result.externalNote ? " · " + result.externalNote : ""}
+                {result.scope || result.productSummary ? " · " + [result.scope, result.productSummary].filter(Boolean).join(" · ") :
+                  result.status === "ready" && result.fulfillment !== "external" ? " · Cakupan perlu review manual" : ""}
+              </li>;
+            })}</ul>
+            {completionProject && reportConflicts(completionProject, productionReport).map(conflict =>
+              <p key={conflict.field}>{conflict.field}: ACS {conflict.current || "kosong"} · Snapshot {conflict.original || "kosong"}</p>)}
+            <label><input type="checkbox" checked={reviewedReport} disabled={savingCompletion} onChange={e => setReviewedReport(e.target.checked)} />
+              {" "}Saya sudah memeriksa kesiapan dan cakupan untuk paket terpilih.</label>
+          </>}
+          <DialogFooter>
+            <Button variant="outline" disabled={savingCompletion} onClick={() => setProductionReport(null)}>Batal</Button>
+            <Button disabled={!completionProject || !reviewedReport || savingCompletion || loadingCompletionTarget}
+              onClick={() => void confirmProductionReport()}>{savingCompletion ? "Memverifikasi…" : "Konfirmasi dan simpan"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={completionPreview !== null} onOpenChange={open => {
         if (!open && !savingCompletion) { completionLookup.current++; setCompletion(null); setLegacyCompletion(null); }
       }}>

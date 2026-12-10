@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { exportOfferHandoff, getForgeReadiness } from "@/lib/forgeHandoff";
 import { toast } from "sonner";
+import { ProductionPlanAction } from "./ProductionPlanAction";
 
 export async function downloadForgeOffer(project: unknown, mode: "approved" | "express" = "approved") {
   const raw = await exportOfferHandoff(project, mode);
@@ -27,10 +28,12 @@ export function ForgeProductionAction({ project, onExport, disabled, mode = "app
   mode?: "approved" | "express";
 }) {
   const { eligible, completed, missing, ready } = getForgeReadiness(project, mode);
-  if (!eligible || completed) return null;
+  if (!eligible) return null;
+  const plan = mode === "approved" && <ProductionPlanAction project={project} />;
+  if (completed) return plan;
   if (!ready) return <p className="text-xs text-muted-foreground">Data produksi yang diperlukan: {missing.map(field => labels[field]).join(", ")}.</p>;
-  return <Button type="button" variant="outline" disabled={disabled} onClick={async () => {
+  return <>{plan}<Button type="button" variant="outline" disabled={disabled} onClick={async () => {
     try { await (onExport ? onExport() : downloadForgeOffer(project, mode)); }
     catch (error) { toast.error(error instanceof Error ? error.message : "Offer tidak dapat diekspor."); }
-  }}>Buat Produk di APF</Button>;
+  }}>Buat Produk di APF</Button></>;
 }

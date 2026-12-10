@@ -38,7 +38,8 @@ import { cn, safeCopyToClipboard, handleAIError } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
 import { generateAIContent, parseRequiredAIJSON } from "@/services/aiService";
 import { buildMetaAdsCampaignPack, carouselOfferReview, downloadMetaAdsCampaignPack, outdatedCarouselReason } from "@/lib/metaAdsCampaignPack";
-import { offerCampaignContext, readOffer } from "@/lib/workflowData";
+import { readOffer } from "@/lib/workflowData";
+import { productionAdsOfferContext } from "@/lib/productionReport";
 import { downloadEcosystemBlueprint, buildEcosystemBlueprint } from "@/lib/ecosystemBlueprint";
 import { buildRevisionPromptContext } from "@/utils/revisionPromptHelper";
 
@@ -193,7 +194,7 @@ export default function CampaignPackReviewHub({
       painPoints: project?.painPoint?.output || project?.problemAnalysis?.output || project?.sharedBusinessContext?.painPoints,
       validation: project?.validation?.output || project?.marketValidation?.output,
       positioning: project?.positioning?.output || project?.brandPositioning?.output,
-      offer: offerCampaignContext(project),
+      offer: productionAdsOfferContext(project),
       angles: project?.marketingAngles?.output || project?.adsGeneratedAngles || campaignPack.image_ads,
       copywriting: project?.copyDirection?.output || campaignPack.copy_assets,
       selectedCharacter: project?.adsInputState?.ugcCharacterProfile || project?.adsInputState?.selectedCharacter || null,
