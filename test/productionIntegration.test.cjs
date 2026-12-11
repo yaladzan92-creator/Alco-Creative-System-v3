@@ -17,6 +17,11 @@ const source = {
       { id: 'main-b', name: 'Workbook', description: 'Latihan', price: 30000 }] },
 };
 const bonus = { name: 'Checklist', description: 'Daftar cek', value: 15000 };
+const ebookSummary = 'Panduan ini memuat langkah menyiapkan materi pembelajaran dan latihan yang dapat digunakan oleh guru.';
+const ebookPreparation = 'Tentukan satu tujuan pembelajaran yang dapat diamati. Pilih contoh yang dekat dengan pengalaman siswa, lalu siapkan pertanyaan pemantik untuk memeriksa pemahaman awal sebelum membagikan lembar latihan.';
+const ebookPractice = 'Minta siswa mengerjakan satu contoh secara mandiri. Tinjau jawaban bersama, catat kesalahan yang paling sering muncul, dan gunakan catatan itu untuk merancang latihan berikutnya.';
+const ebookContent = ['# Panduan', '## Ringkasan', ebookSummary, '## Persiapan materi', ebookPreparation,
+  '### Latihan evaluasi', ebookPractice, '```md', '## Judul contoh dalam kode', '```'].join('\n\n');
 const tiered = {
   ...source, offerData: { ...source.offerData, structureType: 'tiered', tierPackages: [
     { id: 'tier-a', name: 'Starter', features: ['Akses dasar'], bonuses: [{ id: 'bonus-a', ...bonus }], finalPrice: 79000, isRecommended: true },
@@ -86,7 +91,9 @@ test('A.3 accepts exact plan, resumes one reserved Product, and preserves the ol
     let stored = await createDatabase(root).load(async () => []);
     const item = stored.projects[0].productionWorkspace.revisions[revision].items[first.itemId];
     assert.equal(work.startProduction(item).reservedProductId, item.reservedProductId);
-    const product = { id: item.reservedProductId, projectId: project.id, title: 'Panduan', type: 'ebook', content: 'Hasil aktual' };
+    const product = { id: item.reservedProductId, projectId: project.id, title: 'Panduan', type: 'ebook', content: ebookContent };
+    await assert.rejects(work.confirmResult(stored.projects[0], item, [{ ...product, content: 'Hasil aktual' }]),
+      /Konten produk tidak memuat teks materi yang memadai/);
     await createDatabase(root).save({ ...stored, products: [product] });
     stored = await createDatabase(root).load(async () => []);
     const ready = await work.confirmResult(stored.projects[0], item, stored.products);
@@ -139,10 +146,8 @@ test('A.4 actual APF export and ACS receiver gate packages, bind snapshot, and h
     const project = { ...source, productionPlan: prepared.metadata };
     const preview = await work.previewPlan(prepared.raw);
     const [first, second] = preview.envelope.payload.items;
-    const summary = 'Panduan ini memuat langkah menyiapkan materi pembelajaran dan latihan yang dapat digunakan oleh guru.';
     const existing = { id: 'prod-1', projectId: 'old-library', title: 'Panduan', type: 'ebook',
-      content: ['# Panduan', '## Ringkasan', summary, '## Persiapan materi', '### Latihan evaluasi',
-        '```md', '## Judul contoh dalam kode', '```'].join('\n\n') };
+      content: ebookContent };
     let workspace = work.acceptPlan(preview, [], [existing], {
       [first.itemId]: { fulfillment: 'existing_apf', productId: existing.id, productType: 'ebook' },
       [second.itemId]: { fulfillment: 'external', externalNote: 'Pemenuhan dikonfirmasi.' },
@@ -150,6 +155,10 @@ test('A.4 actual APF export and ACS receiver gate packages, bind snapshot, and h
     const id = workspace.productionWorkspace.active;
     const packages = preview.envelope.payload.packages.map(pkg => pkg.packageId);
     await assert.rejects(prepareReport(workspace, [existing], packages), /belum siap/);
+    const shortEbook = { ...existing, content: ['# Panduan', '## Ringkasan', ebookSummary,
+      '## Persiapan materi', '### Latihan evaluasi'].join('\n\n') };
+    await assert.rejects(work.confirmResult(workspace, workspace.productionWorkspace.revisions[id].items[first.itemId], [shortEbook]),
+      /Isi bacaan Ebook Premium masih terlalu singkat/);
     for (const item of [first, second]) {
       const confirmed = await work.confirmResult(workspace, workspace.productionWorkspace.revisions[id].items[item.itemId], [existing]);
       workspace = work.updateWorkItem(workspace, id, item.itemId, () => confirmed);
@@ -158,7 +167,7 @@ test('A.4 actual APF export and ACS receiver gate packages, bind snapshot, and h
     assert.equal((await prepareReport(report.project, [existing], packages)).raw, report.raw);
     const received = await readReport(report.raw);
     const result = received.envelope.payload.results.find(row => row.itemId === first.itemId);
-    assert.equal(result.productSummary, summary);
+    assert.equal(result.productSummary, ebookSummary);
     assert.equal(result.scope, 'Persiapan materi · Latihan evaluasi');
     const external = received.envelope.payload.results.find(row => row.itemId === second.itemId);
     assert.equal(external.productSummary, undefined);
@@ -175,14 +184,16 @@ test('A.4 actual APF export and ACS receiver gate packages, bind snapshot, and h
     changedSource.offerData.selectedOption.promise = 'Revisi strategi';
     assert.equal(await reportIsCurrent(changedSource, received), false);
     assert.equal(productionAdsOfferContext(changedSource).production.status, 'not_confirmed_for_current_offer');
-    const changedProduct = { ...existing, content: 'Isi diubah tanpa perubahan readiness' };
+    const revisedSummary = 'Panduan ini menambahkan penilaian berpasangan agar siswa dapat memberi umpan balik sebelum guru meninjau hasil latihan.';
+    const changedProduct = { ...existing, content: ebookContent.replace(ebookSummary, revisedSummary)
+      .replace('### Latihan evaluasi', '### Penilaian berpasangan') };
     await assert.rejects(prepareReport(report.project, [changedProduct], packages), /belum siap/);
     const changedResult = await work.confirmResult(report.project, report.project.productionWorkspace.revisions[id].items[first.itemId], [changedProduct]);
     const changedWorkspace = work.updateWorkItem(report.project, id, first.itemId, () => changedResult);
     const revised = await readReport((await prepareReport(changedWorkspace, [changedProduct], packages)).raw);
-    const withoutMetadata = revised.envelope.payload.results.find(row => row.itemId === first.itemId);
-    assert.equal(withoutMetadata.productSummary, undefined);
-    assert.equal(withoutMetadata.scope, undefined);
+    const revisedItem = revised.envelope.payload.results.find(row => row.itemId === first.itemId);
+    assert.equal(revisedItem.productSummary, revisedSummary);
+    assert.equal(revisedItem.scope, result.scope.replace('Latihan evaluasi', 'Penilaian berpasangan'));
     const accepted = acceptProductionReport(saved, revised, await reportFingerprint(revised), '2026-12-10T00:02:00Z', false, true);
     assert.notEqual(revised.envelope.payload.results[0].resultRevisionId, received.envelope.payload.results[0].resultRevisionId);
     assert.equal(Object.values(accepted.productionReports)[0].latest.confirmedAt, '2026-12-10T00:02:00Z');
