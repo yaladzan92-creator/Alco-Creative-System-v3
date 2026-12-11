@@ -456,10 +456,14 @@ ATURAN SINKRONISASI:
   };
 
   const handleCopyVideoScript = () => {
+    if (campaignPack.video_ads.length === 0) {
+      toast.info(`Belum ada materi video untuk mode ${campaignPack.video_pack_meta?.mode_label || "aktif"}. Silakan generate di Video Ads Studio terlebih dahulu.`);
+      return;
+    }
     const text = campaignPack.video_ads
-      .map(vid => `[${vid.title}]\nPersona: ${vid.persona}\nPacing: ${vid.visual_pacing}\nHook Script (0-3s): ${vid.hook_script}\nFull Script:\n${vid.full_script || vid.hook_script}`)
+      .map(vid => `[${vid.title}]\nMode: ${vid.production_mode || campaignPack.video_pack_meta?.selected_mode || "human_led"}\nPersona/Talent: ${vid.persona}\nPacing: ${vid.visual_pacing}\nHook Script: ${vid.hook_script}\nFull Script:\n${vid.full_script || vid.hook_script}`)
       .join("\n\n");
-    handleCopyText(text, "Video Script UGC");
+    handleCopyText(text, "Materi Video Ads");
   };
 
   const handleCopyLandingBlueprint = () => {
@@ -570,14 +574,17 @@ ${img.final_prompt || img.visual_description}
 \`\`\`
 `).join("\n")}
 
-### 6. DIRECTION VIDEO ADS (UGC & SCRIPT)
-${campaignPack.video_ads.map((vid, i) => `
+### 6. DIRECTION VIDEO ADS (${campaignPack.video_pack_meta?.mode_label || "VIDEO ADS STUDIO"})
+- **Mode Produksi**: ${campaignPack.video_pack_meta?.mode_label || "Human Led"}
+- **Status Produksi**: ${campaignPack.video_pack_meta?.status || "not_generated"}${campaignPack.video_pack_meta?.creative_strategy_label ? `\n- **Strategi Kreatif**: ${campaignPack.video_pack_meta.creative_strategy_label}` : ""}
+${campaignPack.video_ads.length > 0 ? campaignPack.video_ads.map((vid, i) => `
 #### Video Script Variant ${i + 1}: ${vid.title}
-- **Persona**: ${vid.persona}
+- **Talent / Format**: ${vid.persona}
 - **Visual Pacing**: ${vid.visual_pacing}
-- **Hook (0-3s)**: ${vid.hook_script}
-- **Naskah Lengkap**: ${vid.full_script || vid.hook_script}
-`).join("\n")}
+- **Hook**: ${vid.hook_script}
+- **Naskah & Prompt Lengkap**:
+${vid.full_script || vid.hook_script}
+`).join("\n") : "\nBelum ada output video yang digenerate untuk mode terpilih.\n"}
 
 ### 7. CAROUSEL SLIDE DECK (5 SLIDES)
 ${campaignPack.carousel_ads.map((car) => `
@@ -1174,90 +1181,133 @@ ${campaignPack.policy_flags.map(p => `- [!] ${p}`).join("\n")}
         {/* ========================================== */}
         {/* BLOCK 3: VIDEO ADS PORTAL CARD */}
         {/* ========================================== */}
-        <Card className="p-6 border-2 border-rose-500/30 dark:border-rose-500/20 rounded-3xl bg-card shadow-md space-y-5 text-left">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/50 pb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center font-bold text-sm shrink-0 border border-rose-500/20">
-                <Video className="w-5 h-5 text-rose-500" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base font-heading font-black uppercase text-foreground tracking-tight">
-                    3. Video Ads Studio (UGC Script & Directions)
-                  </h3>
-                  <span className="px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-300 border border-rose-500/20 text-[10px] font-bold">
-                    Script UGC 30 Detik Ready
-                  </span>
+        {(() => {
+          const vMeta = campaignPack.video_pack_meta;
+          const vStatus = vMeta?.status || "not_generated";
+          const vStatusLabel =
+            vStatus === "video_rendered"
+              ? "Video Dirender"
+              : vStatus === "prompt_generated"
+              ? "Prompt Google Flow Siap"
+              : vStatus === "script_generated"
+              ? "Script Siap"
+              : "Belum Digenerate";
+          const activeVideoItem = campaignPack.video_ads[0];
+
+          return (
+            <Card className="p-6 border-2 border-rose-500/30 dark:border-rose-500/20 rounded-3xl bg-card shadow-md space-y-5 text-left">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/50 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center font-bold text-sm shrink-0 border border-rose-500/20">
+                    <Video className="w-5 h-5 text-rose-500" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-base font-heading font-black uppercase text-foreground tracking-tight">
+                        3. Video Ads Studio ({vMeta?.mode_label || "Multi-Format"})
+                      </h3>
+                      <span className={cn(
+                        "px-2.5 py-0.5 rounded-full border text-[10px] font-bold",
+                        vStatus === "not_generated"
+                          ? "bg-amber-500/10 text-amber-600 dark:text-amber-300 border-amber-500/25"
+                          : "bg-rose-500/10 text-rose-600 dark:text-rose-300 border-rose-500/20"
+                      )}>
+                        {vStatusLabel}
+                      </span>
+                      {vMeta?.creative_strategy_label && (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-500 border border-indigo-500/20 text-[10px] font-bold">
+                          {vMeta.creative_strategy_label}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground font-sans mt-0.5">
+                      {activeVideoItem
+                        ? activeVideoItem.visual_pacing
+                        : `Mode aktif: ${vMeta?.mode_label || "Human Led"}. Generate materi video di Video Ads Studio untuk melengkapi Campaign Pack.`}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-xs text-muted-foreground font-sans mt-0.5">
-                  Naskah narasi video organik, hook 0-3 detik, dan pengarah persona kreator.
-                </p>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    onClick={() => handleRegenerateSingleSection("videoScripts", "Video Ads")}
+                    disabled={loadingSection.videoScripts}
+                    size="sm"
+                    variant="outline"
+                    className="h-9 px-3 text-xs font-bold uppercase tracking-wider text-rose-600 border-rose-200 dark:border-rose-800 bg-rose-50/20 cursor-pointer flex items-center gap-1.5"
+                  >
+                    {loadingSection.videoScripts ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCcw className="w-3.5 h-3.5" />}
+                    <span>Regen</span>
+                  </Button>
+
+                  <Button
+                    onClick={handleCopyVideoScript}
+                    disabled={!activeVideoItem}
+                    size="sm"
+                    variant="secondary"
+                    className="h-9 px-3 text-xs font-bold uppercase tracking-wider bg-secondary hover:bg-secondary/80 text-foreground cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-rose-500" />
+                    <span>Copy</span>
+                  </Button>
+                </div>
               </div>
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <Button
-                onClick={() => handleRegenerateSingleSection("videoScripts", "Video Ads")}
-                disabled={loadingSection.videoScripts}
-                size="sm"
-                variant="outline"
-                className="h-9 px-3 text-xs font-bold uppercase tracking-wider text-rose-600 border-rose-200 dark:border-rose-800 bg-rose-50/20 cursor-pointer flex items-center gap-1.5"
-              >
-                {loadingSection.videoScripts ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCcw className="w-3.5 h-3.5" />}
-                <span>Regen</span>
-              </Button>
+              {/* Quick Snapshot Preview */}
+              {activeVideoItem ? (
+                <div className="p-4 bg-rose-500/5 rounded-2xl border border-rose-500/15 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] font-black uppercase text-rose-600 dark:text-rose-400 font-mono tracking-wider">
+                      TALENT / FORMAT & HOOK UTAMA
+                    </span>
+                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-300 font-mono">
+                      Format: 9:16 Reels / TikTok ({vMeta?.mode_label || "Video Ads"})
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="p-3 bg-card/80 rounded-xl border border-border/40 space-y-1">
+                      <span className="text-[9px] font-black uppercase text-muted-foreground font-mono">TALENT / PENDEKATAN</span>
+                      <p className="text-xs font-bold text-foreground font-sans">
+                        {activeVideoItem.persona}
+                      </p>
+                    </div>
+                    <div className="p-3 bg-card/80 rounded-xl border border-border/40 space-y-1">
+                      <span className="text-[9px] font-black uppercase text-rose-600 dark:text-rose-400 font-mono">HOOK SCENE 1</span>
+                      <p className="text-xs font-bold text-foreground font-sans line-clamp-2">
+                        "{activeVideoItem.hook_script}"
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 bg-amber-500/5 rounded-2xl border border-amber-500/20 flex items-start gap-3">
+                  <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                  <div className="space-y-1 text-xs">
+                    <p className="font-bold text-foreground">
+                      Belum ada materi video yang digenerate untuk mode {vMeta?.mode_label || "aktif"}.
+                    </p>
+                    <p className="text-muted-foreground">
+                      Buka Studio Video Ads untuk membuat production pack 3 scene (atau pilih mode lain yang sudah memiliki output untuk dimasukkan ke Campaign Pack).
+                    </p>
+                  </div>
+                </div>
+              )}
 
-              <Button
-                onClick={handleCopyVideoScript}
-                size="sm"
-                variant="secondary"
-                className="h-9 px-3 text-xs font-bold uppercase tracking-wider bg-secondary hover:bg-secondary/80 text-foreground cursor-pointer flex items-center gap-1.5"
-              >
-                <Copy className="w-3.5 h-3.5 text-rose-500" />
-                <span>Copy</span>
-              </Button>
-            </div>
-          </div>
-
-          {/* Quick Snapshot Preview */}
-          <div className="p-4 bg-rose-500/5 rounded-2xl border border-rose-500/15 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[10px] font-black uppercase text-rose-600 dark:text-rose-400 font-mono tracking-wider">
-                CREATOR PERSONA & HOOK 0-3s
-              </span>
-              <span className="text-[10px] font-extrabold px-2 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-300 font-mono">
-                Format: Reel / TikTok UGC
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="p-3 bg-card/80 rounded-xl border border-border/40 space-y-1">
-                <span className="text-[9px] font-black uppercase text-muted-foreground font-mono">PERSONA KREATOR</span>
-                <p className="text-xs font-bold text-foreground font-sans">
-                  {campaignPack.video_ads[0]?.persona || "Kreator Edukasi Digital"}
-                </p>
-              </div>
-              <div className="p-3 bg-card/80 rounded-xl border border-border/40 space-y-1">
-                <span className="text-[9px] font-black uppercase text-rose-600 dark:text-rose-400 font-mono">HOOK VERBAL (0-3s)</span>
-                <p className="text-xs font-bold text-foreground font-sans line-clamp-2">
-                  "{campaignPack.video_ads[0]?.hook_script || "Stop scroll sebentar kalau kamu lagi bisnis!"}"
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Dedicated Subpage Entry Button */}
-          {onSwitchTab && (
-            <div className="pt-1 flex justify-end">
-              <Button
-                onClick={() => onSwitchTab("video")}
-                className="w-full sm:w-auto h-10 px-5 bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl shadow-sm cursor-pointer flex items-center justify-center gap-2"
-              >
-                <Eye className="w-4 h-4 text-rose-200" />
-                <span>🚀 Masuk Studio Halaman Video Script →</span>
-              </Button>
-            </div>
-          )}
-        </Card>
+              {/* Dedicated Subpage Entry Button */}
+              {onSwitchTab && (
+                <div className="pt-1 flex justify-end">
+                  <Button
+                    onClick={() => onSwitchTab("video")}
+                    className="w-full sm:w-auto h-10 px-5 bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs uppercase tracking-wider rounded-xl shadow-sm cursor-pointer flex items-center justify-center gap-2"
+                  >
+                    <Eye className="w-4 h-4 text-rose-200" />
+                    <span>🚀 Masuk Studio Halaman Video Ads →</span>
+                  </Button>
+                </div>
+              )}
+            </Card>
+          );
+        })()}
 
         {/* ========================================== */}
         {/* BLOCK 4: LANDING PAGE PORTAL CARD */}
