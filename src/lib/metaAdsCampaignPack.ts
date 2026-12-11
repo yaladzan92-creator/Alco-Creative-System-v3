@@ -2,6 +2,12 @@ import { approvedWorkflowValue, contextFingerprint, offerCampaignContext, readAp
   toScalarNumber, toScalarString } from "./workflowData";
 import { DEFAULT_DEPENDENCY_MAP } from "./projectSchema";
 import { mergeWorkflowResult } from "@/services/brandIntelligence";
+import {
+  resolveCampaignPackVideoAds,
+  type CreativeStrategyId,
+  type VideoProductionMode,
+  type VideoProductionStatus,
+} from "./videoAdsStudio.ts";
 
 export interface MetaAdsCampaignPack {
   // Legacy / Direct compatibility fields
@@ -84,11 +90,33 @@ export interface MetaAdsCampaignPack {
   video_ads: Array<{
     id: string;
     title: string;
+    production_mode?: VideoProductionMode;
+    creative_strategy?: CreativeStrategyId;
+    status?: VideoProductionStatus;
     hook_script: string;
     visual_pacing: string;
     persona: string;
     full_script?: string;
+    scenes?: Array<{
+      sceneKey: string;
+      title: string;
+      objective: string;
+      durationSeconds: number;
+      visualDescription: string;
+      spokenScript: string;
+      overlayText: string;
+      imagePrompt?: string;
+      googleFlowPrompt?: string;
+    }>;
   }>;
+  video_pack_meta?: {
+    selected_mode: VideoProductionMode;
+    mode_label: string;
+    creative_strategy?: CreativeStrategyId;
+    creative_strategy_label?: string;
+    status: VideoProductionStatus;
+    has_output: boolean;
+  };
   tracking_checklist: string[];
   policy_flags: string[];
   assumptions: string[];
@@ -318,27 +346,17 @@ export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
         }
       ];
 
-  // 7. Video Ads (grounded in project scripts)
-  const rawVideo = project?.adsInputState?.generatedVideoDirections || project?.generatedVideoDirections || project?.copyDirection?.output?.videoScripts || project?.marketingAngles?.output?.videoScripts;
-  const video_ads = Array.isArray(rawVideo) && rawVideo.length > 0
-    ? rawVideo.map((v: any, idx: number) => ({
-        id: v.id || `video_${idx + 1}`,
-        title: v.title || `Video Ad Script ${idx + 1} - ${productName}`,
-        hook_script: v.hookScript || v.hook || hooks[idx] || "2 detik pertama yang menghentikan scroll jari audiens.",
-        visual_pacing: v.pacing || v.visualPacing || "High energy 1.5s cuts dengan pop-up text overlays.",
-        persona: v.persona || `Kreator UGC Relevan (${targetAudience})`,
-        full_script: v.fullScript || v.script || undefined
-      }))
-    : [
-        {
-          id: "vid_1",
-          title: `UGC Pattern Interrupt Video Script (9:16) - ${productName}`,
-          hook_script: hooks[0] ? `"${hooks[0]}"` : `"Jujur ya, kalau kamu masih pusing menghadapi ${painPoint}, kamu wajib tonton video ini sampai habis..."`,
-          visual_pacing: "Jump cuts tiap 1.5 detik dengan teks popup kontras & efek suara letupan (pop sound).",
-          persona: `Kreator UGC santai & jujur mewakili profil ${targetAudience}.`,
-          full_script: `0-3s: Hook kejutan ("${hooks[0] || 'Stop scroll!'}"). 3-10s: Tunjukkan masalah (${painPoint}). 10-20s: Demo solusi instan ${productName} (${usp}). 20-30s: Call to Action tegas (${ctas[0]}).`
-        }
-      ];
+  // 7. Video Ads (mode-aware resolution without dummy UGC fallback for ungenerated modes)
+  const videoResolution = resolveCampaignPackVideoAds(project);
+  const video_ads = videoResolution.items;
+  const video_pack_meta = {
+    selected_mode: videoResolution.selectedMode,
+    mode_label: videoResolution.modeLabel,
+    ...(videoResolution.creativeStrategy ? { creative_strategy: videoResolution.creativeStrategy } : {}),
+    ...(videoResolution.creativeStrategyLabel ? { creative_strategy_label: videoResolution.creativeStrategyLabel } : {}),
+    status: videoResolution.status,
+    has_output: videoResolution.hasOutput,
+  };
 
   // 8. Creative Strategy, Strategy Recommendations
   const primaryAngle = project?.marketingAngles?.selectedOption?.angles?.[0]?.title || project?.marketingAngles?.output?.primaryAngle || project?.sharedBusinessContext?.primaryMarketingAngle || bi.brandIdentity.positioning || "Direct Response Solution Offer";
@@ -409,6 +427,7 @@ export function buildMetaAdsCampaignPack(project: any): MetaAdsCampaignPack {
     image_ads,
     carousel_ads,
     video_ads,
+    video_pack_meta,
     tracking_checklist: [
       "Pasang Meta Pixel & Dataset pada Landing Page / Checkout Page",
       "Konfigurasi Conversions API (CAPI) untuk akurasi pelacakan data hingga 95%+",

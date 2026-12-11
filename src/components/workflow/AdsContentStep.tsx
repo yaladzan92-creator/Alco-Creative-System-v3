@@ -49,9 +49,34 @@ import { motion, AnimatePresence } from "framer-motion";
 import UGCCharacterFlow from "./UGCCharacterFlow";
 import LandingBuilder from "./LandingBuilder";
 import CampaignPackReviewHub from "./CampaignPackReviewHub";
+import NonUgcVideoStudio from "./NonUgcVideoStudio";
 import { carouselOfferReview, carouselReviewFingerprint, defaultCarouselGoal } from "@/lib/metaAdsCampaignPack";
 import { downloadEcosystemBlueprint } from "@/lib/ecosystemBlueprint";
 import { buildRevisionPromptContext } from "@/utils/revisionPromptHelper";
+import {
+  applyVideoRecommendationToConfig,
+  buildNonUgcPromptPayload,
+  buildVideoRecommendationPrompt,
+  buildVideoStrategyFingerprint,
+  CREATIVE_STRATEGIES,
+  extractVideoStrategySnapshot,
+  isNonUgcProductionMode,
+  isRecommendationStale,
+  normalizeNonUgcConfigs,
+  parseAndNormalizeNonUgcPack,
+  resolveInitialVideoMode,
+  resolveModeProductionStatus,
+  resolveSelectedVideoPackMode,
+  validateVideoRecommendation,
+  VIDEO_PRODUCTION_MODE_ORDER,
+  VIDEO_PRODUCTION_MODES,
+  type NonUgcModeConfig,
+  type NonUgcProductionMode,
+  type NonUgcProductionPack,
+  type VideoProductionMode,
+  type VideoProductionStatus,
+  type VideoRecommendationRecord,
+} from "@/lib/videoAdsStudio";
 
 interface AdsContentStepProps {
   project: any;
@@ -206,6 +231,42 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
   const [aiNoteLoading, setAiNoteLoading] = React.useState<Record<string, boolean>>({});
   const [regenerateSceneLoading, setRegenerateSceneLoading] = React.useState<Record<string, boolean>>({});
 
+  // --- MULTI-FORMAT VIDEO ADS STUDIO STATES ---
+  const videoStrategySnapshot = React.useMemo(
+    () => extractVideoStrategySnapshot(project, project?.adsInputState),
+    [project]
+  );
+  const currentVideoFingerprint = React.useMemo(
+    () => buildVideoStrategyFingerprint(project),
+    [project]
+  );
+  const [activeVideoMode, setActiveVideoMode] = React.useState<VideoProductionMode>(() =>
+    resolveInitialVideoMode(project?.adsInputState)
+  );
+  const [selectedVideoPackMode, setSelectedVideoPackMode] = React.useState<VideoProductionMode>(() =>
+    resolveSelectedVideoPackMode(project?.adsInputState)
+  );
+  const [videoRecommendation, setVideoRecommendation] = React.useState<VideoRecommendationRecord | null>(
+    () => project?.adsInputState?.videoRecommendation ?? null
+  );
+  const [videoRecommendationLoading, setVideoRecommendationLoading] = React.useState<boolean>(false);
+  const [videoRecommendationError, setVideoRecommendationError] = React.useState<string | null>(null);
+  const [nonUgcConfigs, setNonUgcConfigs] = React.useState<Record<NonUgcProductionMode, NonUgcModeConfig>>(() =>
+    normalizeNonUgcConfigs(project?.adsInputState?.nonUgcConfigs, extractVideoStrategySnapshot(project, project?.adsInputState))
+  );
+  const [nonUgcOutputs, setNonUgcOutputs] = React.useState<Partial<Record<NonUgcProductionMode, NonUgcProductionPack>>>(
+    () => project?.adsInputState?.nonUgcOutputs ?? {}
+  );
+  const [nonUgcLoading, setNonUgcLoading] = React.useState<boolean>(false);
+  const [videoProductionStatuses, setVideoProductionStatuses] = React.useState<Partial<Record<VideoProductionMode, VideoProductionStatus>>>(
+    () => project?.adsInputState?.videoProductionStatuses ?? {}
+  );
+
+  const activeProjectIdRef = React.useRef<string>(String(project?.id || project?.uid || ""));
+  const lastLoadedProjectIdRef = React.useRef<string>(String(project?.id || project?.uid || ""));
+  const recRequestTokenRef = React.useRef<number>(0);
+  const nonUgcRequestTokenRef = React.useRef<number>(0);
+
   // State for the 9 core fields
   const [platform, setPlatform] = React.useState<string>("Instagram Feed");
   const [imageFormat, setImageFormat] = React.useState<string>("4:5");
@@ -319,6 +380,29 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
       if (s.scene1Note) setScene1Note(s.scene1Note);
       if (s.scene2Note) setScene2Note(s.scene2Note);
       if (s.scene3Note) setScene3Note(s.scene3Note);
+    }
+
+    const nextProjId = String(project?.id || project?.uid || "");
+    activeProjectIdRef.current = nextProjId;
+    const isProjectSwitch = lastLoadedProjectIdRef.current !== nextProjId;
+    if (isProjectSwitch) {
+      lastLoadedProjectIdRef.current = nextProjId;
+      recRequestTokenRef.current += 1;
+      nonUgcRequestTokenRef.current += 1;
+      setVideoRecommendationLoading(false);
+      setNonUgcLoading(false);
+      setVideoRecommendationError(null);
+      if (!project?.adsInputState?.ugcOutput) setUgcOutput(null);
+    }
+
+    const ads = project?.adsInputState;
+    if (ads || isProjectSwitch) {
+      setActiveVideoMode(resolveInitialVideoMode(ads));
+      setSelectedVideoPackMode(resolveSelectedVideoPackMode(ads));
+      setVideoRecommendation(ads?.videoRecommendation ?? null);
+      setNonUgcConfigs(normalizeNonUgcConfigs(ads?.nonUgcConfigs, extractVideoStrategySnapshot(project, ads)));
+      setNonUgcOutputs(ads?.nonUgcOutputs ?? {});
+      setVideoProductionStatuses(ads?.videoProductionStatuses ?? {});
     }
 
     if (project?.adsRecommendationsState) {
@@ -781,6 +865,16 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
         selectedCharacterId,
         characterLibrary,
         ugcOutput,
+        scene1Note,
+        scene2Note,
+        scene3Note,
+
+        activeVideoMode,
+        selectedVideoPackMode,
+        videoRecommendation,
+        nonUgcConfigs,
+        nonUgcOutputs,
+        videoProductionStatuses,
         ...inputUpdates,
       },
       adsRecommendationsState: recommendations,
@@ -1832,9 +1926,195 @@ Important rules:
     }
   };
 
-  const hasOutput = (activeFormat === "image" && generatedAngles.length > 0) || 
-                    (activeFormat === "carousel" && generatedCarousel.length > 0) || 
-                    (activeFormat === "video" && (generatedVideoDirections.length > 0 || !!ugcOutput)) ||
+  // --- MULTI-FORMAT VIDEO ADS HANDLERS (RECOMMENDATION ENGINE & SHARED NON-UGC GENERATOR) ---
+  const handleSelectVideoMode = (mode: VideoProductionMode) => {
+    setActiveVideoMode(mode);
+    saveStateToProject({ adsInputState: { activeVideoMode: mode } });
+  };
+
+  const handleSelectVideoPackMode = (mode: VideoProductionMode) => {
+    setSelectedVideoPackMode(mode);
+    saveStateToProject({ adsInputState: { selectedVideoPackMode: mode } });
+    toast.success(`Campaign Pack Video diset ke mode ${VIDEO_PRODUCTION_MODES[mode].shortLabel}.`);
+  };
+
+  const handleToggleVideoRendered = (mode: VideoProductionMode, rendered: boolean) => {
+    const nextStatus: VideoProductionStatus = rendered
+      ? "video_rendered"
+      : resolveModeProductionStatus(mode, {
+          ...project,
+          adsInputState: {
+            ...(project?.adsInputState || {}),
+            ugcOutput,
+            nonUgcOutputs,
+            videoProductionStatuses: {
+              ...videoProductionStatuses,
+              [mode]: undefined,
+            },
+          },
+        });
+    const updatedStatuses = { ...videoProductionStatuses, [mode]: nextStatus };
+    setVideoProductionStatuses(updatedStatuses);
+    saveStateToProject({ adsInputState: { videoProductionStatuses: updatedStatuses } });
+  };
+
+  const handleRecommendVideoStrategy = async () => {
+    const capturedProjectId = activeProjectIdRef.current;
+    const requestToken = ++recRequestTokenRef.current;
+    setVideoRecommendationLoading(true);
+    setVideoRecommendationError(null);
+    try {
+      const { prompt, systemInstruction } = buildVideoRecommendationPrompt(videoStrategySnapshot);
+      const response = await generateAIContent(prompt, systemInstruction);
+      if (activeProjectIdRef.current !== capturedProjectId || recRequestTokenRef.current !== requestToken) {
+        return;
+      }
+
+      const parsed = safeParseJSON(response.text, null);
+      const validated = validateVideoRecommendation(parsed, videoStrategySnapshot);
+      const record: VideoRecommendationRecord = {
+        strategyFingerprint: currentVideoFingerprint,
+        generatedAt: new Date().toISOString(),
+        recommendation: validated,
+      };
+      setVideoRecommendation(record);
+      saveStateToProject({ adsInputState: { videoRecommendation: record } });
+      toast.success(
+        `Rekomendasi AI selesai: ${VIDEO_PRODUCTION_MODES[validated.recommendedMode].shortLabel} (${CREATIVE_STRATEGIES[validated.creativeStrategy].label})`
+      );
+    } catch (err: any) {
+      if (activeProjectIdRef.current !== capturedProjectId || recRequestTokenRef.current !== requestToken) {
+        return;
+      }
+      const message = err?.message || "Gagal menganalisis strategi video ads.";
+      setVideoRecommendationError(message);
+      handleAIError(err, "Gagal membuat rekomendasi video ads AI.");
+    } finally {
+      if (activeProjectIdRef.current === capturedProjectId && recRequestTokenRef.current === requestToken) {
+        setVideoRecommendationLoading(false);
+      }
+    }
+  };
+
+  const handleApplyVideoRecommendation = (overrideMode?: VideoProductionMode) => {
+    if (!videoRecommendation?.recommendation) return;
+    const result = applyVideoRecommendationToConfig({
+      recommendation: videoRecommendation.recommendation,
+      targetMode: overrideMode,
+      humanLedState: {
+        ugcCharacterSource,
+        ugcGender,
+        ugcAgeRange,
+        ugcTargetDemographic,
+        ugcTopicFocus,
+        ugcModelImage,
+        selectedCharacterId,
+        scene1Note,
+        scene2Note,
+        scene3Note,
+      },
+      nonUgcConfigs,
+    });
+
+    setActiveVideoMode(result.appliedMode);
+    setNonUgcConfigs(result.nonUgcConfigs);
+    if (result.appliedMode === "human_led") {
+      setUgcGender(result.humanLedState.ugcGender);
+      setUgcAgeRange(result.humanLedState.ugcAgeRange);
+      setUgcTargetDemographic(result.humanLedState.ugcTargetDemographic);
+      setUgcTopicFocus(result.humanLedState.ugcTopicFocus);
+      setScene1Note(result.humanLedState.scene1Note);
+      setScene2Note(result.humanLedState.scene2Note);
+      setScene3Note(result.humanLedState.scene3Note);
+    }
+
+    saveStateToProject({
+      adsInputState: {
+        activeVideoMode: result.appliedMode,
+        nonUgcConfigs: result.nonUgcConfigs,
+        ugcGender: result.humanLedState.ugcGender,
+        ugcAgeRange: result.humanLedState.ugcAgeRange,
+        ugcTargetDemographic: result.humanLedState.ugcTargetDemographic,
+        ugcTopicFocus: result.humanLedState.ugcTopicFocus,
+        scene1Note: result.humanLedState.scene1Note,
+        scene2Note: result.humanLedState.scene2Note,
+        scene3Note: result.humanLedState.scene3Note,
+      },
+    });
+
+    toast.success(`Konfigurasi ${VIDEO_PRODUCTION_MODES[result.appliedMode].shortLabel} diselaraskan dengan rekomendasi AI.`);
+    if (result.characterPreservedNotice) {
+      toast.info(result.characterPreservedNotice);
+    }
+  };
+
+  const handleGenerateNonUgcVideo = async (mode: NonUgcProductionMode) => {
+    if (!isNonUgcProductionMode(mode)) return;
+    const capturedProjectId = activeProjectIdRef.current;
+    const requestToken = ++nonUgcRequestTokenRef.current;
+    setNonUgcLoading(true);
+    try {
+      const cfg = nonUgcConfigs[mode];
+      const { prompt, systemInstruction } = buildNonUgcPromptPayload({
+        mode,
+        config: cfg,
+        snapshot: videoStrategySnapshot,
+        campaignContext: getCampaignContext(),
+      });
+      const response = await generateAIContent(prompt, systemInstruction);
+      if (activeProjectIdRef.current !== capturedProjectId || nonUgcRequestTokenRef.current !== requestToken) {
+        return;
+      }
+
+      const parsed = safeParseJSON(response.text, null);
+      const pack = parseAndNormalizeNonUgcPack(parsed, mode, cfg);
+      const nextOutputs = { ...nonUgcOutputs, [mode]: pack };
+      const nextStatuses: Partial<Record<VideoProductionMode, VideoProductionStatus>> = {
+        ...videoProductionStatuses,
+        [mode]: "prompt_generated",
+      };
+
+      setNonUgcOutputs(nextOutputs);
+      setVideoProductionStatuses(nextStatuses);
+      setSelectedVideoPackMode(mode);
+      setActiveSubTab("output");
+
+      saveStateToProject({
+        adsInputState: {
+          activeVideoMode: mode,
+          selectedVideoPackMode: mode,
+          nonUgcConfigs,
+          nonUgcOutputs: nextOutputs,
+          videoProductionStatuses: nextStatuses,
+        },
+      });
+      toast.success(`Paket Produksi ${VIDEO_PRODUCTION_MODES[mode].shortLabel} (3 Scene Google Flow) berhasil dibuat!`);
+    } catch (err: any) {
+      if (activeProjectIdRef.current !== capturedProjectId || nonUgcRequestTokenRef.current !== requestToken) {
+        return;
+      }
+      handleAIError(err, `Gagal membuat paket video ${VIDEO_PRODUCTION_MODES[mode].shortLabel}.`);
+    } finally {
+      if (activeProjectIdRef.current === capturedProjectId && nonUgcRequestTokenRef.current === requestToken) {
+        setNonUgcLoading(false);
+      }
+    }
+  };
+
+  const activeNonUgcOutput =
+    activeVideoMode !== "human_led" ? nonUgcOutputs[activeVideoMode] ?? null : null;
+
+  const hasAnyVideoOutput =
+    Boolean(ugcOutput) ||
+    generatedVideoDirections.length > 0 ||
+    Boolean(nonUgcOutputs.product_led || nonUgcOutputs.motion_led || nonUgcOutputs.story_led);
+
+  const hasOutput = (activeFormat === "image" && generatedAngles.length > 0) ||
+                    (activeFormat === "carousel" && generatedCarousel.length > 0) ||
+                    (activeFormat === "video" &&
+                      (activeVideoMode === "human_led"
+                        ? (generatedVideoDirections.length > 0 || !!ugcOutput)
+                        : Boolean(activeNonUgcOutput))) ||
                     (activeFormat === "landing");
 
   return (
@@ -1946,12 +2226,12 @@ Important rules:
             },
             {
               id: "video",
-              title: "4. Video Ads dengan Karakter",
-              badge: ugcOutput ? "✓ 3 Scene Pack" : "Karakter & Script",
-              desc: "Karakter AI, 3 Scene Google Flow & Script",
+              title: "4. Video Ads Studio",
+              badge: hasAnyVideoOutput ? "✓ 3 Scene Pack" : "4 Mode • Flow",
+              desc: "Human, Product, Motion & Story + Google Flow",
               icon: Film,
               activeColor: "border-rose-500 bg-rose-500/10 text-rose-400 ring-2 ring-rose-500/20 shadow-md",
-              badgeColor: ugcOutput ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" : "bg-rose-500/20 text-rose-300 border-rose-500/30",
+              badgeColor: hasAnyVideoOutput ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30" : "bg-rose-500/20 text-rose-300 border-rose-500/30",
               iconColor: "text-rose-400",
             },
             {
@@ -2018,12 +2298,12 @@ Important rules:
               <h3 className="text-sm md:text-base font-heading font-black uppercase tracking-tight text-foreground">
                 {activeFormat === "image" && "Studio 2: Gambar Iklan (3 Angles A/B/C)"}
                 {activeFormat === "carousel" && "Studio 3: Carousel Ads (5-Slide Story Pack)"}
-                {activeFormat === "video" && "Studio 4: Video Ads dengan Karakter & Google Flow AI"}
+                {activeFormat === "video" && `Studio 4: Video Ads Multi-Format (${VIDEO_PRODUCTION_MODES[activeVideoMode].shortLabel})`}
               </h3>
               <p className="text-xs text-muted-foreground font-sans mt-0.5">
                 {activeFormat === "image" && "Formulasikan prompt foto fotorealistik (Emosional, Solusi, Lifestyle) + copywriting iklan."}
                 {activeFormat === "carousel" && "Buat naskah & prompt visual 5 slide edukasi & penawaran berurutan."}
-                {activeFormat === "video" && "Rancang karakter visual konsisten, naskah 3 scene (Hook • Solution • CTA), dan prompt video Google Flow."}
+                {activeFormat === "video" && VIDEO_PRODUCTION_MODES[activeVideoMode].description}
               </p>
             </div>
           </div>
@@ -2080,6 +2360,260 @@ Important rules:
         </div>
       )}
 
+      {/* MULTI-FORMAT VIDEO STRATEGY & 4-MODE SELECTOR HUB */}
+      {activeFormat === "video" && (() => {
+        const recRecord = videoRecommendation;
+        const rec = recRecord?.recommendation;
+        const isStale = isRecommendationStale(recRecord, currentVideoFingerprint);
+
+        return (
+          <div className="space-y-4 text-left">
+            {/* AI Recommendation Card */}
+            <Card className="p-5 border border-indigo-500/30 rounded-3xl bg-card shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/10 text-indigo-500 border border-indigo-500/20 text-[10px] font-black uppercase tracking-wider">
+                      <Brain className="w-3.5 h-3.5" /> Video Ads Strategy Advisor
+                    </span>
+                    {videoStrategySnapshot.offerStatus !== "approved" && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-300 border border-amber-500/25 text-[10px] font-bold">
+                        Offer: {videoStrategySnapshot.offerStatus === "draft_not_approved" ? "Draft Belum Approved" : "Belum Ada Offer"}
+                      </span>
+                    )}
+                  </div>
+                  <h4 className="text-sm font-heading font-black uppercase tracking-tight text-foreground">
+                    Rekomendasi Format & Konfigurasi Produksi Berbasis Strategi Step 1–8
+                  </h4>
+                  <p className="text-[11px] text-muted-foreground">
+                    Niche: <strong className="text-foreground">{videoStrategySnapshot.niche}</strong> • Audiens:{" "}
+                    <strong className="text-foreground">{videoStrategySnapshot.audience}</strong>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleRecommendVideoStrategy}
+                    disabled={videoRecommendationLoading}
+                    className="h-9 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase text-[10.5px] tracking-wider rounded-xl cursor-pointer flex items-center gap-1.5"
+                  >
+                    {videoRecommendationLoading ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menganalisis...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                        <span>{rec ? "Perbarui Rekomendasi AI" : "Rekomendasikan AI"}</span>
+                      </>
+                    )}
+                  </Button>
+
+                  {rec && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleApplyVideoRecommendation()}
+                      className="h-9 px-3.5 border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 font-black uppercase text-[10.5px] tracking-wider rounded-xl cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Terapkan Rekomendasi</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {videoRecommendationError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-500">
+                  {videoRecommendationError} (Konfigurasi dan hasil Anda tetap dipertahankan.)
+                </div>
+              )}
+
+              {isStale && (
+                <div
+                  data-testid="video-recommendation-stale-banner"
+                  className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-700 dark:text-amber-300 flex items-center justify-between gap-2"
+                >
+                  <span>
+                    Strategi proyek (Step 1–8 / Offer / Brand) telah berubah sejak rekomendasi terakhir dibuat.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleRecommendVideoStrategy}
+                    className="font-black uppercase tracking-wider underline shrink-0 cursor-pointer"
+                  >
+                    Analisis Ulang
+                  </button>
+                </div>
+              )}
+
+              {rec && (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-border/50 text-xs">
+                  <div className="lg:col-span-5 p-3.5 rounded-2xl bg-indigo-500/5 border border-indigo-500/20 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500">
+                        Mode Terbaik Disarankan
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[9.5px] font-black">
+                        {CREATIVE_STRATEGIES[rec.creativeStrategy]?.label}
+                      </span>
+                    </div>
+                    <p className="font-black text-foreground">
+                      {VIDEO_PRODUCTION_MODES[rec.recommendedMode].label}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      {rec.modeRationale}
+                    </p>
+                  </div>
+
+                  <div className="lg:col-span-4 p-3.5 rounded-2xl bg-secondary/25 border border-border/60 space-y-1.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-muted-foreground block">
+                      Fokus Pesan, Hook & Talent
+                    </span>
+                    <p className="text-[11px] text-foreground">
+                      <strong className="font-bold">Hook:</strong> {rec.strategicConfig.hook}
+                    </p>
+                    <p className="text-[11px] text-foreground">
+                      <strong className="font-bold">Talent:</strong>{" "}
+                      {rec.talentConfig.talentNeeded
+                        ? `${rec.talentConfig.roleLabel} (${rec.talentConfig.gender}, ${rec.talentConfig.ageRange}) — ${rec.talentConfig.targetDemographic}`
+                        : "Tidak memerlukan talent (fokus produk/visual)"}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      <strong className="text-foreground">Audio:</strong>{" "}
+                      {rec.productionConfig.voiceoverNeeded ? "Voiceover Indonesia" : "Musik + SFX + Teks Overlay"}
+                    </p>
+                  </div>
+
+                  <div className="lg:col-span-3 p-3.5 rounded-2xl bg-secondary/25 border border-border/60 space-y-1.5">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-muted-foreground block">
+                      Alternatif Selain UGC
+                    </span>
+                    <div className="space-y-1">
+                      {rec.alternativeModes.slice(0, 2).map((alt) => (
+                        <button
+                          key={alt.mode}
+                          type="button"
+                          onClick={() => handleApplyVideoRecommendation(alt.mode)}
+                          className="w-full text-left p-2 rounded-xl bg-background/60 hover:bg-indigo-500/10 border border-border/60 transition-colors cursor-pointer"
+                        >
+                          <div className="text-[10.5px] font-black text-foreground">
+                            {VIDEO_PRODUCTION_MODES[alt.mode].shortLabel} →
+                          </div>
+                          <div className="text-[10px] text-muted-foreground line-clamp-2">{alt.reason}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {rec.warnings.length > 0 && (
+                    <div className="lg:col-span-12 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-700 dark:text-amber-300">
+                      {rec.warnings.join(" • ")}
+                    </div>
+                  )}
+                </div>
+              )}
+            </Card>
+
+            {/* 4 Production Mode Selector */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {VIDEO_PRODUCTION_MODE_ORDER.map((modeId) => {
+                const meta = VIDEO_PRODUCTION_MODES[modeId];
+                const isActive = activeVideoMode === modeId;
+                const isRec = rec?.recommendedMode === modeId;
+                const status = resolveModeProductionStatus(modeId, {
+                  ...project,
+                  adsInputState: {
+                    ...(project?.adsInputState || {}),
+                    ugcOutput,
+                    generatedVideoDirections,
+                    nonUgcOutputs,
+                    videoProductionStatuses,
+                  },
+                });
+                const statusText =
+                  status === "video_rendered"
+                    ? "Dirender"
+                    : status === "prompt_generated"
+                    ? "Prompt Siap"
+                    : status === "script_generated"
+                    ? "Script Siap"
+                    : "Belum Dibuat";
+
+                return (
+                  <button
+                    key={modeId}
+                    type="button"
+                    onClick={() => handleSelectVideoMode(modeId)}
+                    className={cn(
+                      "p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2",
+                      isActive
+                        ? "border-rose-500 bg-rose-500/10 ring-2 ring-rose-500/25 shadow-sm"
+                        : "border-border/80 bg-card hover:bg-secondary/40"
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-rose-500">
+                        {meta.shortLabel}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {isRec && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-black">
+                            AI Pick
+                          </span>
+                        )}
+                        <span
+                          className={cn(
+                            "px-1.5 py-0.5 rounded text-[9px] font-bold border",
+                            status === "not_generated"
+                              ? "bg-secondary text-muted-foreground border-border"
+                              : "bg-emerald-500/10 text-emerald-500 border-emerald-500/25"
+                          )}
+                        >
+                          {statusText}
+                        </span>
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs font-black text-foreground leading-snug">{meta.label}</div>
+                      <p className="text-[10px] text-muted-foreground line-clamp-2 mt-0.5">{meta.bestFor}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Active Campaign Pack Video Source Selector */}
+            <div className="p-3 bg-secondary/20 border border-border/70 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <span className="text-[11px] font-bold text-muted-foreground">
+                Mode video yang dikirim ke <strong className="text-foreground">Campaign Pack (Review Hub)</strong>:
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {VIDEO_PRODUCTION_MODE_ORDER.map((modeId) => (
+                  <button
+                    key={modeId}
+                    type="button"
+                    onClick={() => handleSelectVideoPackMode(modeId)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border cursor-pointer transition-colors",
+                      selectedVideoPackMode === modeId
+                        ? "bg-emerald-600 text-white border-emerald-600"
+                        : "bg-background text-muted-foreground border-border hover:text-foreground"
+                    )}
+                  >
+                    {VIDEO_PRODUCTION_MODES[modeId].shortLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* INSTANT LAUNCH PAD / EMPTY STATE FOR OUTPUT TAB WHEN NOTHING HAS BEEN GENERATED YET */}
       {activeFormat !== "landing" && activeFormat !== "review" && activeSubTab === "output" && !hasOutput && (
         <Card className="p-8 md:p-12 text-center border border-border bg-card rounded-3xl max-w-2xl mx-auto space-y-6 shadow-md animate-in fade-in duration-300">
@@ -2092,12 +2626,16 @@ Important rules:
             </div>
             <h3 className="text-xl font-heading font-black uppercase tracking-tight text-foreground">
               {activeFormat === "video"
-                ? "Formulasikan Video Ads dengan Karakter & Google Flow"
+                ? activeVideoMode === "human_led"
+                  ? "Formulasikan Video Ads dengan Karakter & Google Flow"
+                  : `Buat Paket Produksi ${VIDEO_PRODUCTION_MODES[activeVideoMode].label}`
                 : `Generate Konten ${activeFormat === "image" ? "Single Image" : "Carousel Deck"} Siap Pakai`}
             </h3>
             <p className="text-xs text-muted-foreground font-sans max-w-md mx-auto leading-relaxed">
               {activeFormat === "video"
-                ? "Rancang profil karakter konsisten & naskah 3 scene (Hook 8s • Solution 8s • CTA 8s) lengkap dengan prompt Google Flow siap pakai."
+                ? activeVideoMode === "human_led"
+                  ? "Rancang profil karakter konsisten & naskah 3 scene (Hook 8s • Solution 8s • CTA 8s) lengkap dengan prompt Google Flow siap pakai."
+                  : VIDEO_PRODUCTION_MODES[activeVideoMode].description
                 : "Seluruh data riset Step 1–8 telah terintegrasi secara otomatis. Tekan tombol di bawah untuk langsung menghasilkan copywriting dan prompt visual instan."}
             </p>
           </div>
@@ -2108,13 +2646,17 @@ Important rules:
                 if (activeFormat === "image") handleGenerateAngles();
                 else if (activeFormat === "carousel") handleGenerateCarousel();
                 else if (activeFormat === "video") {
-                  handleGenerateUGCCharacterFlow();
+                  if (activeVideoMode === "human_led") {
+                    handleGenerateUGCCharacterFlow();
+                  } else {
+                    handleGenerateNonUgcVideo(activeVideoMode);
+                  }
                 }
               }}
-              disabled={anglesLoading || carouselLoading || ugcLoading}
+              disabled={anglesLoading || carouselLoading || ugcLoading || nonUgcLoading}
               className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase tracking-wider text-xs h-12 px-7 rounded-xl shadow-lg shadow-indigo-600/20 cursor-pointer flex items-center justify-center gap-2"
             >
-              {(anglesLoading || carouselLoading || ugcLoading) ? (
+              {(anglesLoading || carouselLoading || ugcLoading || nonUgcLoading) ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
                   <span>Memproses Konten AI...</span>
@@ -2124,7 +2666,9 @@ Important rules:
                   <Sparkles className="w-4 h-4 text-amber-300" />
                   <span>
                     {activeFormat === "video"
-                      ? "Generate Video Ads dengan Karakter"
+                      ? activeVideoMode === "human_led"
+                        ? "Generate Video Ads dengan Karakter"
+                        : `Generate ${VIDEO_PRODUCTION_MODES[activeVideoMode].shortLabel} (3 Scene)`
                       : `Generate Konten ${activeFormat.toUpperCase()} Sekarang`}
                   </span>
                 </>
@@ -2143,7 +2687,13 @@ Important rules:
               className="w-full sm:w-auto text-xs font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground h-12 px-5 rounded-xl border-border cursor-pointer flex items-center justify-center gap-1.5"
             >
               <Sliders className="w-3.5 h-3.5 text-indigo-400" />
-              <span>{activeFormat === "video" ? "Buka Form Video Karakter" : "⚙️ Edit Detail Parameter"}</span>
+              <span>
+                {activeFormat === "video"
+                  ? activeVideoMode === "human_led"
+                    ? "Buka Form Video Karakter"
+                    : `Buka Pengaturan ${VIDEO_PRODUCTION_MODES[activeVideoMode].shortLabel}`
+                  : "⚙️ Edit Detail Parameter"}
+              </span>
             </Button>
           </div>
         </Card>
@@ -3577,7 +4127,8 @@ Important rules:
 
           {activeFormat === "video" && (
             <div className="space-y-8 animate-in fade-in duration-300">
-              <UGCCharacterFlow
+              {activeVideoMode === "human_led" ? (
+                <UGCCharacterFlow
                   activeSubTab={activeSubTab}
                   setActiveSubTab={setActiveSubTab}
                   ugcCharacterSource={ugcCharacterSource}
@@ -3616,8 +4167,49 @@ Important rules:
                   aiNoteLoading={aiNoteLoading}
                   handleRegenerateScene={handleRegenerateScene}
                   regenerateSceneLoading={regenerateSceneLoading}
+                  productionStatus={resolveModeProductionStatus("human_led", {
+                    ...project,
+                    adsInputState: {
+                      ...(project?.adsInputState || {}),
+                      ugcOutput,
+                      generatedVideoDirections,
+                      videoProductionStatuses,
+                    },
+                  })}
+                  onToggleRendered={(rendered) => handleToggleVideoRendered("human_led", rendered)}
+                  isSelectedForCampaignPack={selectedVideoPackMode === "human_led"}
+                  onSelectForCampaignPack={() => handleSelectVideoPackMode("human_led")}
                 />
-
+              ) : (
+                <NonUgcVideoStudio
+                  mode={activeVideoMode}
+                  activeSubTab={activeSubTab}
+                  setActiveSubTab={setActiveSubTab}
+                  config={nonUgcConfigs[activeVideoMode]}
+                  onChangeConfig={(updater) => {
+                    const updatedModeCfg = updater(nonUgcConfigs[activeVideoMode]);
+                    const nextConfigs = { ...nonUgcConfigs, [activeVideoMode]: updatedModeCfg };
+                    setNonUgcConfigs(nextConfigs);
+                    saveStateToProject({ adsInputState: { nonUgcConfigs: nextConfigs } });
+                  }}
+                  output={activeNonUgcOutput}
+                  loading={nonUgcLoading}
+                  onGenerate={() => handleGenerateNonUgcVideo(activeVideoMode)}
+                  strategySnapshot={videoStrategySnapshot}
+                  productionStatus={resolveModeProductionStatus(activeVideoMode, {
+                    ...project,
+                    adsInputState: {
+                      ...(project?.adsInputState || {}),
+                      nonUgcOutputs,
+                      videoProductionStatuses,
+                    },
+                  })}
+                  onToggleRendered={(rendered) => handleToggleVideoRendered(activeVideoMode, rendered)}
+                  isSelectedForCampaignPack={selectedVideoPackMode === activeVideoMode}
+                  onSelectForCampaignPack={() => handleSelectVideoPackMode(activeVideoMode)}
+                  coverImage={ugcProductCoverImage}
+                />
+              )}
             </div>
           )}
 

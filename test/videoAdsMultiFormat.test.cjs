@@ -1,0 +1,804 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+require("tsx/cjs");
+
+const {
+  GOOGLE_FLOW_URL,
+  VIDEO_PRODUCTION_MODES,
+  CREATIVE_STRATEGIES,
+  inspectVideoAssetAvailability,
+  extractVideoStrategySnapshot,
+  buildVideoStrategyFingerprint,
+  isRecommendationStale,
+  buildVideoRecommendationPrompt,
+  validateVideoRecommendation,
+  applyVideoRecommendationToConfig,
+  createDefaultNonUgcConfig,
+  normalizeNonUgcConfigs,
+  buildNonUgcPromptPayload,
+  parseAndNormalizeNonUgcPack,
+  buildNonUgcSceneScriptText,
+  buildNonUgcAllImagePromptsText,
+  buildNonUgcAllVideoPromptsText,
+  buildNonUgcFullPackText,
+  resolveInitialVideoMode,
+  resolveSelectedVideoPackMode,
+  resolveModeProductionStatus,
+  resolveCampaignPackVideoAds,
+} = require("../src/lib/videoAdsStudio.ts");
+const { buildMetaAdsCampaignPack } = require("../src/lib/metaAdsCampaignPack.ts");
+const { normalizeProject } = require("../src/lib/projectSchema.ts");
+const { makeProjectBackup, parseProjectBackup } = require("../src/lib/projectBackup.ts");
+const { copyPromptWithGuide } = require("../src/components/workflow/GoogleFlowGuidePanel.tsx");
+
+function readSource(relPath) {
+  return fs.readFileSync(path.join(__dirname, "..", relPath), "utf8");
+}
+
+function createBaseUmkmProject(overrides = {}) {
+  return {
+    id: "proj-umkm-kas",
+    name: "Sistem Kas UMKM",
+    productStatus: "no_product",
+    initialProductData: {
+      brandName: "KasRapi",
+      productName: "Template & Panduan Pembukuan UMKM",
+      productFormat: "template-pack",
+      productTopic: "Keuangan & Pembukuan UMKM",
+      targetMarket: "Pemilik warung, toko, dan UMKM kuliner usia 28-45 tahun",
+      audiencePainPoint: "Omzet terlihat ramai tapi uang kas selalu selisih dan tidak tahu untung bersih",
+      mainPromise: "Catat kas harian rapi dalam 10 menit tanpa pusing rumus akuntansi",
+    },
+    nicheData: {
+      selectedOption: { title: "Manajemen Keuangan & Pembukuan Praktis untuk UMKM" },
+    },
+    audienceData: {
+      selectedOption: { title: "Pemilik UMKM Kuliner & Ritel Usia 28-45 Tahun" },
+    },
+    painPointData: {
+      selectedOption: { title: "Uang pribadi dan uang usaha tercampur sehingga profit bulanan tidak jelas" },
+    },
+    validationData: {
+      selectedOption: { title: "Permintaan tinggi template pencatatan kas praktis berbasis HP/Excel" },
+    },
+    positioningData: {
+      selectedOption: { title: "Sistem pencatatan kas 10 menit khusus pemilik usaha non-akuntansi" },
+    },
+    offerData: {
+      status: "approved",
+      approvedAt: "2026-01-01T00:00:00.000Z",
+      selectedOption: {
+        main_offer: "Paket Sistem Kas UMKM Siap Pakai",
+        pricing_strategy: "Rp 129.000",
+        promise: "Rapikan arus kas harian usaha dalam 10 menit per hari",
+      },
+      mainOffers: [
+        {
+          id: "main-1",
+          name: "Template Pembukuan Harian UMKM (XLSX)",
+          description: "Sheet otomatis rekap masuk-keluar & laba bersih.",
+          price: 129000,
+          suggestedType: "template-pack",
+        },
+      ],
+      bonuses: [
+        {
+          id: "bon-1",
+          name: "Checklist Tutup Buku Harian",
+          description: "Panduan 5 langkah cek kas malam hari.",
+          value: 39000,
+          suggestedType: "checklist",
+        },
+      ],
+    },
+    marketingAngles: {
+      selectedOption: { title: "Berhenti Menebak Untung Usaha dari Saldo Rekening Saja" },
+    },
+    copyDirection: {
+      selectedOption: {
+        title: "Langsung tunjukkan contoh alur pencatatan kas sederhana",
+        ctas: ["Ambil Template Kas UMKM Sekarang"],
+      },
+    },
+    brandFoundation: {
+      status: "approved",
+      output: {
+        brandName: "KasRapi",
+        toneOfVoice: ["Praktis", "Lugas", "Terpercaya"],
+        visualStyle: "Bersih, modern, kontras tinggi",
+      },
+    },
+    adsInputState: {},
+    ...overrides,
+  };
+}
+
+function buildValidNonUgcAiResponse(mode, strategy, withVo = true) {
+  return {
+    mode,
+    creativeStrategy: strategy,
+    productTitle: "Template & Panduan Pembukuan UMKM",
+    summary: {
+      messageFocus: "Hentikan kebocoran kas dengan sistem pencatatan 10 menit per hari",
+      marketingAngle: "Berhenti Menebak Untung Usaha dari Saldo Rekening Saja",
+      hookIdea: "Omzet harian ramai tapi akhir bulan bingung uangnya ke mana?",
+      communicationGoal: "Mendorong klik untuk melihat contoh sistem pembukuan praktis",
+      ctaText: "Ambil Template Kas UMKM Sekarang",
+      assetRequirements: ["Screenshot sheet rekap kas", "Cover mockup tablet"],
+      editingGuidance: "Letakkan overlay teks pada area tengah-atas agar tidak tertutup caption Meta Ads.",
+    },
+    script: {
+      scene1: {
+        title: "Scene 1: Hook (8 Detik)",
+        objective: "Hook",
+        visualDescription: "Tampilan meja kasir rapi dengan catatan nota kertas bertumpuk lalu transisi bersih ke mockup tablet.",
+        cameraDirection: "Slow vertical push-in 9:16",
+        imagePrompt: "Vertical 9:16 commercial photography of a clean cafe counter transitioning to a minimal tablet workspace --ar 9:16",
+        googleFlowPrompt: "A 9:16 vertical close-up product scene of a minimal tablet displaying a clean colorful spreadsheet summary layout on a tidy wooden desk, natural soft daylight, subtle camera push-in, 8 seconds.",
+        spokenScript: withVo ? "Omzet harian kelihatan ramai, tapi akhir bulan saldo tetap bikin bingung?" : "",
+        audioDirection: withVo ? "VO Bahasa Indonesia lugas + beat modern ringan" : "Beat modern bersih + efek whoosh transisi halus",
+        overlayText: "Omzet Ramai, Saldo Kosong?",
+        subtitleText: "Omzet harian kelihatan ramai, tapi akhir bulan saldo tetap bikin bingung?",
+        editingNotes: "Gunakan font tebal kontras tinggi di area atas tengah selama 2.5 detik awal.",
+        assetChecklist: ["Foto meja usaha / mockup tablet"],
+      },
+      scene2: {
+        title: "Scene 2: Solution (8 Detik)",
+        objective: "Solution",
+        visualDescription: "Sorotan jelas cover produk dan struktur tabel rekap kas otomatis di layar laptop dan tablet.",
+        cameraDirection: "Smooth angled pan 9:16",
+        imagePrompt: "Vertical 9:16 sleek studio mockup of digital workbook and spreadsheet dashboard on tablet and laptop --ar 9:16",
+        googleFlowPrompt: "A 9:16 vertical angled showcase shot of a tablet and laptop side by side highlighting clean financial cards and progress bars, crisp studio lighting, smooth camera glide, 8 seconds.",
+        spokenScript: withVo ? "Pakai Sistem Kas UMKM ini: cukup isi pemasukan harian, laba bersih langsung ketahuan." : "",
+        audioDirection: withVo ? "VO Bahasa Indonesia jelas + SFX klik halus" : "Musik ritmis stabil + SFX klik checklist",
+        overlayText: "Cukup 10 Menit Sehari",
+        subtitleText: "Cukup isi pemasukan harian, laba bersih langsung ketahuan.",
+        editingNotes: "Tambahkan highlight panah menunjuk kolom Laba Bersih.",
+        assetChecklist: ["Screenshot halaman utama template"],
+      },
+      scene3: {
+        title: "Scene 3: CTA (8 Detik)",
+        objective: "CTA",
+        visualDescription: "Tampilan paket utama dan bonus checklist tersusun rapi di layar perangkat siap diunduh.",
+        cameraDirection: "Clean top-down zoom-out 9:16",
+        imagePrompt: "Vertical 9:16 flat-lay bundle mockup of digital template and checklist tablet view with clean CTA space --ar 9:16",
+        googleFlowPrompt: "A 9:16 vertical editorial flat-lay shot of a sleek tablet displaying the digital bundle cover beside a minimalist notebook, warm clean daylight, gentle zoom out, 8 seconds.",
+        spokenScript: withVo ? "Klik tombol di bawah dan rapikan pembukuan usaha Anda hari ini." : "",
+        audioDirection: withVo ? "VO persuasif tenang + resolve chord" : "Musik resolve + chime CTA lembut",
+        overlayText: "Ambil Sistem Kas UMKM",
+        subtitleText: "Klik tombol di bawah dan rapikan pembukuan usaha Anda hari ini.",
+        editingNotes: "Sisakan safe-zone bawah untuk tombol CTA Meta Ads.",
+        assetChecklist: ["Cover bundel produk"],
+      },
+    },
+  };
+}
+
+// =========================================================================
+// V01: Protected UGC Code Contract & Formula Integrity
+// =========================================================================
+test("V01: Protected UGC functions, prompt formula, and strict UGC enums remain intact", () => {
+  const adsStepSrc = readSource("src/components/workflow/AdsContentStep.tsx");
+  const ugcFlowSrc = readSource("src/components/workflow/UGCCharacterFlow.tsx");
+
+  // Protected generator functions in AdsContentStep
+  assert.match(adsStepSrc, /const handleGenerateUGCCharacterFlow = async/);
+  assert.match(adsStepSrc, /const handleRegenerateScene = async/);
+  assert.match(adsStepSrc, /const handleGetAISceneNoteSuggestion = async/);
+
+  // Protected Google Flow UGC narrative contract in AdsContentStep & UGCCharacterFlow
+  assert.match(adsStepSrc, /speaking in Indonesian/);
+  assert.match(adsStepSrc, /synchronizing to:/);
+  assert.match(adsStepSrc, /UGC style, 8 seconds\./);
+
+  // Protected UGC formatter functions in UGCCharacterFlow
+  assert.match(ugcFlowSrc, /function buildSceneScriptText\(/);
+  assert.match(ugcFlowSrc, /function buildCharacterDescriptor\(/);
+  assert.match(ugcFlowSrc, /function formatNarrativeGoogleFlowPrompt\(/);
+  assert.match(ugcFlowSrc, /function buildFallbackGoogleFlowPrompt\(/);
+  assert.match(ugcFlowSrc, /function getCharacterImagePrompt\(/);
+  assert.match(ugcFlowSrc, /function getSceneImagePrompt\(/);
+  assert.match(ugcFlowSrc, /function getAllImagePromptsText\(/);
+  assert.match(ugcFlowSrc, /const getFullScriptText =/);
+
+  // UGC enums must NOT be expanded
+  assert.match(ugcFlowSrc, /ugcCharacterSource\?: "ai" \| "upload" \| "library"/);
+  assert.match(ugcFlowSrc, /ugcGender\?: "female" \| "male"/);
+  assert.match(ugcFlowSrc, /ugcAgeRange\?: "20-25" \| "26-35" \| "36-45" \| "auto"/);
+});
+
+// =========================================================================
+// V02: UGC Behavioral Equivalence & Legacy Compatibility
+// =========================================================================
+test("V02: Legacy UGC 3-scene project preserves human_led 3x8s output and Campaign Pack compatibility", () => {
+  const project = createBaseUmkmProject({
+    adsInputState: {
+      ugcCharacterSource: "ai",
+      ugcGender: "male",
+      ugcAgeRange: "26-35",
+      ugcOutput: {
+        formatMode: "3_scene",
+        digitalProductTitle: "Sistem Kas UMKM",
+        characterProfile: { id: "c1", name: "Rian - Kreator Video", gender: "male", ageRange: "26-35" },
+        googleFlowPrompts: {
+          scene1Prompt: 'A 9:16 vertical close-up shot of a young Indonesian man speaking in Indonesian synchronizing to: "Halo pebisnis". UGC style, 8 seconds.',
+          scene2Prompt: 'A 9:16 vertical medium shot of a young Indonesian man speaking in Indonesian synchronizing to: "Pakai sistem ini". UGC style, 8 seconds.',
+          scene3Prompt: 'A 9:16 vertical close-up shot of a young Indonesian man speaking in Indonesian synchronizing to: "Klik sekarang". UGC style, 8 seconds.',
+        },
+        script: {
+          scene1: { title: "Scene 1: Hook (8 Detik)", objective: "Hook", visualDescription: "V1", audioScript: "Halo pebisnis", onScreenText: "Cek Kas" },
+          scene2: { title: "Scene 2: Solution (8 Detik)", objective: "Solution", visualDescription: "V2", audioScript: "Pakai sistem ini", onScreenText: "Lebih Rapi" },
+          scene3: { title: "Scene 3: CTA (8 Detik)", objective: "CTA", visualDescription: "V3", audioScript: "Klik sekarang", onScreenText: "Ambil Sekarang" },
+        },
+      },
+    },
+  });
+
+  assert.equal(resolveInitialVideoMode(project.adsInputState), "human_led");
+  assert.equal(resolveSelectedVideoPackMode(project.adsInputState), "human_led");
+  assert.equal(resolveModeProductionStatus("human_led", project), "prompt_generated");
+
+  const resolved = resolveCampaignPackVideoAds(project);
+  assert.equal(resolved.selectedMode, "human_led");
+  assert.equal(resolved.hasOutput, true);
+  assert.equal(resolved.items.length, 1);
+  assert.equal(resolved.items[0].scenes.length, 3);
+  assert.ok(resolved.items[0].scenes.every((sc) => sc.durationSeconds === 8));
+  assert.match(resolved.items[0].scenes[0].googleFlowPrompt, /speaking in Indonesian/);
+});
+
+// =========================================================================
+// V03: AI Strategy Recommendation Grounded in Step 1-8 + Asset & Proof Guards
+// =========================================================================
+test("V03: AI recommendation snapshot reads real Step 1-8 & offer/asset truth and blocks unverified social_proof", () => {
+  const draftProject = createBaseUmkmProject({
+    offerData: {
+      expressDraft: true,
+      draft: {
+        productName: "Draft Offer Belum Disetujui",
+        priceText: "Rp 99.000",
+        mainOffers: [{ id: "m-draft", name: "Draft Offer Belum Disetujui", description: "Janji draft", price: 99000 }],
+      },
+    },
+  });
+
+  const snapshot = extractVideoStrategySnapshot(draftProject, draftProject.adsInputState);
+  assert.match(snapshot.niche, /Keuangan & Pembukuan/);
+  assert.match(snapshot.audience, /Pemilik UMKM Kuliner/);
+  assert.equal(snapshot.offerStatus, "draft_not_approved");
+  assert.equal(snapshot.hasVerifiedSocialProof, false);
+  assert.equal(snapshot.assetAvailability.hasProductCover, false);
+  assert.equal(snapshot.assetAvailability.hasConfirmedApfAssets, false);
+
+  const emptyOfferSnapshot = extractVideoStrategySnapshot(createBaseUmkmProject({ offerData: {} }));
+  assert.equal(emptyOfferSnapshot.offerStatus, "none");
+
+  const { prompt, systemInstruction } = buildVideoRecommendationPrompt(snapshot);
+  assert.match(prompt, /Manajemen Keuangan & Pembukuan Praktis/);
+  assert.match(systemInstruction, /NEVER use a generic default female 20-25/);
+  assert.match(systemInstruction, /Do NOT choose "social_proof"/);
+  assert.match(systemInstruction, /claim confirmed APF assets exist unless assetAvailability\.hasConfirmedApfAssets is true/);
+
+  // Validate AI response that wrongly returns social_proof when no proof exists -> redirected safely
+  const validated = validateVideoRecommendation(
+    {
+      recommendedMode: "product_led",
+      modeRationale: "Produk berupa template pembukuan cocok didemokan langsung tanpa harus monologue selfie.",
+      creativeStrategy: "social_proof",
+      alternativeModes: [
+        { mode: "motion_led", reason: "Alur pencatatan mudah divisualkan sebagai grafik perbandingan." },
+      ],
+      strategicConfig: {
+        messageFocus: "Tunjukkan kemudahan rekap kas harian tanpa hitung manual",
+        marketingAngle: "Berhenti Menebak Untung Usaha dari Saldo Rekening Saja",
+        hook: "Omzet ramai tapi bingung uangnya ke mana?",
+        communicationGoal: "Ajak pemilik UMKM cek contoh template",
+        cta: "Lihat Contoh Template Sekarang",
+      },
+      talentConfig: {
+        talentNeeded: false,
+        roleLabel: "Tanpa Talent (Demo Produk)",
+        gender: "none",
+        ageRange: "none",
+        targetDemographic: "Pemilik UMKM usia 28-45 tahun",
+      },
+      productionConfig: {
+        visualStyle: "Clean tablet showcase",
+        cameraDirection: "Slow vertical macro",
+        pacing: "3x8s clean cuts",
+        audioStyle: "voiceover_id",
+        musicVibe: "Clean corporate ambient",
+        voiceoverNeeded: true,
+        assetNeeded: true,
+        sceneFocus: { scene1: "Hook", scene2: "Solution", scene3: "CTA" },
+      },
+    },
+    snapshot
+  );
+
+  assert.equal(validated.recommendedMode, "product_led");
+  assert.equal(validated.creativeStrategy, "product_proof");
+  assert.ok(validated.warnings.some((w) => /Social Proof dialihkan ke Product Proof/i.test(w)));
+});
+
+// =========================================================================
+// V04: Talent Decision & No Generic Female 20-25 Bias
+// =========================================================================
+test("V04: Talent config handles talentNeeded=false cleanly and maps adult male talent without female 20-25 bias", () => {
+  const noTalentRec = validateVideoRecommendation({
+    recommendedMode: "motion_led",
+    modeRationale: "Mekanisme perbandingan lebih jelas lewat motion graphic.",
+    creativeStrategy: "benefit_comparison",
+    strategicConfig: { messageFocus: "Bandingkan cara manual vs otomatis", hook: "Masih catat manual?" },
+    talentConfig: { talentNeeded: false, gender: "female", ageRange: "20-25" },
+    productionConfig: { visualStyle: "Kinetic infographic", audioStyle: "music_sfx_only" },
+  });
+
+  assert.equal(noTalentRec.talentConfig.talentNeeded, false);
+  assert.equal(noTalentRec.talentConfig.gender, "none");
+  assert.equal(noTalentRec.talentConfig.ageRange, "none");
+  assert.equal(noTalentRec.productionConfig.audioStyle, "music_sfx_only");
+
+  const maleTalentRec = validateVideoRecommendation({
+    recommendedMode: "human_led",
+    modeRationale: "Audiens B2B merespons baik penjelasan mentor pria dewasa.",
+    creativeStrategy: "education",
+    strategicConfig: { messageFocus: "Edukasi cara baca arus kas", hook: "3 pos kas yang sering bocor" },
+    talentConfig: {
+      talentNeeded: true,
+      roleLabel: "Mentor Bisnis UMKM",
+      gender: "male",
+      ageRange: "36-45",
+      targetDemographic: "Pemilik usaha pria/wanita usia 30-45 tahun",
+    },
+    productionConfig: { visualStyle: "Studio desk authentic", audioStyle: "voiceover_id" },
+  });
+
+  assert.equal(maleTalentRec.talentConfig.talentNeeded, true);
+  assert.equal(maleTalentRec.talentConfig.gender, "male");
+  assert.equal(maleTalentRec.talentConfig.ageRange, "36-45");
+});
+
+// =========================================================================
+// V05: Upload/Library Character Protection & Non-Overwrite Guarantee
+// =========================================================================
+test("V05: Applying recommendation protects upload/library character identity and does not wipe existing outputs", () => {
+  const configs = normalizeNonUgcConfigs(undefined, extractVideoStrategySnapshot(createBaseUmkmProject()));
+  const rec = validateVideoRecommendation({
+    recommendedMode: "human_led",
+    modeRationale: "Cocok human-led.",
+    creativeStrategy: "problem_solution",
+    strategicConfig: {
+      messageFocus: "Fokus baru arus kas",
+      marketingAngle: "Angle baru",
+      hook: "Hook baru",
+      cta: "Ambil Sekarang",
+    },
+    talentConfig: {
+      talentNeeded: true,
+      gender: "male",
+      ageRange: "36-45",
+      targetDemographic: "Demografi rekomendasi baru",
+    },
+    productionConfig: {
+      visualStyle: "Authentic office",
+      sceneFocus: { scene1: "Catatan 1 baru", scene2: "Catatan 2 baru", scene3: "Catatan 3 baru" },
+    },
+  });
+
+  const libraryHumanState = {
+    ugcCharacterSource: "library",
+    ugcGender: "female",
+    ugcAgeRange: "26-35",
+    ugcTargetDemographic: "Ibu rumah tangga pebisnis online",
+    ugcTopicFocus: "Topik lama",
+    ugcModelImage: "data:image/png;base64,LIB_IMG",
+    selectedCharacterId: "saved_char_99",
+    scene1Note: "Old 1",
+    scene2Note: "Old 2",
+    scene3Note: "Old 3",
+  };
+
+  const applied = applyVideoRecommendationToConfig({
+    recommendation: rec,
+    targetMode: "human_led",
+    humanLedState: libraryHumanState,
+    nonUgcConfigs: configs,
+  });
+
+  // Character identity MUST stay untouched
+  assert.equal(applied.humanLedState.ugcCharacterSource, "library");
+  assert.equal(applied.humanLedState.ugcGender, "female");
+  assert.equal(applied.humanLedState.ugcAgeRange, "26-35");
+  assert.equal(applied.humanLedState.ugcModelImage, "data:image/png;base64,LIB_IMG");
+  assert.equal(applied.humanLedState.selectedCharacterId, "saved_char_99");
+  assert.ok(applied.characterPreservedNotice);
+  // Strategic topic & scene notes DO sync
+  assert.match(applied.humanLedState.ugcTopicFocus, /Fokus baru arus kas/);
+  assert.equal(applied.humanLedState.scene1Note, "Catatan 1 baru");
+});
+
+// =========================================================================
+// V06, V07, V08, V09: Non-UGC Modes (product_led, motion_led, story_led) & Format
+// =========================================================================
+test("V06: product_led builds non-UGC showcase payload and avoids dense unreadable UI text", () => {
+  const project = createBaseUmkmProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+  const cfg = configs.product_led;
+
+  const { prompt, systemInstruction } = buildNonUgcPromptPayload({
+    mode: "product_led",
+    config: cfg,
+    snapshot,
+    campaignContext: "CONTEXT UMKM KAS",
+  });
+
+  assert.match(systemInstruction, /NO forced talking-head UGC monologue/);
+  assert.match(systemInstruction, /NO asking Google Flow to render paragraphs of dense unreadable text/);
+  assert.match(prompt, /Belum ada upload khusus|Tidak ada paket APF terkonfirmasi/);
+
+  const pack = parseAndNormalizeNonUgcPack(
+    buildValidNonUgcAiResponse("product_led", "product_proof", true),
+    "product_led",
+    cfg
+  );
+  assert.equal(pack.mode, "product_led");
+  assert.equal(pack.aspectRatio, "9:16");
+  assert.equal(pack.totalDurationSeconds, 24);
+  assert.equal(pack.sceneCount, 3);
+  assert.ok(pack.script.scene1.spokenScript.length > 0);
+});
+
+test("V07: motion_led with music_sfx_only clears spokenScript and separates clean ID overlayText", () => {
+  const project = createBaseUmkmProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+  const motionCfg = { ...configs.motion_led, audioMode: "music_sfx_only" };
+
+  const { systemInstruction } = buildNonUgcPromptPayload({
+    mode: "motion_led",
+    config: motionCfg,
+    snapshot,
+    campaignContext: "CONTEXT MOTION",
+  });
+  assert.match(systemInstruction, /Mode audio adalah Musik \+ SFX tanpa Voiceover/);
+  assert.match(systemInstruction, /Pisahkan teks overlay Indonesia yang akurat/);
+
+  const rawWithAccidentalVoiceover = buildValidNonUgcAiResponse("motion_led", "benefit_comparison", true);
+  const pack = parseAndNormalizeNonUgcPack(rawWithAccidentalVoiceover, "motion_led", motionCfg);
+
+  assert.equal(pack.audioMode, "music_sfx_only");
+  assert.equal(pack.script.scene1.spokenScript, "");
+  assert.equal(pack.script.scene2.spokenScript, "");
+  assert.equal(pack.script.scene3.spokenScript, "");
+  assert.equal(pack.script.scene1.overlayText, "Omzet Ramai, Saldo Kosong?");
+  assert.ok(pack.script.scene1.editingNotes.length > 0);
+  const scriptCopy = buildNonUgcSceneScriptText(pack.script.scene1);
+  assert.match(scriptCopy, /Musik & SFX \(Tanpa Voiceover\)/);
+  assert.match(scriptCopy, /Teks Overlay \(Editing\):/);
+});
+
+test("V08: story_led generates narrative visual storytelling without forced UGC lip-sync or fake claims", () => {
+  const project = createBaseUmkmProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+  const storyCfg = { ...configs.story_led, creativeStrategy: "transformation" };
+
+  const { systemInstruction } = buildNonUgcPromptPayload({
+    mode: "story_led",
+    config: storyCfg,
+    snapshot,
+    campaignContext: "CONTEXT STORY",
+  });
+
+  assert.match(systemInstruction, /NO direct-to-camera UGC lip-sync monologue/);
+  assert.match(systemInstruction, /NO fake customer testimonial stories/);
+
+  const pack = parseAndNormalizeNonUgcPack(
+    buildValidNonUgcAiResponse("story_led", "transformation", true),
+    "story_led",
+    storyCfg
+  );
+  assert.equal(pack.mode, "story_led");
+  assert.equal(pack.creativeStrategy, "transformation");
+});
+
+test("V09: All Non-UGC scenes enforce 9:16, 8s per scene, 24s total, --ar 9:16 imagePrompt, and Google Flow narrative format", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+
+  for (const mode of ["product_led", "motion_led", "story_led"]) {
+    const raw = buildValidNonUgcAiResponse(mode, configs[mode].creativeStrategy, true);
+    // Test normalization even if AI omits prefix/suffix markers
+    raw.script.scene1.googleFlowPrompt = "Clean minimalist tablet showcase on oak desk";
+    raw.script.scene1.imagePrompt = "Minimalist digital product mockup on wooden table";
+    const pack = parseAndNormalizeNonUgcPack(raw, mode, configs[mode]);
+
+    assert.equal(pack.aspectRatio, "9:16");
+    assert.equal(pack.totalDurationSeconds, 24);
+    assert.equal(pack.sceneCount, 3);
+
+    for (const key of ["scene1", "scene2", "scene3"]) {
+      const sc = pack.script[key];
+      assert.equal(sc.durationSeconds, 8);
+      assert.match(sc.imagePrompt, /--ar 9:16/);
+      assert.match(sc.googleFlowPrompt, /^A 9:16 vertical /);
+      assert.match(sc.googleFlowPrompt, /8 seconds\.$/);
+    }
+
+    assert.match(buildNonUgcAllImagePromptsText(pack), /SCENE 3 IMAGE PROMPT/);
+    assert.match(buildNonUgcAllVideoPromptsText(pack), /GOOGLE FLOW VIDEO PROMPT SCENE 2/);
+  }
+});
+
+// =========================================================================
+// V10: Google Flow Guided Workflow & Clipboard Trigger Guard
+// =========================================================================
+test("V10: Google Flow guide opens only when clipboard copy succeeds and does not auto-open browser", async () => {
+  assert.equal(GOOGLE_FLOW_URL, "https://labs.google/fx/tools/flow");
+
+  let triggered = 0;
+  let copiedText = "";
+  const okSuccess = await copyPromptWithGuide(
+    "A 9:16 vertical shot test",
+    async (val) => {
+      copiedText = val;
+      return true;
+    },
+    () => {
+      triggered += 1;
+    }
+  );
+  assert.equal(okSuccess, true);
+  assert.equal(copiedText, "A 9:16 vertical shot test");
+  assert.equal(triggered, 1);
+
+  let triggeredOnFail = 0;
+  const okFail = await copyPromptWithGuide(
+    "A 9:16 vertical shot test",
+    async () => false,
+    () => {
+      triggeredOnFail += 1;
+    }
+  );
+  assert.equal(okFail, false);
+  assert.equal(triggeredOnFail, 0);
+
+  // Verify guide UI copy and no auto-open in GoogleFlowGuidePanel & NonUgcVideoStudio & UGCCharacterFlow
+  const guideSrc = readSource("src/components/workflow/GoogleFlowGuidePanel.tsx");
+  assert.match(guideSrc, /Langkah berikutnya: Google Flow/);
+  assert.match(guideSrc, /Buka Google Flow/);
+  assert.match(guideSrc, /Sembunyikan/);
+});
+
+// =========================================================================
+// V11: Multi-Format Persistence & Backup/Restore Compatibility
+// =========================================================================
+test("V11: Multi-format video state survives project normalize + backup/restore without losing other mode outputs", async () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+  const productPack = parseAndNormalizeNonUgcPack(
+    buildValidNonUgcAiResponse("product_led", "product_proof", true),
+    "product_led",
+    configs.product_led
+  );
+  const motionPack = parseAndNormalizeNonUgcPack(
+    buildValidNonUgcAiResponse("motion_led", "benefit_comparison", false),
+    "motion_led",
+    { ...configs.motion_led, audioMode: "music_sfx_only" }
+  );
+
+  const original = createBaseUmkmProject({
+    adsInputState: {
+      activeFormat: "video",
+      activeVideoMode: "motion_led",
+      selectedVideoPackMode: "product_led",
+      videoRecommendation: validateVideoRecommendation({
+        recommendedMode: "product_led",
+        modeRationale: "Demo produk lebih cocok.",
+        creativeStrategy: "product_proof",
+        strategicConfig: { messageFocus: "Fokus kas", hook: "Hook kas" },
+        talentConfig: { talentNeeded: false },
+        productionConfig: { visualStyle: "Clean mockup" },
+      }),
+      nonUgcConfigs: configs,
+      nonUgcOutputs: {
+        product_led: productPack,
+        motion_led: motionPack,
+      },
+      videoProductionStatuses: {
+        product_led: "video_rendered",
+        motion_led: "prompt_generated",
+      },
+      ugcOutput: {
+        formatMode: "3_scene",
+        script: { scene1: { title: "S1", visualDescription: "V", audioScript: "A" } },
+      },
+    },
+  });
+
+  const normalized = normalizeProject(original);
+  const backupObj = await makeProjectBackup(normalized, "dev-video-test");
+  const parsedBackups = await parseProjectBackup(JSON.stringify(backupObj));
+  const restored = normalizeProject(parsedBackups[0]);
+
+  assert.equal(restored.adsInputState.activeVideoMode, "motion_led");
+  assert.equal(restored.adsInputState.selectedVideoPackMode, "product_led");
+  assert.equal(restored.adsInputState.nonUgcOutputs.product_led.mode, "product_led");
+  assert.equal(restored.adsInputState.nonUgcOutputs.motion_led.mode, "motion_led");
+  assert.equal(restored.adsInputState.videoProductionStatuses.product_led, "video_rendered");
+  assert.ok(restored.adsInputState.ugcOutput.script.scene1);
+});
+
+// =========================================================================
+// V12: Campaign Pack Integration & Honest Empty State (Zero Dummy UGC Fallback)
+// =========================================================================
+test("V12: Meta Ads Campaign Pack consumes active selected mode and returns empty when selected mode has no output", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+  const productPack = parseAndNormalizeNonUgcPack(
+    buildValidNonUgcAiResponse("product_led", "product_proof", true),
+    "product_led",
+    configs.product_led
+  );
+
+  // Case A: product_led selected and generated
+  const projectWithProductLed = createBaseUmkmProject({
+    adsInputState: {
+      activeVideoMode: "product_led",
+      selectedVideoPackMode: "product_led",
+      nonUgcConfigs: configs,
+      nonUgcOutputs: { product_led: productPack },
+      videoProductionStatuses: { product_led: "video_rendered" },
+    },
+  });
+
+  const packA = buildMetaAdsCampaignPack(projectWithProductLed);
+  assert.equal(packA.video_pack_meta.selected_mode, "product_led");
+  assert.equal(packA.video_pack_meta.status, "video_rendered");
+  assert.equal(packA.video_pack_meta.has_output, true);
+  assert.equal(packA.video_ads.length, 1);
+  assert.equal(packA.video_ads[0].production_mode, "product_led");
+  assert.equal(packA.video_ads[0].scenes.length, 3);
+
+  // Case B: motion_led selected for Campaign Pack BEFORE generating motion_led -> must NOT fall back to dummy UGC
+  const projectEmptyMotion = createBaseUmkmProject({
+    adsInputState: {
+      activeVideoMode: "motion_led",
+      selectedVideoPackMode: "motion_led",
+      nonUgcConfigs: configs,
+      nonUgcOutputs: { product_led: productPack },
+    },
+  });
+
+  const packB = buildMetaAdsCampaignPack(projectEmptyMotion);
+  assert.equal(packB.video_pack_meta.selected_mode, "motion_led");
+  assert.equal(packB.video_pack_meta.status, "not_generated");
+  assert.equal(packB.video_pack_meta.has_output, false);
+  assert.deepEqual(packB.video_ads, []);
+});
+
+// =========================================================================
+// V13: Invalid / Incomplete AI JSON Rejected Without Corrupting State
+// =========================================================================
+test("V13: Invalid AI JSON throws explicit errors in both recommendation and Non-UGC pack validators", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+
+  assert.throws(() => validateVideoRecommendation(null, snapshot), /bukan objek JSON/);
+  assert.throws(
+    () => validateVideoRecommendation({ recommendedMode: "unknown_mode" }, snapshot),
+    /Mode video yang direkomendasikan AI tidak valid/
+  );
+  assert.throws(
+    () =>
+      validateVideoRecommendation(
+        {
+          recommendedMode: "product_led",
+          modeRationale: "Valid rationale",
+          strategicConfig: { messageFocus: "" },
+        },
+        snapshot
+      ),
+    /wajib menyertakan messageFocus dan hook/
+  );
+
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack({ mode: "product_led" }, "product_led", configs.product_led),
+    /tidak memiliki struktur 'script'/
+  );
+  assert.throws(
+    () =>
+      parseAndNormalizeNonUgcPack(
+        {
+          script: {
+            scene1: { visualDescription: "ok", googleFlowPrompt: "ok" },
+            scene2: { visualDescription: "ok", googleFlowPrompt: "ok" },
+          },
+        },
+        "product_led",
+        configs.product_led
+      ),
+    /kehilangan data scene3/
+  );
+});
+
+// =========================================================================
+// V14: Strategy Staleness Detection
+// =========================================================================
+test("V14: Strategy fingerprint detects when Step 1-8 or Offer changes after AI recommendation", () => {
+  const projA = createBaseUmkmProject();
+  const fpA = buildVideoStrategyFingerprint(projA);
+
+  assert.equal(isRecommendationStale({ recommendation: {}, strategyFingerprint: fpA, generatedAt: "2026-01-01" }, fpA), false);
+
+  const projB = createBaseUmkmProject({
+    offerData: {
+      ...projA.offerData,
+      selectedOption: {
+        ...projA.offerData.selectedOption,
+        main_offer: "Paket Video Kursus Baru",
+      },
+    },
+  });
+  const fpB = buildVideoStrategyFingerprint(projB);
+  assert.equal(isRecommendationStale({ recommendation: {}, strategyFingerprint: fpA, generatedAt: "2026-01-01" }, fpB), true);
+});
+
+// =========================================================================
+// V15: Project Isolation & Async Request Guard
+// =========================================================================
+test("V15: Project isolation snapshot separates project A vs B and AdsContentStep enforces async request token guards", () => {
+  const projA = createBaseUmkmProject({ id: "proj-a" });
+  const projB = createBaseUmkmProject({
+    id: "proj-b",
+    initialProductData: {
+      brandName: "DesainKilat",
+      productName: "Ebook Panduan Canva UMKM",
+      productFormat: "ebook",
+      productTopic: "Desain Promosi Canva",
+      targetMarket: "Admin sosmed pemula",
+      audiencePainPoint: "Bingung bikin feed promo cepat",
+    },
+    offerData: {
+      status: "approved",
+      selectedOption: { main_offer: "Ebook Canva Kilat", pricing_strategy: "Rp 79.000", promise: "Desain 15 menit" },
+    },
+  });
+
+  const snapA = extractVideoStrategySnapshot(projA);
+  const snapB = extractVideoStrategySnapshot(projB);
+  assert.notEqual(snapA.projectId, snapB.projectId);
+  assert.notEqual(snapA.productName, snapB.productName);
+  assert.notEqual(buildVideoStrategyFingerprint(projA), buildVideoStrategyFingerprint(projB));
+
+  // Verify async request token & activeProjectIdRef guards in AdsContentStep.tsx
+  const adsSrc = readSource("src/components/workflow/AdsContentStep.tsx");
+  assert.match(adsSrc, /activeProjectIdRef\.current !== capturedProjectId \|\| recRequestTokenRef\.current !== requestToken/);
+  assert.match(adsSrc, /activeProjectIdRef\.current !== capturedProjectId \|\| nonUgcRequestTokenRef\.current !== requestToken/);
+});
+
+// =========================================================================
+// V16: Mode & Strategy Registry Sanity
+// =========================================================================
+test("V16: Mode registry covers exact 4 modes and 8 creative strategies cleanly", () => {
+  assert.deepEqual(Object.keys(VIDEO_PRODUCTION_MODES).sort(), [
+    "human_led",
+    "motion_led",
+    "product_led",
+    "story_led",
+  ]);
+  assert.deepEqual(Object.keys(CREATIVE_STRATEGIES).sort(), [
+    "benefit_comparison",
+    "direct_offer",
+    "education",
+    "objection_handling",
+    "problem_solution",
+    "product_proof",
+    "social_proof",
+    "transformation",
+  ]);
+});

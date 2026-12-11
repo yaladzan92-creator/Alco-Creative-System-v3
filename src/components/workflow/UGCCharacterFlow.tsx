@@ -27,6 +27,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn, safeCopyToClipboard } from "@/lib/utils";
+import GoogleFlowGuidePanel, { copyPromptWithGuide } from "./GoogleFlowGuidePanel";
+import { openGoogleFlowExternal, type VideoProductionStatus } from "@/lib/videoAdsStudio";
 
 type SceneKey = "scene1" | "scene2" | "scene3";
 
@@ -85,6 +87,12 @@ interface UGCCharacterFlowProps {
   aiNoteLoading?: Record<string, boolean>;
   handleRegenerateScene?: (sceneKey: SceneKey) => Promise<void>;
   regenerateSceneLoading?: Record<string, boolean>;
+
+  // Multi-format Video Studio integration props (UI wrapper only)
+  productionStatus?: VideoProductionStatus;
+  onToggleRendered?: (rendered: boolean) => void;
+  isSelectedForCampaignPack?: boolean;
+  onSelectForCampaignPack?: () => void;
 }
 
 const SCENE_META: Record<
@@ -372,15 +380,26 @@ export default function UGCCharacterFlow({
   aiNoteLoading = {},
   handleRegenerateScene,
   regenerateSceneLoading = {},
+  productionStatus,
+  onToggleRendered,
+  isSelectedForCampaignPack,
+  onSelectForCampaignPack,
 }: UGCCharacterFlowProps) {
   const [showAdvancedForm, setShowAdvancedForm] = React.useState<boolean>(false);
   const [showFullPackPreview, setShowFullPackPreview] = React.useState<boolean>(false);
   const [showMasterImages, setShowMasterImages] = React.useState<boolean>(false);
   const [showCharacterLibrary, setShowCharacterLibrary] = React.useState<boolean>(false);
   const [showSceneRevision, setShowSceneRevision] = React.useState<Record<string, boolean>>({});
+  const [flowGuideTarget, setFlowGuideTarget] = React.useState<{ location: string; label: string } | null>(null);
 
-  const handleCopy = async (text: string, successMessage: string) => {
-    const ok = await safeCopyToClipboard(text);
+  const handleCopy = async (
+    text: string,
+    successMessage: string,
+    guideTarget?: { location: string; label: string }
+  ) => {
+    const ok = guideTarget
+      ? await copyPromptWithGuide(text, safeCopyToClipboard, () => setFlowGuideTarget(guideTarget))
+      : await safeCopyToClipboard(text);
     if (ok) toast.success(successMessage);
     else toast.error("Gagal menyalin teks.");
   };
@@ -526,7 +545,12 @@ export default function UGCCharacterFlow({
             </span>
             <Button
               size="sm"
-              onClick={() => handleCopy(sceneVideoPrompt, `Prompt Video ${title} disalin!`)}
+              onClick={() =>
+                handleCopy(sceneVideoPrompt, `Prompt Video ${title} disalin!`, {
+                  location: sceneKey,
+                  label: `Video ${title}`,
+                })
+              }
               className="h-7 px-3 bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-black uppercase tracking-wider rounded-xl cursor-pointer"
             >
               <Copy className="w-3 h-3 mr-1" /> Copy Video
@@ -545,7 +569,12 @@ export default function UGCCharacterFlow({
             </span>
             <Button
               size="sm"
-              onClick={() => handleCopy(sceneImagePrompt, `Prompt Image ${title} disalin!`)}
+              onClick={() =>
+                handleCopy(sceneImagePrompt, `Prompt Image ${title} disalin!`, {
+                  location: sceneKey,
+                  label: `Image ${title}`,
+                })
+              }
               className="h-7 px-3 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black uppercase tracking-wider rounded-xl cursor-pointer"
             >
               <Copy className="w-3 h-3 mr-1" /> Copy Image
@@ -555,6 +584,14 @@ export default function UGCCharacterFlow({
             {sceneImagePrompt}
           </div>
         </div>
+
+        {flowGuideTarget?.location === sceneKey && (
+          <GoogleFlowGuidePanel
+            visible
+            copiedLabel={flowGuideTarget.label}
+            onHide={() => setFlowGuideTarget(null)}
+          />
+        )}
 
         {/* SECTION REVISI & REGENERATE SCENE (SEKUNDER / COLLAPSIBLE) */}
         <div className="pt-1 border-t border-border/40">
@@ -1288,7 +1325,40 @@ export default function UGCCharacterFlow({
                   </p>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto shrink-0">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
+                  {onSelectForCampaignPack && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={isSelectedForCampaignPack ? "default" : "outline"}
+                      onClick={onSelectForCampaignPack}
+                      className={cn(
+                        "font-bold text-xs uppercase tracking-wider h-9 px-3 rounded-xl cursor-pointer",
+                        isSelectedForCampaignPack
+                          ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                          : "border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/10"
+                      )}
+                    >
+                      <Check className="w-3.5 h-3.5 mr-1" />
+                      {isSelectedForCampaignPack ? "Aktif di Campaign Pack" : "Pakai untuk Campaign Pack"}
+                    </Button>
+                  )}
+                  {onToggleRendered && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onToggleRendered(productionStatus !== "video_rendered")}
+                      className={cn(
+                        "font-bold text-xs uppercase tracking-wider h-9 px-3 rounded-xl cursor-pointer",
+                        productionStatus === "video_rendered"
+                          ? "border-emerald-500 bg-emerald-500/10 text-emerald-500"
+                          : "border-border text-muted-foreground"
+                      )}
+                    >
+                      {productionStatus === "video_rendered" ? "✓ Video Dirender" : "Tandai Video Dirender"}
+                    </Button>
+                  )}
                   <Button
                     onClick={() => handleSaveCharacterToLibrary(ugcOutput.characterProfile)}
                     variant="outline"
@@ -1335,7 +1405,12 @@ export default function UGCCharacterFlow({
                     </div>
                     <Button
                       size="sm"
-                      onClick={() => handleCopy(getAllImagePromptsText(ugcOutput), "Seluruh Prompt Image disalin!")}
+                      onClick={() =>
+                        handleCopy(getAllImagePromptsText(ugcOutput), "Seluruh Prompt Image disalin!", {
+                          location: "top",
+                          label: "Semua Prompt Image",
+                        })
+                      }
                       className="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black uppercase text-[10px] tracking-wider h-8.5 rounded-xl cursor-pointer"
                     >
                       <Copy className="w-3 h-3 mr-1" /> Copy All Image Prompts
@@ -1356,7 +1431,12 @@ export default function UGCCharacterFlow({
                     </div>
                     <Button
                       size="sm"
-                      onClick={() => handleCopy(getAllVideoPromptsText(), "Seluruh Prompt Video Google Flow disalin!")}
+                      onClick={() =>
+                        handleCopy(getAllVideoPromptsText(), "Seluruh Prompt Video Google Flow disalin!", {
+                          location: "top",
+                          label: "Semua Prompt Google Flow",
+                        })
+                      }
                       className="w-full bg-rose-600 hover:bg-rose-500 text-white font-black uppercase text-[10px] tracking-wider h-8.5 rounded-xl cursor-pointer"
                     >
                       <Copy className="w-3 h-3 mr-1" /> Copy All Video Prompts
@@ -1377,7 +1457,7 @@ export default function UGCCharacterFlow({
                     </div>
                     <Button
                       size="sm"
-                      onClick={() => window.open("https://labs.google/fx/tools/flow", "_blank")}
+                      onClick={() => openGoogleFlowExternal()}
                       className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase text-[10px] tracking-wider h-8.5 rounded-xl cursor-pointer"
                     >
                       <ExternalLink className="w-3 h-3 mr-1" /> Buka Google Flow
@@ -1385,6 +1465,14 @@ export default function UGCCharacterFlow({
                   </div>
                 </div>
               </div>
+
+              {flowGuideTarget?.location === "top" && (
+                <GoogleFlowGuidePanel
+                  visible
+                  copiedLabel={flowGuideTarget.label}
+                  onHide={() => setFlowGuideTarget(null)}
+                />
+              )}
 
               {/* FOKUS UTAMA LAYAR: SCENE CARDS (SCENE 1, SCENE 2, SCENE 3) */}
               <div className="space-y-4">
@@ -1416,7 +1504,12 @@ export default function UGCCharacterFlow({
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => handleCopy(getAllImagePromptsText(ugcOutput), "Seluruh Prompt Image disalin!")}
+                    onClick={() =>
+                      handleCopy(getAllImagePromptsText(ugcOutput), "Seluruh Prompt Image disalin!", {
+                        location: "master",
+                        label: "Semua Prompt Image",
+                      })
+                    }
                     className="border-emerald-500/30 text-emerald-500 hover:bg-emerald-500/10 font-bold text-[10px] uppercase tracking-wider h-7 px-2.5 rounded-lg cursor-pointer"
                   >
                     <Copy className="w-3 h-3 mr-1" /> Copy All Images
@@ -1433,7 +1526,12 @@ export default function UGCCharacterFlow({
                         </span>
                         <button
                           type="button"
-                          onClick={() => handleCopy(getCharacterImagePrompt(ugcOutput), "Prompt Character Reference disalin!")}
+                          onClick={() =>
+                            handleCopy(getCharacterImagePrompt(ugcOutput), "Prompt Character Reference disalin!", {
+                              location: "master",
+                              label: "Character Reference Image",
+                            })
+                          }
                           className="text-[9.5px] font-bold text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
                         >
                           <Copy className="w-3 h-3" /> Copy
@@ -1452,7 +1550,12 @@ export default function UGCCharacterFlow({
                         </span>
                         <button
                           type="button"
-                          onClick={() => handleCopy(getSceneImagePrompt("scene1", ugcOutput), "Prompt Scene 1 Image disalin!")}
+                          onClick={() =>
+                            handleCopy(getSceneImagePrompt("scene1", ugcOutput), "Prompt Scene 1 Image disalin!", {
+                              location: "master",
+                              label: "Scene 1 Image",
+                            })
+                          }
                           className="text-[9.5px] font-bold text-rose-400 hover:underline flex items-center gap-1 cursor-pointer"
                         >
                           <Copy className="w-3 h-3" /> Copy
@@ -1471,7 +1574,12 @@ export default function UGCCharacterFlow({
                         </span>
                         <button
                           type="button"
-                          onClick={() => handleCopy(getSceneImagePrompt("scene2", ugcOutput), "Prompt Scene 2 Image disalin!")}
+                          onClick={() =>
+                            handleCopy(getSceneImagePrompt("scene2", ugcOutput), "Prompt Scene 2 Image disalin!", {
+                              location: "master",
+                              label: "Scene 2 Image",
+                            })
+                          }
                           className="text-[9.5px] font-bold text-emerald-400 hover:underline flex items-center gap-1 cursor-pointer"
                         >
                           <Copy className="w-3 h-3" /> Copy
@@ -1491,7 +1599,12 @@ export default function UGCCharacterFlow({
                           </span>
                           <button
                             type="button"
-                            onClick={() => handleCopy(getSceneImagePrompt("scene3", ugcOutput), "Prompt Scene 3 Image disalin!")}
+                            onClick={() =>
+                              handleCopy(getSceneImagePrompt("scene3", ugcOutput), "Prompt Scene 3 Image disalin!", {
+                                location: "master",
+                                label: "Scene 3 Image",
+                              })
+                            }
                             className="text-[9.5px] font-bold text-amber-400 hover:underline flex items-center gap-1 cursor-pointer"
                           >
                             <Copy className="w-3 h-3" /> Copy
@@ -1503,6 +1616,14 @@ export default function UGCCharacterFlow({
                       </div>
                     )}
                   </div>
+                )}
+
+                {flowGuideTarget?.location === "master" && (
+                  <GoogleFlowGuidePanel
+                    visible
+                    copiedLabel={flowGuideTarget.label}
+                    onHide={() => setFlowGuideTarget(null)}
+                  />
                 )}
               </div>
 

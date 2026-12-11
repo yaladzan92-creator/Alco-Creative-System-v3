@@ -1,0 +1,1524 @@
+import { contextFingerprint, offerCampaignContext, readApprovedBrand, readOffer, toScalarString } from "./workflowData.ts";
+import { productionAdsOfferContext } from "./productionReport.ts";
+
+export type VideoProductionMode = "human_led" | "product_led" | "motion_led" | "story_led";
+export type NonUgcProductionMode = Exclude<VideoProductionMode, "human_led">;
+
+export type CreativeStrategyId =
+  | "problem_solution"
+  | "product_proof"
+  | "education"
+  | "benefit_comparison"
+  | "transformation"
+  | "objection_handling"
+  | "direct_offer"
+  | "social_proof";
+
+export type VideoProductionStatus =
+  | "not_generated"
+  | "script_generated"
+  | "prompt_generated"
+  | "video_rendered";
+
+export type NonUgcAudioMode = "voiceover_id" | "music_sfx_only";
+
+export const GOOGLE_FLOW_URL = "https://labs.google/fx/tools/flow";
+
+export interface VideoProductionModeMeta {
+  id: VideoProductionMode;
+  label: string;
+  shortLabel: string;
+  badge: string;
+  description: string;
+  bestFor: string;
+  talentRequirement: "required" | "optional";
+}
+
+export const VIDEO_PRODUCTION_MODES: Record<VideoProductionMode, VideoProductionModeMeta> = {
+  human_led: {
+    id: "human_led",
+    label: "Human Led (UGC & Presenter)",
+    shortLabel: "Human Led",
+    badge: "UGC Baseline",
+    description: "Kreator atau presenter berbicara langsung ke kamera dengan konsistensi wajah, outfit, dan 3 scene Google Flow.",
+    bestFor: "Testimoni autentik, problem-agitation personal, kepercayaan lewat figur manusia.",
+    talentRequirement: "required",
+  },
+  product_led: {
+    id: "product_led",
+    label: "Product Led (Demo & Preview Produk)",
+    shortLabel: "Product Led",
+    badge: "Tanpa/Opsional Talent",
+    description: "Menonjolkan isi nyata produk digital: cover, halaman ebook/workbook, template, dashboard, dan alur penggunaan.",
+    bestFor: "Ebook, template, software, SOP, dan produk yang paling meyakinkan saat wujud nyatanya diperlihatkan.",
+    talentRequirement: "optional",
+  },
+  motion_led: {
+    id: "motion_led",
+    label: "Motion Led (Motion Graphic & Tipografi)",
+    shortLabel: "Motion Led",
+    badge: "Visual & Tipografi",
+    description: "Infografis gerak, kinetic typography, perbandingan manfaat, dan visualisasi mekanisme solusi tanpa perlu syuting orang.",
+    bestFor: "Edukasi cepat, perbandingan before-after, penawaran terstruktur, dan mekanisme produk.",
+    talentRequirement: "optional",
+  },
+  story_led: {
+    id: "story_led",
+    label: "Story Led (Visual Storytelling)",
+    shortLabel: "Story Led",
+    badge: "Narasi Sinematik",
+    description: "Cerita visual situasi pelanggan, konflik nyata, titik balik solusi, hingga transformasi hasil tanpa monologue UGC kaku.",
+    bestFor: "Niche emosional, situasi kerja/keluarga nyata, aspirasi transformasi bertahap.",
+    talentRequirement: "optional",
+  },
+};
+
+export const VIDEO_PRODUCTION_MODE_ORDER: VideoProductionMode[] = [
+  "human_led",
+  "product_led",
+  "motion_led",
+  "story_led",
+];
+
+export interface CreativeStrategyMeta {
+  id: CreativeStrategyId;
+  label: string;
+  description: string;
+}
+
+export const CREATIVE_STRATEGIES: Record<CreativeStrategyId, CreativeStrategyMeta> = {
+  problem_solution: {
+    id: "problem_solution",
+    label: "Problem-Solution",
+    description: "Membuka dengan friksi utama audiens lalu menghadirkan mekanisme solusi produk secara langsung.",
+  },
+  product_proof: {
+    id: "product_proof",
+    label: "Product Proof",
+    description: "Membuktikan nilai produk lewat pratinjau struktur, halaman, fitur, atau aset nyata yang siap dipakai.",
+  },
+  education: {
+    id: "education",
+    label: "Education",
+    description: "Memberikan insight singkat atau kesalahan umum yang mengarahkan audiens memahami pentingnya produk.",
+  },
+  benefit_comparison: {
+    id: "benefit_comparison",
+    label: "Benefit Comparison",
+    description: "Membandingkan cara lama yang lambat/berantakan dengan alur baru setelah memakai produk.",
+  },
+  transformation: {
+    id: "transformation",
+    label: "Transformation",
+    description: "Menyoroti perubahan situasi sebelum dan sesudah menggunakan sistem atau panduan produk.",
+  },
+  objection_handling: {
+    id: "objection_handling",
+    label: "Objection Handling",
+    description: "Menjawab keraguan terbesar calon pembeli secara spesifik dan realistis sebelum CTA.",
+  },
+  direct_offer: {
+    id: "direct_offer",
+    label: "Direct Offer",
+    description: "Langsung menyoroti penawaran utama, nilai paket, dan ajakan bertindak yang jelas.",
+  },
+  social_proof: {
+    id: "social_proof",
+    label: "Social Proof",
+    description: "Hanya digunakan bila proyek memiliki bukti validasi/testimoni nyata terverifikasi.",
+  },
+};
+
+export const CREATIVE_STRATEGY_ORDER: CreativeStrategyId[] = [
+  "problem_solution",
+  "product_proof",
+  "education",
+  "benefit_comparison",
+  "transformation",
+  "objection_handling",
+  "direct_offer",
+  "social_proof",
+];
+
+export interface VideoProductAssetItem {
+  id: string;
+  label: string;
+  kind: "cover" | "screenshot" | "page_preview" | "mockup";
+  imageDataUrl: string;
+  notes?: string;
+}
+
+export interface NonUgcModeConfig {
+  creativeStrategy: CreativeStrategyId;
+  messageFocus: string;
+  marketingAngle: string;
+  hookIdea: string;
+  communicationGoal: string;
+  ctaText: string;
+  productTitle: string;
+  visualStyle: string;
+  cameraDirection: string;
+  pacing: string;
+  audioMode: NonUgcAudioMode;
+  musicVibe: string;
+  talentPresence: "none" | "hands_only" | "optional_character";
+  talentDescription: string;
+  scene1Note: string;
+  scene2Note: string;
+  scene3Note: string;
+  productAssets: VideoProductAssetItem[];
+}
+
+export interface NonUgcSceneOutput {
+  sceneKey: "scene1" | "scene2" | "scene3";
+  title: string;
+  objective: "Hook" | "Solution" | "CTA";
+  durationSeconds: 8;
+  time: "8s duration";
+  visualDescription: string;
+  cameraDirection: string;
+  imagePrompt: string;
+  googleFlowPrompt: string;
+  spokenScript: string;
+  audioDirection: string;
+  overlayText: string;
+  subtitleText: string;
+  editingNotes: string;
+  assetChecklist: string[];
+}
+
+export interface NonUgcProductionPack {
+  mode: NonUgcProductionMode;
+  creativeStrategy: CreativeStrategyId;
+  aspectRatio: "9:16";
+  totalDurationSeconds: 24;
+  sceneCount: 3;
+  productTitle: string;
+  audioMode: NonUgcAudioMode;
+  musicVibe: string;
+  summary: {
+    messageFocus: string;
+    marketingAngle: string;
+    hookIdea: string;
+    communicationGoal: string;
+    ctaText: string;
+    assetRequirements: string[];
+    editingGuidance: string;
+  };
+  script: {
+    scene1: NonUgcSceneOutput;
+    scene2: NonUgcSceneOutput;
+    scene3: NonUgcSceneOutput;
+  };
+  googleFlowPrompts: {
+    scene1Prompt: string;
+    scene2Prompt: string;
+    scene3Prompt: string;
+  };
+  generatedAt: string;
+}
+
+export interface VideoRecommendationOutput {
+  recommendedMode: VideoProductionMode;
+  modeRationale: string;
+  alternativeModes: Array<{ mode: VideoProductionMode; reason: string }>;
+  creativeStrategy: CreativeStrategyId;
+  strategicConfig: {
+    messageFocus: string;
+    marketingAngle: string;
+    hook: string;
+    communicationGoal: string;
+    cta: string;
+  };
+  talentConfig: {
+    talentNeeded: boolean;
+    roleLabel: string;
+    gender: "female" | "male" | "none";
+    ageRange: "20-25" | "26-35" | "36-45" | "auto" | "none";
+    targetDemographic: string;
+    characterStyleNote: string;
+  };
+  productionConfig: {
+    visualStyle: string;
+    cameraDirection: string;
+    pacing: string;
+    audioStyle: NonUgcAudioMode;
+    musicVibe: string;
+    voiceoverNeeded: boolean;
+    assetNeeded: boolean;
+    assetChecklist: string[];
+    sceneFocus: {
+      scene1: string;
+      scene2: string;
+      scene3: string;
+    };
+  };
+  warnings: string[];
+}
+
+export interface VideoRecommendationRecord {
+  strategyFingerprint: string;
+  generatedAt: string;
+  recommendation: VideoRecommendationOutput;
+}
+
+export interface VideoAssetAvailability {
+  hasProductCover: boolean;
+  hasUploadedProductAssets: boolean;
+  uploadedAssetCount: number;
+  hasConfirmedApfAssets: boolean;
+  confirmedApfItems: Array<{ title: string; role: string; productSummary?: string }>;
+  missingAssetNotes: string[];
+}
+
+export interface VideoStrategySnapshot {
+  projectId: string;
+  niche: string;
+  productName: string;
+  productFormat: string;
+  productCategory: string;
+  audience: string;
+  painPoint: string;
+  validation: string;
+  hasVerifiedSocialProof: boolean;
+  positioning: string;
+  offerStatus: "approved" | "draft_not_approved" | "none" | "strategy_only";
+  offerTitle: string;
+  offerPromise: string;
+  offerPrice: string;
+  offerCtaDefault: string;
+  marketingAngle: string;
+  copyDirection: string;
+  brandName: string;
+  brandVisualDirection: string;
+  brandCommunicationStyle: string[];
+  assetAvailability: VideoAssetAvailability;
+}
+
+function readStepLabel(stepData: any): string {
+  if (!stepData) return "";
+  if (typeof stepData === "string") return stepData.trim();
+  if (stepData.selectedOption) {
+    if (typeof stepData.selectedOption === "string") return stepData.selectedOption.trim();
+    const opt = stepData.selectedOption;
+    if (opt.main_offer) {
+      const mo = typeof opt.main_offer === "object" && opt.main_offer !== null
+        ? opt.main_offer.main_offer || JSON.stringify(opt.main_offer)
+        : opt.main_offer;
+      return `${opt.type || "Offer"}: ${mo}`.trim();
+    }
+    return toScalarString(
+      opt.name || opt.niche_name || opt.persona_name || opt.angle || opt.title || opt.positioning_statement || opt.summary,
+      ""
+    ).trim() || JSON.stringify(opt);
+  }
+  if (stepData.optimized_text) return String(stepData.optimized_text).trim();
+  if (stepData.output) return typeof stepData.output === "string" ? stepData.output.trim() : JSON.stringify(stepData.output);
+  if (stepData.input) return typeof stepData.input === "string" ? stepData.input.trim() : JSON.stringify(stepData.input);
+  return "";
+}
+
+export function isVideoProductionMode(value: unknown): value is VideoProductionMode {
+  return value === "human_led" || value === "product_led" || value === "motion_led" || value === "story_led";
+}
+
+export function isNonUgcProductionMode(value: unknown): value is NonUgcProductionMode {
+  return value === "product_led" || value === "motion_led" || value === "story_led";
+}
+
+export function isCreativeStrategyId(value: unknown): value is CreativeStrategyId {
+  return typeof value === "string" && CREATIVE_STRATEGY_ORDER.includes(value as CreativeStrategyId);
+}
+
+export function openGoogleFlowExternal(): boolean {
+  if (typeof window === "undefined" || typeof window.open !== "function") return false;
+  window.open(GOOGLE_FLOW_URL, "_blank", "noopener,noreferrer");
+  return true;
+}
+
+export function inspectVideoAssetAvailability(project: any, adsInputState?: any): VideoAssetAvailability {
+  const ads = adsInputState ?? project?.adsInputState ?? {};
+  const hasProductCover = typeof ads?.ugcProductCoverImage === "string" && ads.ugcProductCoverImage.trim().length > 0;
+  const nonUgcConfigs = ads?.nonUgcConfigs && typeof ads.nonUgcConfigs === "object" ? ads.nonUgcConfigs : {};
+  const uploadedAssets: VideoProductAssetItem[] = [
+    ...(Array.isArray(ads?.videoProductAssets) ? ads.videoProductAssets : []),
+    ...(["product_led", "motion_led", "story_led"] as const).flatMap((mode) =>
+      Array.isArray(nonUgcConfigs?.[mode]?.productAssets) ? nonUgcConfigs[mode].productAssets : []
+    ),
+  ].filter((item) => item && typeof item.imageDataUrl === "string" && item.imageDataUrl.trim().length > 0);
+
+  const uniqueAssetsCount = new Set(uploadedAssets.map((a) => `${a.label}::${a.imageDataUrl.slice(0, 64)}`)).size;
+
+  const prodCtx = productionAdsOfferContext(project);
+  const confirmedApfItems: Array<{ title: string; role: string; productSummary?: string }> = [];
+  const prodData = prodCtx && "production" in prodCtx ? (prodCtx as any).production : null;
+  if (prodCtx?.status === "approved" && prodData?.status === "confirmed_packages" && Array.isArray(prodData.packages)) {
+    for (const pkg of prodData.packages) {
+      for (const item of Array.isArray(pkg?.items) ? pkg.items : []) {
+        confirmedApfItems.push({
+          title: toScalarString(item?.title, "Item Produk"),
+          role: toScalarString(item?.role, "main"),
+          productSummary: typeof item?.productSummary === "string" ? item.productSummary : undefined,
+        });
+      }
+    }
+  }
+
+  const hasConfirmedApfAssets = confirmedApfItems.length > 0;
+  const hasUploadedProductAssets = hasProductCover || uniqueAssetsCount > 0;
+
+  const missingAssetNotes: string[] = [];
+  if (!hasProductCover && uniqueAssetsCount === 0) {
+    missingAssetNotes.push("Belum ada cover produk atau screenshot/mockup produk yang diunggah.");
+  }
+  if (!hasConfirmedApfAssets) {
+    missingAssetNotes.push("Belum ada konfirmasi hasil produksi APF untuk offer aktif (hanya gunakan aset/klaim yang benar-benar tersedia).");
+  }
+
+  return {
+    hasProductCover,
+    hasUploadedProductAssets,
+    uploadedAssetCount: uniqueAssetsCount + (hasProductCover ? 1 : 0),
+    hasConfirmedApfAssets,
+    confirmedApfItems,
+    missingAssetNotes,
+  };
+}
+
+export function extractVideoStrategySnapshot(project: any, adsInputState?: any): VideoStrategySnapshot {
+  const sbc = project?.sharedBusinessContext || {};
+  const initial = project?.initialProductData || {};
+  const approvedOffer = readOffer(project);
+  const offerCtx = offerCampaignContext(project);
+  const prodCtx = productionAdsOfferContext(project);
+  const approvedBrand = readApprovedBrand(project);
+
+  const validationStep = project?.validationData;
+  const validationText = readStepLabel(validationStep);
+  const proofPoints = validationStep?.selectedOption?.proof_points || validationStep?.output?.proof_points;
+  const hasVerifiedSocialProof = Boolean(
+    (Array.isArray(proofPoints) && proofPoints.length > 0) ||
+      (typeof proofPoints === "string" && proofPoints.trim().length > 0)
+  );
+
+  const offerTitle =
+    approvedOffer?.mainOffer ||
+    approvedOffer?.title ||
+    offerCtx?.offer?.mainOffer ||
+    offerCtx?.offer?.title ||
+    initial?.productName ||
+    project?.name ||
+    "Produk Digital";
+
+  const offerStatus: VideoStrategySnapshot["offerStatus"] =
+    offerCtx?.status === "approved"
+      ? "approved"
+      : prodCtx?.status === "strategy_only"
+      ? "strategy_only"
+      : offerCtx?.status === "draft_not_approved"
+      ? "draft_not_approved"
+      : "none";
+
+  const copyCta =
+    project?.copyDirection?.selectedOption?.ctas?.[0] ||
+    project?.copyDirection?.output?.ctas?.[0] ||
+    (adsInputState?.ctas?.[0]) ||
+    (offerStatus === "approved" ? `Dapatkan ${offerTitle} Sekarang` : "Pelajari Solusi Ini Sekarang");
+
+  return {
+    projectId: String(project?.id || project?.uid || ""),
+    niche:
+      readStepLabel(project?.nicheData) ||
+      toScalarString(sbc?.niche || initial?.productTopic, "") ||
+      "Belum ditentukan",
+    productName: offerTitle,
+    productFormat: toScalarString(initial?.productFormat || approvedOffer?.format || (approvedOffer as any)?.productType, "Produk Digital"),
+    productCategory: toScalarString(initial?.productCategory || sbc?.product?.category, "Digital"),
+    audience:
+      readStepLabel(project?.audienceData) ||
+      toScalarString(sbc?.targetAudience || initial?.targetMarket, "") ||
+      "Belum ditentukan",
+    painPoint:
+      readStepLabel(project?.painPointData) ||
+      toScalarString(sbc?.primaryPainPoint || initial?.audiencePainPoint, "") ||
+      "Belum ditentukan",
+    validation: validationText || "Belum ada ringkasan validasi",
+    hasVerifiedSocialProof,
+    positioning:
+      readStepLabel(project?.positioningData) ||
+      toScalarString(sbc?.uniqueSellingProposition, "") ||
+      "Belum ditentukan",
+    offerStatus,
+    offerTitle,
+    offerPromise: approvedOffer?.promise || toScalarString(initial?.mainPromise, ""),
+    offerPrice: approvedOffer?.priceText || "",
+    offerCtaDefault: toScalarString(copyCta, "Pelajari Selengkapnya"),
+    marketingAngle:
+      readStepLabel(project?.marketingAngles) ||
+      toScalarString(sbc?.primaryMarketingAngle, "") ||
+      "Belum ditentukan",
+    copyDirection:
+      readStepLabel(project?.copyDirection) ||
+      toScalarString(sbc?.campaign?.copyDirection, "") ||
+      "Belum ditentukan",
+    brandName: approvedBrand?.brandName || toScalarString(initial?.brandName, ""),
+    brandVisualDirection: approvedBrand?.visualDirection || "",
+    brandCommunicationStyle: approvedBrand?.communicationStyle || [],
+    assetAvailability: inspectVideoAssetAvailability(project, adsInputState),
+  };
+}
+
+export function buildVideoStrategyFingerprint(project: any): string {
+  const approvedBrand = readApprovedBrand(project);
+  const prodCtx = productionAdsOfferContext(project);
+  return contextFingerprint({
+    nicheData: project?.nicheData ?? null,
+    audienceData: project?.audienceData ?? null,
+    painPointData: project?.painPointData ?? null,
+    validationData: project?.validationData ?? null,
+    positioningData: project?.positioningData ?? null,
+    offerContext: offerCampaignContext(project),
+    productionContext: prodCtx,
+    marketingAngles: project?.marketingAngles ?? null,
+    copyDirection: project?.copyDirection ?? null,
+    approvedBrand,
+    initialProductData: project?.initialProductData ?? null,
+    productStatus: project?.productStatus ?? null,
+  });
+}
+
+export function isRecommendationStale(
+  record: VideoRecommendationRecord | null | undefined,
+  currentFingerprint: string
+): boolean {
+  if (!record || !record.strategyFingerprint) return false;
+  return record.strategyFingerprint !== currentFingerprint;
+}
+
+export function createDefaultNonUgcConfig(
+  mode: NonUgcProductionMode,
+  snapshot?: VideoStrategySnapshot
+): NonUgcModeConfig {
+  const productTitle = snapshot?.productName || "Produk Digital";
+  const ctaText = snapshot?.offerCtaDefault || "Dapatkan Akses Sekarang";
+  const marketingAngle = snapshot?.marketingAngle && snapshot.marketingAngle !== "Belum ditentukan"
+    ? snapshot.marketingAngle
+    : `Mengatasi ${snapshot?.painPoint || "masalah utama audiens"} dengan ${productTitle}`;
+
+  if (mode === "product_led") {
+    return {
+      creativeStrategy: "product_proof",
+      messageFocus: `Menunjukkan wujud nyata dan alur praktis ${productTitle}`,
+      marketingAngle,
+      hookIdea: `Berhenti menebak-nebak—lihat langsung isi ${productTitle} yang siap dipakai`,
+      communicationGoal: "Membangun keyakinan pembeli lewat transparansi isi & struktur produk nyata",
+      ctaText,
+      productTitle,
+      visualStyle: "Clean modern digital product showcase, natural desk/device mockup, crisp lighting",
+      cameraDirection: "Slow macro push-in, top-down mockup pan, clean screen detail angle",
+      pacing: "Terstruktur dan tenang (1 scene = 1 fokus poin produk)",
+      audioMode: "voiceover_id",
+      musicVibe: "Minimal modern electronic ambient, clean & trustworthy",
+      talentPresence: "none",
+      talentDescription: "",
+      scene1Note: "",
+      scene2Note: "",
+      scene3Note: "",
+      productAssets: [],
+    };
+  }
+
+  if (mode === "motion_led") {
+    return {
+      creativeStrategy: "benefit_comparison",
+      messageFocus: `Memvisualisasikan mekanisme dan perbandingan manfaat ${productTitle}`,
+      marketingAngle,
+      hookIdea: `Kenapa cara lama sering gagal vs sistem terstruktur ${productTitle}`,
+      communicationGoal: "Menjelaskan alur solusi dengan cepat dan jelas lewat visual gerak & teks ringkas",
+      ctaText,
+      productTitle,
+      visualStyle: "Clean kinetic editorial motion, high-contrast cards, minimalist geometric depth",
+      cameraDirection: "Smooth digital slide transitions, subtle 2.5D parallax depth",
+      pacing: "Cepat, ritmis, dan tajam per poin (high retention)",
+      audioMode: "music_sfx_only",
+      musicVibe: "Crisp modern upbeat corporate-tech beat dengan subtle UI whoosh & click SFX",
+      talentPresence: "none",
+      talentDescription: "",
+      scene1Note: "",
+      scene2Note: "",
+      scene3Note: "",
+      productAssets: [],
+    };
+  }
+
+  return {
+    creativeStrategy: "transformation",
+    messageFocus: `Perjalanan emosional audiens dari kendala nyata menuju hasil lewat ${productTitle}`,
+    marketingAngle,
+    hookIdea: "Momen jenuh saat usaha terasa jalan di tempat hingga menemukan sistem kerja yang rapi",
+    communicationGoal: "Menumbuhkan empati dan keyakinan transformasi tanpa terasa berjualan agresif",
+    ctaText,
+    productTitle,
+    visualStyle: "Warm cinematic storytelling, natural indoor lighting, authentic daily workspace atmosphere",
+    cameraDirection: "Gentle handheld follow, atmospheric medium shot, hopeful warm close-up",
+    pacing: "Naratif emosional dengan ritme bertahap dari friksi ke lega",
+    audioMode: "voiceover_id",
+    musicVibe: "Warm acoustic / soft piano progression rising into hopeful resolution",
+    talentPresence: "optional_character",
+    talentDescription: "",
+    scene1Note: "",
+    scene2Note: "",
+    scene3Note: "",
+    productAssets: [],
+  };
+}
+
+export function normalizeNonUgcConfigs(
+  savedConfigs: any,
+  snapshot?: VideoStrategySnapshot
+): Record<NonUgcProductionMode, NonUgcModeConfig> {
+  const modes: NonUgcProductionMode[] = ["product_led", "motion_led", "story_led"];
+  const result = {} as Record<NonUgcProductionMode, NonUgcModeConfig>;
+  for (const mode of modes) {
+    const def = createDefaultNonUgcConfig(mode, snapshot);
+    const raw = savedConfigs && typeof savedConfigs === "object" ? savedConfigs[mode] : null;
+    if (!raw || typeof raw !== "object") {
+      result[mode] = def;
+      continue;
+    }
+    result[mode] = {
+      ...def,
+      ...raw,
+      creativeStrategy: isCreativeStrategyId(raw.creativeStrategy) ? raw.creativeStrategy : def.creativeStrategy,
+      audioMode: raw.audioMode === "music_sfx_only" || raw.audioMode === "voiceover_id" ? raw.audioMode : def.audioMode,
+      talentPresence:
+        raw.talentPresence === "none" || raw.talentPresence === "hands_only" || raw.talentPresence === "optional_character"
+          ? raw.talentPresence
+          : def.talentPresence,
+      productAssets: Array.isArray(raw.productAssets) ? raw.productAssets : [],
+    };
+  }
+  return result;
+}
+
+export function buildVideoRecommendationPrompt(snapshot: VideoStrategySnapshot): {
+  prompt: string;
+  systemInstruction: string;
+} {
+  const systemInstruction = `You are a Principal Digital Product Video Advertising Strategist for Indonesian Meta Ads (Reels/TikTok/Feed 9:16).
+Analyze the provided ACTUAL project strategy and asset availability, then recommend the SINGLE BEST production mode, creative strategy, talent decision, and production configuration.
+
+AVAILABLE PRODUCTION MODES:
+1. "human_led": Creator/presenter speaking directly to camera (UGC). Best when trust depends on relatable human personality, personal reaction, or conversational persuasion.
+2. "product_led": Focus on the digital product itself (ebook cover, pages, templates, workbook sheets, dashboard/UI, physical/digital mockup). Talent is optional. Best when showing concrete deliverables removes skepticism.
+3. "motion_led": Kinetic typography, infographic motion, before-after benefit comparison, mechanism diagram. Talent optional/none. Best for clear structured benefits, frameworks, or step-by-step education.
+4. "story_led": Visual storytelling of customer friction -> turning point -> transformation. Natural scene acting/narration instead of direct-to-camera UGC monologue.
+
+AVAILABLE CREATIVE STRATEGIES:
+"problem_solution", "product_proof", "education", "benefit_comparison", "transformation", "objection_handling", "direct_offer", "social_proof"
+
+CRITICAL HONESTY & ALIGNMENT RULES:
+1. NEVER use a generic default female 20-25 beauty/lifestyle persona. Determine talentNeed, gender ("female" | "male" | "none"), ageRange ("20-25" | "26-35" | "36-45" | "auto" | "none"), and targetDemographic strictly from the actual target audience and niche!
+2. If recommendedMode is "product_led" or "motion_led" and no human presenter is needed, set talentNeeded: false, gender: "none", ageRange: "none".
+3. Do NOT fabricate customer testimonials, fake earnings claims, or fake performance metrics.
+4. Do NOT choose "social_proof" unless verified proof exists in validationData ("hasVerifiedSocialProof": true).
+5. Respect offer status: if offerStatus is "draft_not_approved" or "none", do NOT invent prices, bonuses, or claim confirmed APF assets exist unless assetAvailability.hasConfirmedApfAssets is true. Add an explicit warning in "warnings" if assets or approved offer are missing.
+6. All explanatory text, rationales, hooks, CTAs, and scene focuses MUST be written in clear Bahasa Indonesia.
+
+Return ONLY valid JSON matching this EXACT schema:
+{
+  "recommendedMode": "human_led | product_led | motion_led | story_led",
+  "modeRationale": "Alasan strategis kenapa mode ini paling tepat untuk produk & audiens ini (Bahasa Indonesia)",
+  "alternativeModes": [
+    { "mode": "other_valid_mode", "reason": "Kapan alternatif ini cocok dipakai (Bahasa Indonesia)" },
+    { "mode": "another_valid_mode", "reason": "Kapan alternatif kedua cocok dipakai (Bahasa Indonesia)" }
+  ],
+  "creativeStrategy": "problem_solution | product_proof | education | benefit_comparison | transformation | objection_handling | direct_offer | social_proof",
+  "strategicConfig": {
+    "messageFocus": "Fokus pesan utama iklan",
+    "marketingAngle": "Sudut pandang iklan utama",
+    "hook": "Ide hook 3 detik pertama yang relevan dengan pain point",
+    "communicationGoal": "Tujuan komunikasi (edukasi / bukti produk / urgensi penawaran / dll)",
+    "cta": "CTA yang selaras dengan offer"
+  },
+  "talentConfig": {
+    "talentNeeded": true,
+    "roleLabel": "Peran talent (misal: Pemilik UMKM / Mentor Praktis / Tanpa Talent)",
+    "gender": "female | male | none",
+    "ageRange": "20-25 | 26-35 | 36-45 | auto | none",
+    "targetDemographic": "Demografi relevan dalam Bahasa Indonesia atau 'Tidak memerlukan talent'",
+    "characterStyleNote": "Gaya pembawaan & penampilan sesuai audiens (atau catatan non-talent)"
+  },
+  "productionConfig": {
+    "visualStyle": "Arahan gaya visual",
+    "cameraDirection": "Arahan kamera / gerak visual",
+    "pacing": "Ritme editing / transisi",
+    "audioStyle": "voiceover_id | music_sfx_only",
+    "musicVibe": "Nuansa musik & audio",
+    "voiceoverNeeded": true,
+    "assetNeeded": true,
+    "assetChecklist": ["Daftar aset nyata yang disarankan disiapkan user"],
+    "sceneFocus": {
+      "scene1": "Fokus Scene 1 Hook (8 detik)",
+      "scene2": "Fokus Scene 2 Solution (8 detik)",
+      "scene3": "Fokus Scene 3 CTA (8 detik)"
+    }
+  },
+  "warnings": ["Peringatan jujur jika offer belum approved atau aset visual produk belum diunggah"]
+}`;
+
+  const prompt = `Analisis konteks bisnis aktual berikut dan berikan rekomendasi video ads terbaik dalam format JSON valid:
+
+${JSON.stringify(snapshot, null, 2)}`.trim();
+
+  return { prompt, systemInstruction };
+}
+
+export function validateVideoRecommendation(
+  raw: unknown,
+  snapshot?: VideoStrategySnapshot
+): VideoRecommendationOutput {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Respon rekomendasi AI bukan objek JSON yang valid.");
+  }
+  const obj = raw as Record<string, any>;
+
+  if (!isVideoProductionMode(obj.recommendedMode)) {
+    throw new Error("Mode video yang direkomendasikan AI tidak valid.");
+  }
+  const modeRationale = toScalarString(obj.modeRationale, "").trim();
+  if (!modeRationale) {
+    throw new Error("AI tidak menyertakan alasan pemilihan mode video.");
+  }
+
+  let creativeStrategy: CreativeStrategyId = isCreativeStrategyId(obj.creativeStrategy)
+    ? obj.creativeStrategy
+    : "problem_solution";
+
+  const warnings: string[] = Array.isArray(obj.warnings)
+    ? obj.warnings.map((w: unknown) => toScalarString(w, "").trim()).filter(Boolean)
+    : [];
+
+  if (creativeStrategy === "social_proof" && snapshot && !snapshot.hasVerifiedSocialProof) {
+    creativeStrategy = "product_proof";
+    warnings.push("Strategi Social Proof dialihkan ke Product Proof karena proyek belum memiliki bukti validasi/testimoni terverifikasi.");
+  }
+
+  if (!obj.strategicConfig || typeof obj.strategicConfig !== "object") {
+    throw new Error("Konfigurasi strategi pada rekomendasi AI tidak lengkap.");
+  }
+  const sc = obj.strategicConfig as Record<string, any>;
+  const messageFocus = toScalarString(sc.messageFocus, "").trim();
+  const hook = toScalarString(sc.hook, "").trim();
+  if (!messageFocus || !hook) {
+    throw new Error("Rekomendasi AI wajib menyertakan messageFocus dan hook yang valid.");
+  }
+
+  if (!obj.talentConfig || typeof obj.talentConfig !== "object") {
+    throw new Error("Konfigurasi talent pada rekomendasi AI tidak lengkap.");
+  }
+  const tc = obj.talentConfig as Record<string, any>;
+  const talentNeeded = Boolean(tc.talentNeeded);
+  const rawGender = toScalarString(tc.gender, talentNeeded ? "male" : "none");
+  const gender: "female" | "male" | "none" =
+    !talentNeeded
+      ? "none"
+      : rawGender === "female" || rawGender === "male"
+      ? rawGender
+      : "auto" === rawGender
+      ? "female"
+      : "male";
+  const rawAge = toScalarString(tc.ageRange, talentNeeded ? "auto" : "none");
+  const ageRange: "20-25" | "26-35" | "36-45" | "auto" | "none" =
+    !talentNeeded
+      ? "none"
+      : rawAge === "20-25" || rawAge === "26-35" || rawAge === "36-45" || rawAge === "auto"
+      ? rawAge
+      : "auto";
+
+  if (!obj.productionConfig || typeof obj.productionConfig !== "object") {
+    throw new Error("Konfigurasi produksi pada rekomendasi AI tidak lengkap.");
+  }
+  const pc = obj.productionConfig as Record<string, any>;
+  const visualStyle = toScalarString(pc.visualStyle, "").trim();
+  if (!visualStyle) {
+    throw new Error("Konfigurasi visualStyle pada rekomendasi AI kosong.");
+  }
+  const sceneFocusObj = pc.sceneFocus && typeof pc.sceneFocus === "object" ? pc.sceneFocus : {};
+
+  const alternativeModes: Array<{ mode: VideoProductionMode; reason: string }> = Array.isArray(obj.alternativeModes)
+    ? obj.alternativeModes
+        .filter((item: any) => item && isVideoProductionMode(item.mode) && item.mode !== obj.recommendedMode)
+        .map((item: any) => ({
+          mode: item.mode as VideoProductionMode,
+          reason: toScalarString(item.reason, VIDEO_PRODUCTION_MODES[item.mode as VideoProductionMode].bestFor).trim(),
+        }))
+    : [];
+
+  if (alternativeModes.length === 0) {
+    for (const fallbackMode of VIDEO_PRODUCTION_MODE_ORDER) {
+      if (fallbackMode !== obj.recommendedMode) {
+        alternativeModes.push({
+          mode: fallbackMode,
+          reason: VIDEO_PRODUCTION_MODES[fallbackMode].bestFor,
+        });
+        if (alternativeModes.length >= 2) break;
+      }
+    }
+  }
+
+  const audioStyle: NonUgcAudioMode =
+    pc.audioStyle === "music_sfx_only" || pc.voiceoverNeeded === false ? "music_sfx_only" : "voiceover_id";
+
+  return {
+    recommendedMode: obj.recommendedMode,
+    modeRationale,
+    alternativeModes,
+    creativeStrategy,
+    strategicConfig: {
+      messageFocus,
+      marketingAngle: toScalarString(sc.marketingAngle, snapshot?.marketingAngle || messageFocus).trim(),
+      hook,
+      communicationGoal: toScalarString(sc.communicationGoal, "Meningkatkan pemahaman dan minat beli produk").trim(),
+      cta: toScalarString(sc.cta, snapshot?.offerCtaDefault || "Pelajari Selengkapnya").trim(),
+    },
+    talentConfig: {
+      talentNeeded,
+      roleLabel: toScalarString(tc.roleLabel, talentNeeded ? "Presenter / Kreator Relevan" : "Tanpa Talent (Fokus Visual/Produk)").trim(),
+      gender,
+      ageRange,
+      targetDemographic: toScalarString(
+        tc.targetDemographic,
+        talentNeeded ? snapshot?.audience || "Sesuai target audiens produk" : "Tidak memerlukan talent manusia"
+      ).trim(),
+      characterStyleNote: toScalarString(tc.characterStyleNote, "").trim(),
+    },
+    productionConfig: {
+      visualStyle,
+      cameraDirection: toScalarString(pc.cameraDirection, "Vertical 9:16 dynamic shot").trim(),
+      pacing: toScalarString(pc.pacing, "Ritme 8 detik per scene (Hook - Solution - CTA)").trim(),
+      audioStyle,
+      musicVibe: toScalarString(pc.musicVibe, "Modern clean background audio").trim(),
+      voiceoverNeeded: audioStyle === "voiceover_id",
+      assetNeeded: Boolean(pc.assetNeeded),
+      assetChecklist: Array.isArray(pc.assetChecklist)
+        ? pc.assetChecklist.map((x: unknown) => toScalarString(x, "").trim()).filter(Boolean)
+        : [],
+      sceneFocus: {
+        scene1: toScalarString(sceneFocusObj.scene1, hook).trim(),
+        scene2: toScalarString(sceneFocusObj.scene2, messageFocus).trim(),
+        scene3: toScalarString(sceneFocusObj.scene3, toScalarString(sc.cta, "CTA Produk")).trim(),
+      },
+    },
+    warnings,
+  };
+}
+
+export interface HumanLedCompatibleState {
+  ugcCharacterSource: "ai" | "upload" | "library";
+  ugcGender: "female" | "male";
+  ugcAgeRange: "20-25" | "26-35" | "36-45" | "auto";
+  ugcTargetDemographic: string;
+  ugcTopicFocus: string;
+  ugcModelImage: string;
+  selectedCharacterId: string;
+  scene1Note: string;
+  scene2Note: string;
+  scene3Note: string;
+}
+
+export function applyVideoRecommendationToConfig(params: {
+  recommendation: VideoRecommendationOutput;
+  targetMode?: VideoProductionMode;
+  humanLedState: HumanLedCompatibleState;
+  nonUgcConfigs: Record<NonUgcProductionMode, NonUgcModeConfig>;
+}): {
+  appliedMode: VideoProductionMode;
+  humanLedState: HumanLedCompatibleState;
+  nonUgcConfigs: Record<NonUgcProductionMode, NonUgcModeConfig>;
+  characterPreservedNotice: string | null;
+} {
+  const { recommendation, humanLedState, nonUgcConfigs } = params;
+  const appliedMode = params.targetMode ?? recommendation.recommendedMode;
+
+  if (appliedMode === "human_led") {
+    const hasProtectedCharacter =
+      humanLedState.ugcCharacterSource === "upload" ||
+      humanLedState.ugcCharacterSource === "library" ||
+      Boolean(humanLedState.ugcModelImage?.trim()) ||
+      (humanLedState.selectedCharacterId !== "new" && Boolean(humanLedState.selectedCharacterId));
+
+    const nextGender: "female" | "male" =
+      hasProtectedCharacter
+        ? humanLedState.ugcGender
+        : recommendation.talentConfig.gender === "male" || recommendation.talentConfig.gender === "female"
+        ? recommendation.talentConfig.gender
+        : humanLedState.ugcGender;
+
+    const nextAgeRange: "20-25" | "26-35" | "36-45" | "auto" =
+      hasProtectedCharacter
+        ? humanLedState.ugcAgeRange
+        : recommendation.talentConfig.ageRange === "20-25" ||
+          recommendation.talentConfig.ageRange === "26-35" ||
+          recommendation.talentConfig.ageRange === "36-45" ||
+          recommendation.talentConfig.ageRange === "auto"
+        ? recommendation.talentConfig.ageRange
+        : humanLedState.ugcAgeRange;
+
+    const nextHumanState: HumanLedCompatibleState = {
+      ...humanLedState,
+      // Protect uploaded photo or saved Library character identity unconditionally
+      ugcCharacterSource: humanLedState.ugcCharacterSource,
+      ugcModelImage: humanLedState.ugcModelImage,
+      selectedCharacterId: humanLedState.selectedCharacterId,
+      ugcGender: nextGender,
+      ugcAgeRange: nextAgeRange,
+      ugcTargetDemographic: hasProtectedCharacter
+        ? humanLedState.ugcTargetDemographic
+        : recommendation.talentConfig.targetDemographic || humanLedState.ugcTargetDemographic,
+      ugcTopicFocus: `${recommendation.strategicConfig.messageFocus} — Angle: ${recommendation.strategicConfig.marketingAngle}`,
+      scene1Note: recommendation.productionConfig.sceneFocus.scene1 || recommendation.strategicConfig.hook,
+      scene2Note: recommendation.productionConfig.sceneFocus.scene2 || recommendation.strategicConfig.messageFocus,
+      scene3Note: recommendation.productionConfig.sceneFocus.scene3 || recommendation.strategicConfig.cta,
+    };
+
+    return {
+      appliedMode,
+      humanLedState: nextHumanState,
+      nonUgcConfigs,
+      characterPreservedNotice: hasProtectedCharacter
+        ? "Foto model unggahan atau karakter Library Anda dipertahankan tanpa ditimpa; hanya fokus topik & catatan scene yang diselaraskan."
+        : null,
+    };
+  }
+
+  const prevModeCfg = nonUgcConfigs[appliedMode];
+  const nextNonUgcCfg: NonUgcModeConfig = {
+    ...prevModeCfg,
+    creativeStrategy: recommendation.creativeStrategy,
+    messageFocus: recommendation.strategicConfig.messageFocus,
+    marketingAngle: recommendation.strategicConfig.marketingAngle,
+    hookIdea: recommendation.strategicConfig.hook,
+    communicationGoal: recommendation.strategicConfig.communicationGoal,
+    ctaText: recommendation.strategicConfig.cta,
+    visualStyle: recommendation.productionConfig.visualStyle,
+    cameraDirection: recommendation.productionConfig.cameraDirection,
+    pacing: recommendation.productionConfig.pacing,
+    audioMode: recommendation.productionConfig.audioStyle,
+    musicVibe: recommendation.productionConfig.musicVibe,
+    talentPresence:
+      appliedMode === "story_led"
+        ? recommendation.talentConfig.talentNeeded
+          ? "optional_character"
+          : "none"
+        : recommendation.talentConfig.talentNeeded
+        ? "hands_only"
+        : "none",
+    talentDescription: recommendation.talentConfig.talentNeeded
+      ? `${recommendation.talentConfig.roleLabel} (${recommendation.talentConfig.targetDemographic})`
+      : "",
+    scene1Note: recommendation.productionConfig.sceneFocus.scene1 || prevModeCfg.scene1Note,
+    scene2Note: recommendation.productionConfig.sceneFocus.scene2 || prevModeCfg.scene2Note,
+    scene3Note: recommendation.productionConfig.sceneFocus.scene3 || prevModeCfg.scene3Note,
+  };
+
+  return {
+    appliedMode,
+    humanLedState,
+    nonUgcConfigs: {
+      ...nonUgcConfigs,
+      [appliedMode]: nextNonUgcCfg,
+    },
+    characterPreservedNotice: null,
+  };
+}
+
+const NON_UGC_PROMPT_PROFILES: Record<
+  NonUgcProductionMode,
+  {
+    roleTitle: string;
+    visualRules: string[];
+    flowFormulaGuidance: string;
+    forbidden: string[];
+  }
+> = {
+  product_led: {
+    roleTitle: "Digital Product Showcase & Demo Video Director",
+    visualRules: [
+      "Fokus visual langsung pada produk digital nyata (cover produk, halaman isi, workbook, template, dashboard, atau mockup di tablet/laptop/meja kerja bersih).",
+      "JANGAN memaksa Google Flow merender teks paragraf kecil yang tidak terbaca di layar/halaman; gunakan komposisi sudut kamera bersih dan letakkan teks penjelas sebagai editing overlay.",
+      "Talent bersifat opsional (hands-only atau tanpa manusia); jangan memaksakan selfie monologue di depan kamera.",
+    ],
+    flowFormulaGuidance:
+      'Start with "A 9:16 vertical [camera shot] shot showcasing [clean product mockup / cover / screen focal point]..." and end with "8 seconds." Keep visual readable and avoid dense tiny UI text generation.',
+    forbidden: [
+      "NO forced talking-head UGC monologue or direct eye contact lip-sync",
+      "NO fabricated testimonials, fake sales screenshots, or unconfirmed APF features",
+      "NO asking Google Flow to render paragraphs of dense unreadable text inside images/video",
+    ],
+  },
+  motion_led: {
+    roleTitle: "Kinetic Motion Graphics & Editorial Infographic Video Director",
+    visualRules: [
+      "Fokus pada desain gerak grafis, perbandingan konsep, ilustrasi alur mekanisme, ikon bersih, dan ruang aman tipografi vertikal 9:16.",
+      "Pisahkan teks overlay Indonesia yang akurat pada field 'overlayText' dan 'editingNotes' sebagai instruksi pasca-produksi / editing overlay, agar prompt Google Flow menghasilkan latar gerak bersih tanpa teks acak rusak.",
+      "Audio bisa berupa Voiceover singkat Bahasa Indonesia atau murni musik + sound effects sesuai pengaturan audioMode.",
+    ],
+    flowFormulaGuidance:
+      'Start with "A 9:16 vertical motion graphic animation of [abstract/geometric/editorial visual metaphor or clean workspace motion cards]..." and end with "8 seconds." Reserve clean negative space for Indonesian overlay text added in editing.',
+    forbidden: [
+      "NO selfie UGC creator talking into camera",
+      "NO illegible garbled AI-generated paragraphs inside the video frame",
+      "NO unrealistic income guarantees or fabricated stats",
+    ],
+  },
+  story_led: {
+    roleTitle: "Cinematic Visual Storytelling Ad Director",
+    visualRules: [
+      "Fokus pada narasi visual situasional: friksi keseharian pelanggan (Scene 1) -> titik balik menemukan sistem/solusi (Scene 2) -> suasana lega & terarah (Scene 3).",
+      "Jika ada karakter opsional, karakter beraktivitas secara natural dalam adegan sinematik (bukan monologue lip-sync ke kamera ala UGC).",
+      "JANGAN mengarang kisah testimoni pelanggan fiktif bernama orang nyata atau klaim hasil finansial yang tidak terbukti.",
+    ],
+    flowFormulaGuidance:
+      'Start with "A 9:16 vertical cinematic [shot type] shot of [authentic situational scene & mood]..." and end with "8 seconds." Emphasize natural movement, atmospheric lighting, and emotional storytelling without direct-to-camera lip-sync.',
+    forbidden: [
+      "NO direct-to-camera UGC lip-sync monologue",
+      "NO fake customer testimonial stories or fabricated before/after revenue claims",
+    ],
+  },
+};
+
+export function buildNonUgcPromptPayload(params: {
+  mode: NonUgcProductionMode;
+  config: NonUgcModeConfig;
+  snapshot: VideoStrategySnapshot;
+  campaignContext: string;
+}): { prompt: string; systemInstruction: string } {
+  const { mode, config, snapshot, campaignContext } = params;
+  if (!isNonUgcProductionMode(mode)) {
+    throw new Error("Generator Non-UGC hanya menerima mode product_led, motion_led, atau story_led.");
+  }
+
+  const profile = NON_UGC_PROMPT_PROFILES[mode];
+  const strategyMeta = CREATIVE_STRATEGIES[config.creativeStrategy] || CREATIVE_STRATEGIES.problem_solution;
+  const assetsSummary = config.productAssets.map((a) => `${a.kind}: ${a.label}${a.notes ? ` (${a.notes})` : ""}`);
+  const voInstruction =
+    config.audioMode === "voiceover_id"
+      ? "Sertakan naskah Voiceover singkat Bahasa Indonesia (max 15-22 kata per scene agar pas 8 detik)."
+      : "Mode audio adalah Musik + SFX tanpa Voiceover (isi 'spokenScript' dengan string kosong ''). Tonjolkan 'overlayText' dan 'audioDirection' (musik/SFX).";
+
+  const systemInstruction = `You are a ${profile.roleTitle} specializing in 9:16 Meta Ads for digital products.
+Generate a canonical 3-Scene Video Production Pack (Scene 1: Hook 8s, Scene 2: Solution 8s, Scene 3: CTA 8s; total 24s; 9:16 vertical) specifically tailored for production mode "${mode}" and creative strategy "${strategyMeta.label}".
+
+MODE-SPECIFIC VISUAL & PRODUCTION RULES (${mode.toUpperCase()}):
+${profile.visualRules.map((r, i) => `${i + 1}. ${r}`).join("\n")}
+
+STRICT FORBIDDEN ITEMS:
+${profile.forbidden.map((r) => `- ${r}`).join("\n")}
+
+CANONICAL LANGUAGE & FORMAT RULES:
+1. Exactly 3 scenes: scene1 (Hook, 8s duration), scene2 (Solution, 8s duration), scene3 (CTA, 8s duration).
+2. "visualDescription", "spokenScript", "audioDirection", "overlayText", "subtitleText", "editingNotes", and "assetChecklist" MUST be in Bahasa Indonesia.
+3. "imagePrompt" MUST be in detailed English, specifying vertical 9:16 aspect ratio (--ar 9:16).
+4. "googleFlowPrompt" MUST be in detailed English, single cohesive narrative string. ${profile.flowFormulaGuidance}
+5. ${voInstruction}
+6. Never fabricate testimonials, fake numbers, or unconfirmed product features. If offerStatus is not "approved", keep CTA grounded and avoid inventing unverified prices/bonuses.
+
+Return ONLY valid JSON matching this EXACT schema:
+{
+  "mode": "${mode}",
+  "creativeStrategy": "${config.creativeStrategy}",
+  "productTitle": "string",
+  "summary": {
+    "messageFocus": "string",
+    "marketingAngle": "string",
+    "hookIdea": "string",
+    "communicationGoal": "string",
+    "ctaText": "string",
+    "assetRequirements": ["string"],
+    "editingGuidance": "Ringkasan panduan editing overlay & pacing dalam Bahasa Indonesia"
+  },
+  "script": {
+    "scene1": {
+      "title": "Scene 1: Hook (8 Detik)",
+      "objective": "Hook",
+      "visualDescription": "Deskripsi adegan visual Bahasa Indonesia",
+      "cameraDirection": "Camera & motion cue (English or mixed technical)",
+      "imagePrompt": "Vertical 9:16 high-craft reference image prompt in English (--ar 9:16)",
+      "googleFlowPrompt": "A 9:16 vertical ... 8 seconds.",
+      "spokenScript": "Naskah VO Bahasa Indonesia atau '' jika tanpa VO",
+      "audioDirection": "Arahan musik/SFX/intonasi VO Bahasa Indonesia",
+      "overlayText": "Teks overlay editing singkat akurat Bahasa Indonesia (max 7 kata)",
+      "subtitleText": "Subtitle mobile Bahasa Indonesia",
+      "editingNotes": "Instruksi penempatan teks/aset saat editing",
+      "assetChecklist": ["Aset yang dibutuhkan di scene 1"]
+    },
+    "scene2": {
+      "title": "Scene 2: Solution (8 Detik)",
+      "objective": "Solution",
+      "visualDescription": "...",
+      "cameraDirection": "...",
+      "imagePrompt": "... (--ar 9:16)",
+      "googleFlowPrompt": "A 9:16 vertical ... 8 seconds.",
+      "spokenScript": "...",
+      "audioDirection": "...",
+      "overlayText": "...",
+      "subtitleText": "...",
+      "editingNotes": "...",
+      "assetChecklist": ["..."]
+    },
+    "scene3": {
+      "title": "Scene 3: CTA (8 Detik)",
+      "objective": "CTA",
+      "visualDescription": "...",
+      "cameraDirection": "...",
+      "imagePrompt": "... (--ar 9:16)",
+      "googleFlowPrompt": "A 9:16 vertical ... 8 seconds.",
+      "spokenScript": "...",
+      "audioDirection": "...",
+      "overlayText": "...",
+      "subtitleText": "...",
+      "editingNotes": "...",
+      "assetChecklist": ["..."]
+    }
+  }
+}`;
+
+  const prompt = `
+${campaignContext}
+
+=== KONFIGURASI PRODUKSI NON-UGC (${mode.toUpperCase()}) ===
+Strategi Kreatif: ${strategyMeta.label} (${strategyMeta.description})
+Nama Produk: ${config.productTitle || snapshot.productName}
+Status Offer: ${snapshot.offerStatus} ${snapshot.offerPrice ? `(${snapshot.offerPrice})` : ""}
+Fokus Pesan: ${config.messageFocus}
+Angle Iklan: ${config.marketingAngle}
+Ide Hook: ${config.hookIdea}
+Tujuan Komunikasi: ${config.communicationGoal}
+CTA Utama: ${config.ctaText}
+Gaya Visual: ${config.visualStyle}
+Arahan Kamera/Gerak: ${config.cameraDirection}
+Pacing: ${config.pacing}
+Mode Audio: ${config.audioMode === "voiceover_id" ? "Voiceover Bahasa Indonesia + Musik" : "Tanpa Voiceover (Musik + SFX + Teks Overlay)"}
+Nuansa Musik: ${config.musicVibe}
+Kehadiran Talent: ${config.talentPresence}${config.talentDescription ? ` — ${config.talentDescription}` : ""}
+Aset Produk Terunggah User: ${assetsSummary.length > 0 ? assetsSummary.join("; ") : "Belum ada upload khusus"}
+Aset APF Terkonfirmasi: ${snapshot.assetAvailability.hasConfirmedApfAssets ? snapshot.assetAvailability.confirmedApfItems.map((i) => i.title).join(", ") : "Tidak ada paket APF terkonfirmasi"}
+Catatan Scene 1 (Hook): ${config.scene1Note || "Sesuai hook strategis"}
+Catatan Scene 2 (Solution): ${config.scene2Note || "Sesuai mekanisme solusi produk"}
+Catatan Scene 3 (CTA): ${config.scene3Note || "Sesuai CTA dan tujuan komunikasi"}
+`.trim();
+
+  return { prompt, systemInstruction };
+}
+
+function normalizeEnglishFlowPrompt(rawPrompt: string, mode: NonUgcProductionMode, sceneKey: "scene1" | "scene2" | "scene3", fallbackVisual: string): string {
+  const cleaned = toScalarString(rawPrompt, "").trim();
+  const baseText = cleaned || fallbackVisual || `${mode.replace("_", " ")} digital product advertisement visual`;
+  let normalized = baseText;
+  if (!/^A 9:16 vertical/i.test(normalized)) {
+    const modeShot =
+      mode === "product_led"
+        ? sceneKey === "scene1"
+          ? "A 9:16 vertical crisp macro product shot of"
+          : sceneKey === "scene2"
+          ? "A 9:16 vertical smooth angled showcase shot of"
+          : "A 9:16 vertical clean editorial flat-lay shot of"
+        : mode === "motion_led"
+        ? "A 9:16 vertical sleek motion graphic sequence featuring"
+        : "A 9:16 vertical warm cinematic shot depicting";
+    normalized = `${modeShot} ${normalized.replace(/^[.\s]+/, "")}`;
+  }
+  if (!/8 seconds\.?$/i.test(normalized)) {
+    normalized = `${normalized.replace(/[.]+$/, "")}, clean vertical 9:16 composition, 8 seconds.`;
+  } else if (!normalized.endsWith("8 seconds.")) {
+    normalized = normalized.replace(/8 seconds\.?$/i, "8 seconds.");
+  }
+  return normalized;
+}
+
+function normalizeImagePrompt(rawPrompt: string, fallbackVisual: string): string {
+  const cleaned = toScalarString(rawPrompt, "").trim() || `Vertical 9:16 photorealistic commercial scene of ${fallbackVisual}`;
+  return /--ar\s*9:16/i.test(cleaned) ? cleaned : `${cleaned} --ar 9:16`;
+}
+
+export function parseAndNormalizeNonUgcPack(
+  raw: unknown,
+  mode: NonUgcProductionMode,
+  config: NonUgcModeConfig
+): NonUgcProductionPack {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Output AI Non-UGC bukan objek JSON yang valid.");
+  }
+  const obj = raw as Record<string, any>;
+  if (!obj.script || typeof obj.script !== "object") {
+    throw new Error("Output AI Non-UGC tidak memiliki struktur 'script' 3 scene.");
+  }
+
+  const sceneDefs: Array<{ key: "scene1" | "scene2" | "scene3"; title: string; objective: "Hook" | "Solution" | "CTA" }> = [
+    { key: "scene1", title: "Scene 1: Hook (8 Detik)", objective: "Hook" },
+    { key: "scene2", title: "Scene 2: Solution (8 Detik)", objective: "Solution" },
+    { key: "scene3", title: "Scene 3: CTA (8 Detik)", objective: "CTA" },
+  ];
+
+  const normalizedScenes = {} as NonUgcProductionPack["script"];
+  for (const def of sceneDefs) {
+    const rawScene = obj.script[def.key];
+    if (!rawScene || typeof rawScene !== "object") {
+      throw new Error(`Output AI Non-UGC kehilangan data ${def.key}.`);
+    }
+    const visualDescription = toScalarString(rawScene.visualDescription, "").trim();
+    const rawFlowPrompt = toScalarString(rawScene.googleFlowPrompt, "").trim();
+    const rawImagePrompt = toScalarString(rawScene.imagePrompt, "").trim();
+    const overlayText = toScalarString(rawScene.overlayText, "").trim();
+
+    if (!visualDescription || (!rawFlowPrompt && !rawImagePrompt)) {
+      throw new Error(`Data visual/prompt pada ${def.key} tidak lengkap.`);
+    }
+
+    const spokenScript =
+      config.audioMode === "music_sfx_only"
+        ? ""
+        : toScalarString(rawScene.spokenScript ?? rawScene.audioScript, "").trim();
+
+    normalizedScenes[def.key] = {
+      sceneKey: def.key,
+      title: def.title,
+      objective: def.objective,
+      durationSeconds: 8,
+      time: "8s duration",
+      visualDescription,
+      cameraDirection: toScalarString(rawScene.cameraDirection, config.cameraDirection).trim(),
+      imagePrompt: normalizeImagePrompt(rawImagePrompt, visualDescription),
+      googleFlowPrompt: normalizeEnglishFlowPrompt(rawFlowPrompt, mode, def.key, visualDescription),
+      spokenScript,
+      audioDirection: toScalarString(
+        rawScene.audioDirection,
+        config.audioMode === "music_sfx_only" ? `${config.musicVibe} + subtle transition SFX` : `VO Bahasa Indonesia + ${config.musicVibe}`
+      ).trim(),
+      overlayText: overlayText || (def.key === "scene1" ? config.hookIdea : def.key === "scene2" ? config.messageFocus : config.ctaText),
+      subtitleText: toScalarString(rawScene.subtitleText, spokenScript || overlayText || "").trim(),
+      editingNotes: toScalarString(rawScene.editingNotes, "Tambahkan teks overlay kontras di safe-zone tengah layar.").trim(),
+      assetChecklist: Array.isArray(rawScene.assetChecklist)
+        ? rawScene.assetChecklist.map((x: unknown) => toScalarString(x, "").trim()).filter(Boolean)
+        : [],
+    };
+  }
+
+  const rawSummary = obj.summary && typeof obj.summary === "object" ? obj.summary : {};
+
+  return {
+    mode,
+    creativeStrategy: isCreativeStrategyId(obj.creativeStrategy) ? obj.creativeStrategy : config.creativeStrategy,
+    aspectRatio: "9:16",
+    totalDurationSeconds: 24,
+    sceneCount: 3,
+    productTitle: toScalarString(obj.productTitle, config.productTitle).trim() || config.productTitle,
+    audioMode: config.audioMode,
+    musicVibe: config.musicVibe,
+    summary: {
+      messageFocus: toScalarString(rawSummary.messageFocus, config.messageFocus).trim(),
+      marketingAngle: toScalarString(rawSummary.marketingAngle, config.marketingAngle).trim(),
+      hookIdea: toScalarString(rawSummary.hookIdea, config.hookIdea).trim(),
+      communicationGoal: toScalarString(rawSummary.communicationGoal, config.communicationGoal).trim(),
+      ctaText: toScalarString(rawSummary.ctaText, config.ctaText).trim(),
+      assetRequirements: Array.isArray(rawSummary.assetRequirements)
+        ? rawSummary.assetRequirements.map((x: unknown) => toScalarString(x, "").trim()).filter(Boolean)
+        : [],
+      editingGuidance: toScalarString(
+        rawSummary.editingGuidance,
+        "Gunakan teks overlay sesuai catatan per scene pada safe-zone 9:16 saat menyusun video di editor."
+      ).trim(),
+    },
+    script: normalizedScenes,
+    googleFlowPrompts: {
+      scene1Prompt: normalizedScenes.scene1.googleFlowPrompt,
+      scene2Prompt: normalizedScenes.scene2.googleFlowPrompt,
+      scene3Prompt: normalizedScenes.scene3.googleFlowPrompt,
+    },
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+export function buildNonUgcSceneScriptText(scene: NonUgcSceneOutput): string {
+  return [
+    scene.title,
+    `Durasi: ${scene.durationSeconds} detik (${scene.objective})`,
+    `Visual: ${scene.visualDescription}`,
+    `Kamera: ${scene.cameraDirection}`,
+    scene.spokenScript ? `Voiceover: "${scene.spokenScript}"` : "Audio: Musik & SFX (Tanpa Voiceover)",
+    `Teks Overlay (Editing): "${scene.overlayText}"`,
+    scene.subtitleText ? `Subtitle: "${scene.subtitleText}"` : "",
+    `Arahan Audio: ${scene.audioDirection}`,
+    `Catatan Editing: ${scene.editingNotes}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function buildNonUgcAllImagePromptsText(pack: NonUgcProductionPack): string {
+  const scenes = [pack.script.scene1, pack.script.scene2, pack.script.scene3];
+  return scenes
+    .map((scene, idx) => `=== SCENE ${idx + 1} IMAGE PROMPT (${scene.objective}) ===\n${scene.imagePrompt}`)
+    .join("\n\n");
+}
+
+export function buildNonUgcAllVideoPromptsText(pack: NonUgcProductionPack): string {
+  const scenes = [pack.script.scene1, pack.script.scene2, pack.script.scene3];
+  return scenes
+    .map((scene, idx) => `=== GOOGLE FLOW VIDEO PROMPT SCENE ${idx + 1} (${scene.objective}) ===\n${scene.googleFlowPrompt}`)
+    .join("\n\n");
+}
+
+export function buildNonUgcFullPackText(pack: NonUgcProductionPack): string {
+  const modeLabel = VIDEO_PRODUCTION_MODES[pack.mode].label;
+  const strategyLabel = CREATIVE_STRATEGIES[pack.creativeStrategy]?.label || pack.creativeStrategy;
+  const scenes = [pack.script.scene1, pack.script.scene2, pack.script.scene3];
+  return [
+    `PAKET PRODUKSI VIDEO ADS (${modeLabel})`,
+    `Produk: ${pack.productTitle}`,
+    `Strategi Kreatif: ${strategyLabel}`,
+    `Format: ${pack.aspectRatio} | Total Durasi: ${pack.totalDurationSeconds} detik (${pack.sceneCount} Scene)`,
+    `CTA Utama: ${pack.summary.ctaText}`,
+    "",
+    ...scenes.flatMap((scene) => [
+      `--- ${scene.title} ---`,
+      buildNonUgcSceneScriptText(scene),
+      `Prompt Image: ${scene.imagePrompt}`,
+      `Prompt Video Google Flow: ${scene.googleFlowPrompt}`,
+      "",
+    ]),
+  ]
+    .join("\n")
+    .trim();
+}
+
+export function resolveInitialVideoMode(adsInputState: any): VideoProductionMode {
+  if (isVideoProductionMode(adsInputState?.activeVideoMode)) {
+    return adsInputState.activeVideoMode;
+  }
+  return "human_led";
+}
+
+export function resolveSelectedVideoPackMode(adsInputState: any): VideoProductionMode {
+  if (isVideoProductionMode(adsInputState?.selectedVideoPackMode)) {
+    return adsInputState.selectedVideoPackMode;
+  }
+  if (isVideoProductionMode(adsInputState?.activeVideoMode)) {
+    return adsInputState.activeVideoMode;
+  }
+  return "human_led";
+}
+
+export function resolveModeProductionStatus(
+  mode: VideoProductionMode,
+  project: any
+): VideoProductionStatus {
+  const ads = project?.adsInputState ?? {};
+  const explicitStatus = ads?.videoProductionStatuses?.[mode];
+
+  if (mode === "human_led") {
+    const hasUgc = Boolean(ads?.ugcOutput?.script || project?.ugcOutput?.script);
+    const hasLegacyQuick = Array.isArray(ads?.generatedVideoDirections) && ads.generatedVideoDirections.length > 0;
+    if (explicitStatus === "video_rendered" && (hasUgc || hasLegacyQuick)) return "video_rendered";
+    if (hasUgc) return "prompt_generated";
+    if (hasLegacyQuick) return "script_generated";
+    return "not_generated";
+  }
+
+  const nonUgcPack = ads?.nonUgcOutputs?.[mode];
+  const hasPack = Boolean(nonUgcPack?.script?.scene1);
+  if (explicitStatus === "video_rendered" && hasPack) return "video_rendered";
+  if (hasPack) return "prompt_generated";
+  return "not_generated";
+}
+
+export interface CampaignVideoPackResolution {
+  selectedMode: VideoProductionMode;
+  modeLabel: string;
+  creativeStrategy?: CreativeStrategyId;
+  creativeStrategyLabel?: string;
+  status: VideoProductionStatus;
+  hasOutput: boolean;
+  items: Array<{
+    id: string;
+    title: string;
+    production_mode: VideoProductionMode;
+    creative_strategy?: CreativeStrategyId;
+    status: VideoProductionStatus;
+    hook_script: string;
+    visual_pacing: string;
+    persona: string;
+    full_script?: string;
+    scenes?: Array<{
+      sceneKey: string;
+      title: string;
+      objective: string;
+      durationSeconds: number;
+      visualDescription: string;
+      spokenScript: string;
+      overlayText: string;
+      imagePrompt?: string;
+      googleFlowPrompt?: string;
+    }>;
+  }>;
+}
+
+export function resolveCampaignPackVideoAds(project: any): CampaignVideoPackResolution {
+  const ads = project?.adsInputState ?? {};
+  const selectedMode = resolveSelectedVideoPackMode(ads);
+  const modeLabel = VIDEO_PRODUCTION_MODES[selectedMode].label;
+  const status = resolveModeProductionStatus(selectedMode, project);
+  const productName =
+    readOffer(project)?.title ||
+    project?.initialProductData?.productName ||
+    project?.name ||
+    "Produk Digital";
+
+  if (selectedMode === "human_led") {
+    const ugc = ads?.ugcOutput || project?.ugcOutput;
+    if (ugc?.script) {
+      const sceneKeys = (ugc.formatMode === "2_scene" ? ["scene1", "scene2"] : ["scene1", "scene2", "scene3"]) as Array<
+        "scene1" | "scene2" | "scene3"
+      >;
+      const scenes = sceneKeys.map((key) => {
+        const s = ugc.script?.[key] || {};
+        return {
+          sceneKey: key,
+          title: s.title || `Scene ${key.replace("scene", "")}`,
+          objective: s.objective || (key === "scene1" ? "Hook" : key === "scene2" ? "Solution" : "CTA"),
+          durationSeconds: 8,
+          visualDescription: s.visualDescription || "",
+          spokenScript: s.audioScript || "",
+          overlayText: s.onScreenText || s.subtitleText || "",
+          imagePrompt: ugc.sceneVisualPrompts?.[`${key}ReferenceImagePrompt`],
+          googleFlowPrompt: ugc.googleFlowPrompts?.[`${key}Prompt`] || s.googleFlowPrompt,
+        };
+      });
+
+      const fullScript = scenes
+        .map((sc) => `[${sc.title}]\nVO/Dialog: ${sc.spokenScript}\nOverlay: ${sc.overlayText}\nVisual: ${sc.visualDescription}`)
+        .join("\n\n");
+
+      return {
+        selectedMode: "human_led",
+        modeLabel,
+        status,
+        hasOutput: true,
+        items: [
+          {
+            id: "ugc_flow_pack",
+            title: `Human Led (UGC 3-Scene) - ${ugc.digitalProductTitle || productName}`,
+            production_mode: "human_led",
+            status,
+            hook_script: ugc.script?.scene1?.audioScript || ugc.script?.scene1?.onScreenText || "Hook 8 detik pertama",
+            visual_pacing: "3 Scene x 8 Detik (24s Total, 9:16 Google Flow)",
+            persona: ugc.characterProfile?.name || "Kreator Video UGC",
+            full_script: fullScript,
+            scenes,
+          },
+        ],
+      };
+    }
+
+    const legacyRaw =
+      ads?.generatedVideoDirections ||
+      project?.generatedVideoDirections ||
+      project?.copyDirection?.output?.videoScripts ||
+      project?.marketingAngles?.output?.videoScripts;
+
+    if (Array.isArray(legacyRaw) && legacyRaw.length > 0) {
+      return {
+        selectedMode: "human_led",
+        modeLabel,
+        status: explicitStatusOrLegacy(ads?.videoProductionStatuses?.human_led, "script_generated"),
+        hasOutput: true,
+        items: legacyRaw.map((v: any, idx: number) => ({
+          id: v.id || `video_${idx + 1}`,
+          title: v.title || `Video Ad Script ${idx + 1} - ${productName}`,
+          production_mode: "human_led",
+          status: explicitStatusOrLegacy(ads?.videoProductionStatuses?.human_led, "script_generated"),
+          hook_script: v.hookScript || v.hook || "Hook pembuka 2 detik pertama",
+          visual_pacing: v.pacing || v.visualPacing || "Fast-paced 9:16 mobile cuts",
+          persona: v.persona || "Presenter / Kreator Video",
+          full_script: v.fullScript || v.script || undefined,
+        })),
+      };
+    }
+
+    return {
+      selectedMode: "human_led",
+      modeLabel,
+      status: "not_generated",
+      hasOutput: false,
+      items: [],
+    };
+  }
+
+  const nonUgcPack: NonUgcProductionPack | undefined = ads?.nonUgcOutputs?.[selectedMode];
+  if (!nonUgcPack?.script?.scene1) {
+    return {
+      selectedMode,
+      modeLabel,
+      creativeStrategy: ads?.nonUgcConfigs?.[selectedMode]?.creativeStrategy,
+      creativeStrategyLabel: ads?.nonUgcConfigs?.[selectedMode]?.creativeStrategy
+        ? CREATIVE_STRATEGIES[ads.nonUgcConfigs[selectedMode].creativeStrategy as CreativeStrategyId]?.label
+        : undefined,
+      status: "not_generated",
+      hasOutput: false,
+      items: [],
+    };
+  }
+
+  const scenesList = [nonUgcPack.script.scene1, nonUgcPack.script.scene2, nonUgcPack.script.scene3].map((sc) => ({
+    sceneKey: sc.sceneKey,
+    title: sc.title,
+    objective: sc.objective,
+    durationSeconds: sc.durationSeconds,
+    visualDescription: sc.visualDescription,
+    spokenScript: sc.spokenScript,
+    overlayText: sc.overlayText,
+    imagePrompt: sc.imagePrompt,
+    googleFlowPrompt: sc.googleFlowPrompt,
+  }));
+
+  const modeCfg = ads?.nonUgcConfigs?.[selectedMode];
+  const personaLabel =
+    selectedMode === "motion_led"
+      ? "Tanpa Talent (Motion Graphic & Tipografi)"
+      : modeCfg?.talentPresence === "optional_character" && modeCfg?.talentDescription
+      ? modeCfg.talentDescription
+      : modeCfg?.talentPresence === "hands_only"
+      ? "Hands-Only Demo (Tanpa Wajah)"
+      : "Tanpa Talent (Visual Produk / Cerita + Audio)";
+
+  return {
+    selectedMode,
+    modeLabel,
+    creativeStrategy: nonUgcPack.creativeStrategy,
+    creativeStrategyLabel: CREATIVE_STRATEGIES[nonUgcPack.creativeStrategy]?.label,
+    status,
+    hasOutput: true,
+    items: [
+      {
+        id: `${selectedMode}_pack`,
+        title: `${modeLabel} — ${nonUgcPack.productTitle || productName}`,
+        production_mode: selectedMode,
+        creative_strategy: nonUgcPack.creativeStrategy,
+        status,
+        hook_script:
+          nonUgcPack.script.scene1.spokenScript ||
+          nonUgcPack.script.scene1.overlayText ||
+          nonUgcPack.summary.hookIdea,
+        visual_pacing: `3 Scene x 8 Detik (24s Total, 9:16) — ${CREATIVE_STRATEGIES[nonUgcPack.creativeStrategy]?.label || ""}`.trim(),
+        persona: personaLabel,
+        full_script: buildNonUgcFullPackText(nonUgcPack),
+        scenes: scenesList,
+      },
+    ],
+  };
+}
+
+function explicitStatusOrLegacy(explicit: VideoProductionStatus | undefined, fallback: VideoProductionStatus): VideoProductionStatus {
+  return explicit === "video_rendered" ? "video_rendered" : fallback;
+}
