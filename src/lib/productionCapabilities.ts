@@ -90,6 +90,13 @@ export function isProductionType(value: unknown): value is ProductionType {
   return typeof value === "string" && productTypeSet.has(value);
 }
 
+export type ItemProductionMode = "external";
+
+export function normalizeProductionMode(value: unknown): ItemProductionMode | undefined {
+  if (typeof value !== "string") return undefined;
+  return value.trim().toLowerCase() === "external" ? "external" : undefined;
+}
+
 export function normalizeSuggestedType(value: unknown): ProductionType | undefined {
   if (typeof value !== "string") return undefined;
   const normalized = value.trim().toLowerCase();
@@ -117,13 +124,19 @@ export function formatCapabilityPromptContext(): string {
 
 const cleanText = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
-const EXTERNAL_EXCLUSION_PATTERNS: readonly RegExp[] = [
-  /\b(konsultasi|consultation|coaching|mentoring|1-on-1|1 on 1|one-on-one|pendampingan|jasa|agency|layanan privat|audit privat|audit iklan|done for you|dfy)\b/i,
+const ALWAYS_EXTERNAL_PATTERNS: readonly RegExp[] = [
+  /\b(jasa|agency|done for you|dfy|1-on-1|1 on 1|one-on-one|layanan privat|audit privat|konsultasi privat|konsultasi langsung|sesi konsultasi|sesi audit|pendampingan|mentoring|coaching|tatap muka|bimbingan privat)\b/i,
   /\b(video course|kursus video|video tutorial|video panduan|video pembelajaran|video guide|rekaman webinar|webinar|zoom|live session|live class|kelas live|seminar|workshop on-site|bootcamp|audio course|podcast)\b/i,
   /\b(komunitas|community|membership|member area|vip circle|akses grup|grup vip|grup wa|grup whatsapp|grup telegram|discord)\b/i,
-  /\b(software|aplikasi|saas|web app|web tool|plugin|chrome extension|mobile app|canva|notion|figma|capcut)\b/i,
-  /\b(produk fisik|barang fisik|barang retail|buku cetak|hardcover|merchandise|skincare|kosmetik|kuliner|fashion|pengiriman|ongkir|tiket fisik|voucher fisik)\b/i,
+  /\b(software|aplikasi|saas|web app|web tool|plugin|chrome extension|mobile app)\b/i,
+  /\b(produk fisik|barang fisik|barang retail|buku cetak|hardcover|merchandise|pengiriman|ongkir|tiket fisik|voucher fisik|fashion\s*&\s*aksesoris|skincare\s*&\s*kosmetik|kuliner\s*\/\s*food\s*&\s*beverage|produk\s+(?:skincare|kosmetik|kuliner|fashion))\b/i,
+  /\b(?:template|asset|aset|kit|link|tautan|workspace|file|preset|mockup)\b[^.]{0,40}\b(?:canva|notion|figma|capcut)\b/i,
+  /\b(?:canva|notion|figma|capcut)\b[^.]{0,30}\b(?:template|workspace|preset|planner|siap edit|siap duplikasi|desain)\b/i,
 ];
+
+const STANDALONE_EXTERNAL_TOPIC_PATTERN = /\b(konsultasi|consultation|audit iklan|canva|notion|figma|capcut)\b/i;
+
+const APF_FORM_HINT_PATTERN = /\b(ebook|e-book|buku digital|buku panduan|workbook|buku kerja|worksheet|lembar latihan|lembar kerja praktik|buku latihan|checklist|checksheet|check-list|daftar cek|daftar periksa|daftar pemeriksaan|sop|standard operating procedure|standar operasional|prosedur operasional|prosedur kerja|prompt-pack|prompt pack|prompt library|kumpulan prompt|paket prompt|koleksi prompt|bank prompt|perintah ai|template-pack|template pack|kumpulan template|paket template|koleksi template|jurnal pencatatan|template jurnal|lembar pencatatan|spreadsheet|excel|xlsx|docx|tracker|template|mini-course|mini course|kursus mini|kursus singkat|seri pembelajaran|modul belajar|lead-magnet|lead magnet)\b/i;
 
 interface ClassifierRule {
   type: ProductionType;
@@ -140,7 +153,7 @@ const CLASSIFIER_RULES: readonly ClassifierRule[] = [
   {
     type: "checklist",
     primary: /\b(checklist|checksheet|check-list|daftar cek|daftar periksa|daftar pemeriksaan)\b/i,
-    context: /\b(cek|periksa|pemeriksaan|verifikasi|audit|persiapan|langkah|poin|sebelum|harian|mingguan|item|daftar|siap pakai|praktis|eksekusi|peluncuran|launching|onboarding|kelayakan)\b/i,
+    context: /\b(cek|periksa|pemeriksaan|verifikasi|audit|persiapan|langkah|poin|sebelum|harian|mingguan|item|daftar|eksekusi|peluncuran|launching|onboarding|kelayakan)\b/i,
   },
   {
     type: "sop",
@@ -150,12 +163,12 @@ const CLASSIFIER_RULES: readonly ClassifierRule[] = [
   {
     type: "prompt-pack",
     primary: /\b(prompt-pack|prompt pack|prompt library|kumpulan prompt|paket prompt|koleksi prompt|bank prompt|perintah ai|prompt)\b/i,
-    context: /\b(ai|chatgpt|claude|gemini|midjourney|kumpulan|paket|library|koleksi|perintah|copywriting|siap pakai|txt)\b/i,
+    context: /\b(ai|chatgpt|claude|gemini|midjourney|kumpulan|paket|library|koleksi|perintah|copywriting|txt)\b/i,
   },
   {
     type: "template-pack",
     primary: /\b(template-pack|template pack|kumpulan template|paket template|koleksi template|jurnal pencatatan|template jurnal|lembar pencatatan|spreadsheet|excel|xlsx|docx|tracker|template)\b/i,
-    context: /\b(pencatatan|jurnal|siap pakai|dokumen|anggaran|keuangan|jadwal|kalender|laporan|tabel|form|isian|spreadsheet|excel|xlsx|docx|pack|kumpulan|paket|format|harian|mingguan|bulanan|transaksi|penjualan|pemasukan|pengeluaran|bisnis|pribadi|kas|inventaris|stok)\b/i,
+    context: /\b(pencatatan|jurnal|dokumen|anggaran|keuangan|jadwal|kalender|laporan|tabel|form|isian|spreadsheet|excel|xlsx|docx|pack|kumpulan|paket|format|harian|mingguan|bulanan|transaksi|penjualan|pemasukan|pengeluaran|bisnis|pribadi|kas|inventaris|stok)\b/i,
   },
   {
     type: "mini-course",
@@ -170,19 +183,39 @@ const CLASSIFIER_RULES: readonly ClassifierRule[] = [
   {
     type: "ebook",
     primary: /\b(ebook|e-book|buku digital|buku panduan|panduan mendalam|panduan lengkap|panduan komprehensif)\b/i,
-    context: /\b(pdf|baca|pembaca|bab|halaman|panduan|materi|strategi|langkah|cara|komprehensif|mendalam|lengkap|praktis|digital)\b/i,
+    context: /\b(pdf|baca|pembaca|bab|halaman|panduan|materi|strategi|langkah|cara|komprehensif|mendalam|digital)\b/i,
   },
 ];
+
+const GENERIC_FILLER_WORDS = new Set([
+  "bonus", "gratis", "free", "tambahan", "spesial", "special", "eksklusif", "exclusive",
+  "lengkap", "praktis", "paket", "pack", "bundle", "materi", "produk", "item", "file",
+  "aksi", "dan", "untuk", "yang", "dari", "di", "ke", "pada", "serta", "atau", "dengan",
+  "siap", "pakai", "ini", "anda", "kita", "pemula", "ambigu",
+]);
+
+function hasTopicContext(remainder: string): boolean {
+  const words = remainder
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}-]+/gu, " ")
+    .split(/\s+/)
+    .filter((word) => word.length >= 2 && !GENERIC_FILLER_WORDS.has(word));
+  return words.length >= 2;
+}
 
 export function isExternalProductText(title: unknown, description: unknown = ""): boolean {
   const combined = `${cleanText(title)} ${cleanText(description)}`.trim();
   if (!combined) return false;
-  return EXTERNAL_EXCLUSION_PATTERNS.some((pattern) => pattern.test(combined));
+  if (ALWAYS_EXTERNAL_PATTERNS.some((pattern) => pattern.test(combined))) {
+    return true;
+  }
+  return STANDALONE_EXTERNAL_TOPIC_PATTERN.test(combined) && !APF_FORM_HINT_PATTERN.test(combined);
 }
 
 /**
  * Conservative deterministic classifier for legacy items without explicit suggestedType.
- * Requires functional context (never a bare single keyword) and returns undefined when ambiguous or external.
+ * Distinguishes product form from topic, requires functional/topic context,
+ * and returns undefined when ambiguous or external.
  */
 export function inferProductTypeFromText(title: unknown, description: unknown = ""): ProductionType | undefined {
   const titleText = cleanText(title);
@@ -199,9 +232,10 @@ export function inferProductTypeFromText(title: unknown, description: unknown = 
     const primaryMatch = combined.match(rule.primary);
     if (!primaryMatch) continue;
 
-    // Require functional context beyond a single isolated keyword match.
+    // Require functional or multi-word topic context beyond a bare keyword.
     const remainder = combined.replace(primaryMatch[0], " ").trim();
-    if (rule.context.test(remainder) || (rule.context.test(combined) && remainder.length > 0)) {
+    if (!remainder) continue;
+    if (rule.context.test(remainder) || hasTopicContext(remainder)) {
       matches.push(rule.type);
     }
   }

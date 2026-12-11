@@ -1,12 +1,15 @@
-import { normalizeSuggestedType } from "./productionCapabilities.ts";
+import { normalizeProductionMode, normalizeSuggestedType } from "./productionCapabilities.ts";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const strings = (value: unknown) => Array.isArray(value) ? value.map(text).filter(Boolean) : text(value) ? [text(value)] : [];
 export const isLegacyBonusId = (id: string) => /^(?:bonus-\d{1,3}|ai-bonus-\d+|legacy-tier-\d+-bonus-\d+)$/.test(id);
 
 function withSuggestedType<T extends Record<string, any>>(item: T, raw?: unknown): T {
+  const { suggestedType: _ignoredType, productionMode: _ignoredMode, ...rest } = (item ?? {}) as Record<string, any>;
+  if (normalizeProductionMode(item?.productionMode) === "external") {
+    return { ...rest, productionMode: "external" } as unknown as T;
+  }
   const suggestedType = normalizeSuggestedType(raw ?? item?.suggestedType);
-  const { suggestedType: _ignored, ...rest } = (item ?? {}) as Record<string, any>;
   return (suggestedType ? { ...rest, suggestedType } : rest) as T;
 }
 
@@ -52,12 +55,14 @@ export function readOfferDraft(project: any) {
   const finalPrice = rupiahAmount(source.pricing?.finalPrice ?? (priceText || picked.price || source.input?.price));
   const itemName = text(picked.main_offer ?? picked.product_name ?? picked.name ?? picked.title ?? source.output?.offerName ?? initial.productName);
   const storedMainOffers = source.mainOffers ?? picked.mainOffers;
-  const fallbackMainSuggested = normalizeSuggestedType(source.suggestedType ?? picked.suggestedType);
+  const fallbackMainMode = normalizeProductionMode(source.productionMode ?? picked.productionMode);
+  const fallbackMainSuggested = fallbackMainMode ? undefined : normalizeSuggestedType(source.suggestedType ?? picked.suggestedType);
   const mainOffers = Array.isArray(storedMainOffers)
     ? storedMainOffers.map((item: any) => (item && typeof item === "object" ? withSuggestedType(item) : item))
     : [{
       id: "main-1", name: itemName, description: text(picked.description) || strings(picked.benefits).join("\n") ||
         text(initial.mainBenefit), price: finalPrice ?? 0,
+      ...(fallbackMainMode ? { productionMode: fallbackMainMode } : {}),
       ...(fallbackMainSuggested ? { suggestedType: fallbackMainSuggested } : {}),
     }];
   const bonuses = (Array.isArray(source.bonuses) ? source.bonuses : Array.isArray(picked.bonuses) ? picked.bonuses : [])
@@ -161,11 +166,13 @@ export function createExpressWorkflow(idea: any, generated: any, preferredPrice:
   const headlines = strings(generated?.copywriting?.headlines);
   const adCopies = strings(generated?.copywriting?.primaryTexts);
   const ctas = strings(generated?.copywriting?.ctas);
-  const ideaSuggestedType = normalizeSuggestedType(idea?.suggestedType);
+  const ideaProductionMode = normalizeProductionMode(idea?.productionMode);
+  const ideaSuggestedType = ideaProductionMode ? undefined : normalizeSuggestedType(idea?.suggestedType);
   const initialProductData = { productStatus: "no_product" as const, productName, productFormat: text(idea.format),
     productTopic: niche, targetMarket: audience, mainBenefit: benefit, price, productIdeaReasoning: text(idea.reasoning) };
   const offerDraft = readOfferDraft({ initialProductData, offerData: { priceText: price,
     selectedOption: { main_offer: productName, description: benefit, bonuses, guarantee, cta: ctas[0],
+      ...(ideaProductionMode ? { productionMode: ideaProductionMode } : {}),
       ...(ideaSuggestedType ? { suggestedType: ideaSuggestedType } : {}) } } });
   const bonusIds = new Set<string>();
   offerDraft.bonuses = offerDraft.bonuses.map((bonus: any) => {

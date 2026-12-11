@@ -115,7 +115,7 @@ export function ProductionPlanAction({ project }: { project: any }) {
                   .some(other => other.bonuses.some(candidate =>
                     candidate.title === item.title &&
                     candidate.description === item.description &&
-                    candidate.suggestedType !== item.suggestedType
+                    (candidate.suggestedType !== item.suggestedType || Boolean(candidate.external) !== Boolean(item.external))
                   ));
                 const compatibleCandidates = source.packages
                   .filter(other => other.key !== pkg.key)
@@ -124,7 +124,8 @@ export function ProductionPlanAction({ project }: { project: any }) {
                       .filter(candidate =>
                         candidate.title === item.title &&
                         candidate.description === item.description &&
-                        candidate.suggestedType === item.suggestedType
+                        candidate.suggestedType === item.suggestedType &&
+                        Boolean(candidate.external) === Boolean(item.external)
                       )
                       .map(candidate => ({ pkgTitle: other.title, candidate }))
                   );
@@ -163,7 +164,8 @@ export function ProductionPlanAction({ project }: { project: any }) {
                           candidate.key === targetKey &&
                           candidate.title === entry.title &&
                           candidate.description === entry.description &&
-                          candidate.suggestedType === entry.suggestedType
+                          candidate.suggestedType === entry.suggestedType &&
+                          Boolean(candidate.external) === Boolean(entry.external)
                         )
                       );
                     })

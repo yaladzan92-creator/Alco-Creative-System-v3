@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { TierPackage, BonusItem, GuaranteeItem, formatRp, parseNum } from "@/types/offer";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import ProductTypeSelect from "./ProductTypeSelect";
+import ProductTypeSelect, { applyProductTypePatch } from "./ProductTypeSelect";
 
 interface TieredPackagesFormProps {
   packages: TierPackage[];
@@ -318,8 +318,9 @@ export default function TieredPackagesForm({
                         <Input aria-label="Nilai bonus tier" inputMode="numeric" value={bonus.value ? formatRp(bonus.value) : ""}
                           onChange={event => updateBonus(pkg.id, bonus.id, { value: parseNum(event.target.value) })} />
                         <ProductTypeSelect
-                          value={bonus.suggestedType}
-                          onChange={(val) => updateBonus(pkg.id, bonus.id, { suggestedType: val })}
+                          suggestedType={bonus.suggestedType}
+                          productionMode={bonus.productionMode}
+                          onChange={(patch) => editBonuses(pkg.id, items => items.map(item => item.id === bonus.id ? applyProductTypePatch(item, patch) : item))}
                           ariaLabel={`Format bonus tier ${pkg.name || idx + 1} #${index + 1}`}
                         />
                         <div className="flex gap-1">

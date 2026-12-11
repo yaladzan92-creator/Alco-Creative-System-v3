@@ -1,4 +1,4 @@
-import { formatCapabilityPromptContext, normalizeSuggestedType } from "@/lib/productionCapabilities";
+import { formatCapabilityPromptContext, normalizeProductionMode, normalizeSuggestedType } from "@/lib/productionCapabilities";
 import { readOffer, readOfferDraft, rupiahAmount } from "@/lib/workflowData";
 import React from "react";
 import { 
@@ -225,10 +225,12 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
       if (!recommendation || typeof recommendation !== "object") throw new Error("Draft offer kosong.");
       const draft = readOfferDraft({ offerData: recommendation });
       if (Array.isArray(recommendation.mainOffers)) setMainOffers(draft.mainOffers.map((item: any, index: number) => {
-        const suggestedType = normalizeSuggestedType(item.suggestedType);
+        const productionMode = normalizeProductionMode(item.productionMode);
+        const suggestedType = productionMode ? undefined : normalizeSuggestedType(item.suggestedType);
         return {
           id: item.id || "ai-main-" + index, name: item.name || "", description: item.description || "",
           price: rupiahAmount(item.price) ?? 0,
+          ...(productionMode ? { productionMode } : {}),
           ...(suggestedType ? { suggestedType } : {}),
         };
       }));

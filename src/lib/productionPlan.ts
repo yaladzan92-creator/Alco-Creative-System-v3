@@ -1,5 +1,5 @@
 import { exportOfferHandoff, getForgeReadiness } from "./forgeHandoff.ts";
-import { inferProductTypeFromText, isExternalProductText, normalizeSuggestedType } from "./productionCapabilities.ts";
+import { inferProductTypeFromText, isExternalProductText, normalizeProductionMode, normalizeSuggestedType } from "./productionCapabilities.ts";
 import { canonical, fingerprint, invariant, isUuid, validatePlan, version, wrap,
   type Envelope, type Item, type OfferDetails, type Package, type Plan, type ProductionType, type Role } from "./productionWire.ts";
 import { isLegacyBonusId, readOffer, rupiahAmount } from "./workflowData.ts";
@@ -7,7 +7,7 @@ import { isLegacyBonusId, readOffer, rupiahAmount } from "./workflowData.ts";
 type PlacementReview = { signature: string; main: string[]; share: Record<string, string> };
 export type TierReviews = Record<string, PlacementReview>;
 type ProvenanceEntry = { sourcePath: string; status: "source" | "fallback" | "unverified" };
-type SourceItem = { key: string; title: string; description: string; role: Role; suggestedType?: ProductionType };
+type SourceItem = { key: string; title: string; description: string; role: Role; suggestedType?: ProductionType; external?: true };
 type DraftPackage = { key: string; title: string; signature: string; bonuses: SourceItem[]; priceText?: string };
 export type StoredPlan = {
   id: string; itemIds: Record<string, string>; packageIds: Record<string, string>; reviews: TierReviews;
@@ -148,26 +148,29 @@ export function productionPlanSource(project: any, mode: "approved" | "express" 
   const typeProvenance = new Map<string, ProvenanceEntry>();
 
   const resolveItem = (role: Role, row: any, fieldPath: string, scope = "") => {
-    const explicit = normalizeSuggestedType(row?.suggestedType);
+    const isExternal = normalizeProductionMode(row?.productionMode) === "external";
+    const explicit = isExternal ? undefined : normalizeSuggestedType(row?.suggestedType);
     let suggestedType: ProductionType | undefined;
     let provenanceEntry: ProvenanceEntry | undefined;
-    if (explicit) {
-      suggestedType = explicit;
-      provenanceEntry = {
-        sourcePath: fieldPath,
-        status: mode === "express" && project.offerData?.output ? "unverified" : "source",
-      };
-    } else if (role === "main" && namedMain.length === 1 && legacyProductType && !isExternalProductText(row.name, row.description)) {
-      suggestedType = legacyProductType;
-      provenanceEntry = legacyProductProvenance ?? { sourcePath, status: "source" };
-    } else {
-      const inferred = inferProductTypeFromText(row.name, row.description);
-      if (inferred) {
-        suggestedType = inferred;
-        provenanceEntry = { sourcePath: `${fieldPath}.inferred`, status: "fallback" };
+    if (!isExternal) {
+      if (explicit) {
+        suggestedType = explicit;
+        provenanceEntry = {
+          sourcePath: fieldPath,
+          status: mode === "express" && project.offerData?.output ? "unverified" : "source",
+        };
+      } else if (role === "main" && namedMain.length === 1 && legacyProductType && !isExternalProductText(row.name, row.description)) {
+        suggestedType = legacyProductType;
+        provenanceEntry = legacyProductProvenance ?? { sourcePath, status: "source" };
+      } else {
+        const inferred = inferProductTypeFromText(row.name, row.description);
+        if (inferred) {
+          suggestedType = inferred;
+          provenanceEntry = { sourcePath: `${fieldPath}.inferred`, status: "fallback" };
+        }
       }
     }
-    const built = sourceItem(role, row, scope, suggestedType);
+    const built = sourceItem(role, row, scope, suggestedType, isExternal);
     if (provenanceEntry) typeProvenance.set(built.key, provenanceEntry);
     return built;
   };
@@ -219,7 +222,7 @@ export function productionPlanSource(project: any, mode: "approved" | "express" 
   return { main, packages, extras, all, offerDetails, tiered: offer.structureType === "tiered", typeProvenance };
 }
 
-function sourceItem(role: Role, row: any, scope = "", suggestedType?: ProductionType): SourceItem {
+function sourceItem(role: Role, row: any, scope = "", suggestedType?: ProductionType, isExternal = false): SourceItem {
   invariant(stableId(role, row.id),
     "Item legacy belum memiliki ID stabil. Simpan ulang item yang ambigu di editor sebelum ekspor.");
   return {
@@ -228,6 +231,7 @@ function sourceItem(role: Role, row: any, scope = "", suggestedType?: Production
     description: text(row.description),
     role,
     ...(suggestedType ? { suggestedType } : {}),
+    ...(isExternal ? { external: true } : {}),
   };
 }
 
@@ -257,7 +261,8 @@ export async function prepareProductionPlan(project: any, reviews: TierReviews, 
         target?.role === entry.role &&
           target.title === entry.title &&
           target.description === entry.description &&
-          target.suggestedType === entry.suggestedType,
+          target.suggestedType === entry.suggestedType &&
+          Boolean(target.external) === Boolean(entry.external),
         "Aset bersama harus merujuk bonus lain dengan judul, brief, dan format produk yang sama.",
       );
       const targetOwner = source.packages.find(other => other.bonuses.some(bonus => bonus.key === shared));

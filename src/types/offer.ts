@@ -1,4 +1,5 @@
 import { rupiahAmount } from "../lib/workflowData";
+import type { ItemProductionMode } from "../lib/productionCapabilities";
 import type { ProductionType } from "../lib/productionWire";
 
 export type OfferStructureType = "single" | "tiered" | "upsell";
@@ -9,6 +10,7 @@ export interface MainOfferItem {
   description: string;
   price: number;
   suggestedType?: ProductionType;
+  productionMode?: ItemProductionMode;
 }
 
 export interface BonusItem {
@@ -17,6 +19,7 @@ export interface BonusItem {
   description: string;
   value: number;
   suggestedType?: ProductionType;
+  productionMode?: ItemProductionMode;
 }
 
 export interface GuaranteeItem {
@@ -61,6 +64,7 @@ export interface OrderBumpItem {
   price: number;
   normalPrice?: number;
   suggestedType?: ProductionType;
+  productionMode?: ItemProductionMode;
 }
 
 export interface UpsellItem {
@@ -70,6 +74,7 @@ export interface UpsellItem {
   normalPrice: number;
   upsellPrice: number;
   suggestedType?: ProductionType;
+  productionMode?: ItemProductionMode;
 }
 
 export interface OfferDataState {

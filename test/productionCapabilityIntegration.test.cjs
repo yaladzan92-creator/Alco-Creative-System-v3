@@ -11,8 +11,11 @@ const {
   PRODUCTION_CAPABILITY_LIST,
   formatCapabilityPromptContext,
   inferProductTypeFromText,
+  isExternalProductText,
+  normalizeProductionMode,
   normalizeSuggestedType,
 } = require('../src/lib/productionCapabilities.ts');
+const { applyProductTypePatch } = require('../src/components/workflow/offer/ProductTypeSelect.tsx');
 const { prepareProductionPlan, productionPlanSource, recoverProductionItemIds } = require('../src/lib/productionPlan.ts');
 const { readPlan, productTypes, validatePlan } = require('../src/lib/productionWire.ts');
 const { exportOfferHandoff } = require('../src/lib/forgeHandoff.ts');
@@ -484,3 +487,245 @@ test('12. Retry stability preserves itemId, packageId, fingerprint, offerRevisio
   );
   assert.equal(validatePlan(retry.envelope.payload).offerRevisionId, first.envelope.payload.offerRevisionId);
 });
+
+test('13. Legacy classifier distinguishes product form from topic conservatively without AI calls', () => {
+  // APF product form with potentially external topic words -> classified by product form
+  assert.equal(isExternalProductText('Ebook Panduan Canva'), false);
+  assert.equal(inferProductTypeFromText('Ebook Panduan Canva'), 'ebook');
+
+  assert.equal(isExternalProductText('Checklist Audit Iklan'), false);
+  assert.equal(inferProductTypeFromText('Checklist Audit Iklan'), 'checklist');
+
+  assert.equal(isExternalProductText('Workbook Bisnis Fashion'), false);
+  assert.equal(inferProductTypeFromText('Workbook Bisnis Fashion'), 'workbook');
+
+  assert.equal(isExternalProductText('Template Konsultasi Klien'), false);
+  assert.equal(inferProductTypeFromText('Template Konsultasi Klien'), 'template-pack');
+
+  // True external deliverables remain excluded -> undefined
+  assert.equal(isExternalProductText('Jasa konsultasi langsung'), true);
+  assert.equal(inferProductTypeFromText('Jasa konsultasi langsung'), undefined);
+
+  assert.equal(isExternalProductText('Kursus video'), true);
+  assert.equal(inferProductTypeFromText('Kursus video'), undefined);
+
+  // Ambiguous / vague item remains undefined
+  assert.equal(isExternalProductText('Produk ambigu'), false);
+  assert.equal(inferProductTypeFromText('Produk ambigu'), undefined);
+
+  // External templates on non-APF platforms remain external
+  assert.equal(isExternalProductText('100+ Template Canva Desain Feed'), true);
+  assert.equal(inferProductTypeFromText('100+ Template Canva Desain Feed'), undefined);
+});
+
+test('14. Three-state selection (auto vs APF vs external) blocks fallback/legacy reclassification and persists across lifecycle', async (t) => {
+  // Atomic editor patch helper enforces mutual exclusion between suggestedType and productionMode
+  let editorRow = { id: 'm-1', name: 'Ebook Panduan Canva', description: 'Panduan desain untuk UMKM', price: 99000 };
+  editorRow = applyProductTypePatch(editorRow, { suggestedType: 'ebook' });
+  assert.equal(editorRow.suggestedType, 'ebook');
+  assert.equal(editorRow.productionMode, undefined);
+
+  editorRow = applyProductTypePatch(editorRow, { productionMode: 'external' });
+  assert.equal(editorRow.productionMode, 'external');
+  assert.equal(editorRow.suggestedType, undefined);
+
+  // Even when title infers ebook AND legacy initialProductData.productFormat is ebook,
+  // explicit productionMode: 'external' MUST NOT be reclassified by fallback or legacy productType.
+  const externalOverrideProject = {
+    ...structuredClone(BASE_PROJECT),
+    initialProductData: {
+      ...BASE_PROJECT.initialProductData,
+      productFormat: 'ebook',
+    },
+    offerData: {
+      selectedOption: {
+        main_offer: 'Ebook Panduan Canva',
+        pricing_strategy: 'IDR 99000',
+        promise: 'Materi desain siap pakai',
+      },
+      mainOffers: [
+        {
+          id: 'main-ext',
+          name: 'Ebook Panduan Canva',
+          description: 'Produk eksternal yang disediakan mitra.',
+          price: 99000,
+          productionMode: 'external',
+          suggestedType: 'ebook', // stale field must be stripped on read/prepare
+        },
+      ],
+      bonuses: [
+        {
+          id: 'b-chk-auto',
+          name: 'Checklist Audit Iklan',
+          description: 'Daftar cek sebelum kampanye aktif.',
+          value: 25000,
+        },
+      ],
+    },
+  };
+
+  assert.equal(normalizeProductionMode(' EXTERNAL '), 'external');
+  const readApproved = readOffer(externalOverrideProject, 'approved');
+  assert.equal(readApproved.mainOffers[0].productionMode, 'external');
+  assert.equal(readApproved.mainOffers[0].suggestedType, undefined);
+
+  const prepared = await prepareProductionPlan(externalOverrideProject, {});
+  const loaded = await readPlan(prepared.raw);
+  const [mainItem, bonusItem] = loaded.envelope.payload.items;
+
+  assert.equal(mainItem.title, 'Ebook Panduan Canva');
+  assert.equal(mainItem.suggestedType, undefined);
+  assert.equal(loaded.envelope.payload.provenance[`items.${mainItem.itemId}.suggestedType`], undefined);
+  assert.equal('productionMode' in mainItem, false);
+  assert.equal('external' in mainItem, false);
+  assert.equal('productionMode' in loaded.envelope.payload.offerDetails.mainOffers[0], false);
+
+  // Meanwhile bonus left on Otomatis still infers checklist via form-vs-topic classifier
+  assert.equal(bonusItem.title, 'Checklist Audit Iklan');
+  assert.equal(bonusItem.suggestedType, 'checklist');
+  assert.equal(loaded.envelope.payload.provenance[`items.${bonusItem.itemId}.suggestedType`].status, 'fallback');
+
+  // Switching main item back to Otomatis restores legacy/inferred classification
+  const restoredAutoRow = applyProductTypePatch(readApproved.mainOffers[0], { productionMode: undefined, suggestedType: undefined });
+  assert.equal(restoredAutoRow.productionMode, undefined);
+  assert.equal(restoredAutoRow.suggestedType, undefined);
+  const autoPlan = await prepareProductionPlan({
+    ...externalOverrideProject,
+    offerData: { ...externalOverrideProject.offerData, mainOffers: [restoredAutoRow], bonuses: [] },
+  }, {});
+  assert.equal(autoPlan.envelope.payload.items[0].suggestedType, 'ebook');
+
+  // Persistence across Express -> Editor Draft -> Approved -> normalizeProject -> Backup -> Desktop Storage
+  const expressExt = createExpressWorkflow(
+    {
+      title: 'Ebook Panduan Canva',
+      topic: 'Desain',
+      format: 'Ebook PDF',
+      productionMode: 'external',
+      suggestedType: 'ebook',
+      targetMarket: 'UMKM',
+      mainPromise: 'Desain cepat',
+      priceRange: 'Rp 99000',
+      audiencePainPoint: 'Sulit mendesain',
+    },
+    { bonuses: [{ id: 'eb-1', name: 'Bonus Eksternal', description: 'Layanan', productionMode: 'external', value: 50000 }] },
+    '',
+  );
+  const expressExtProj = {
+    ...expressExt,
+    id: 'exp-ext-1',
+    name: 'Express External',
+    ecosystemProjectId: '12345678-1234-4234-8234-123456789abc',
+    initialProductData: { ...expressExt.initialProductData, brandName: 'Brand Ext', audiencePainPoint: 'Sulit mendesain' },
+  };
+  assert.equal(readOffer(expressExtProj, 'express').mainOffers[0].productionMode, 'external');
+  assert.equal(readOffer(expressExtProj, 'express').mainOffers[0].suggestedType, undefined);
+  assert.equal(readOffer(expressExtProj, 'editor').mainOffers[0].productionMode, 'external');
+
+  const expPlan = await prepareProductionPlan(expressExtProj, {}, 'express');
+  assert.deepEqual(expPlan.envelope.payload.items.map((i) => i.suggestedType), [undefined, undefined]);
+
+  const approvedExtData = mergeWorkflowStep(
+    expressExtProj.offerData,
+    {
+      ...expressExtProj.offerData.draft,
+      draft: null,
+      selectedOption: {
+        main_offer: 'Ebook Panduan Canva',
+        pricing_strategy: 'Rp 99000',
+        promise: 'Desain cepat',
+      },
+    },
+    true,
+  );
+  const normalizedExt = normalizeProject({ ...expressExtProj, offerData: approvedExtData });
+  assert.equal(readOffer(normalizedExt).mainOffers[0].productionMode, 'external');
+  assert.equal(readOffer(normalizedExt).bonuses[0].productionMode, 'external');
+
+  const backupRaw = JSON.stringify(await makeProjectBackup(normalizedExt, 'dev-1'));
+  const backupRestored = (await parseProjectBackup(backupRaw))[0];
+  assert.equal(readOffer(backupRestored).mainOffers[0].productionMode, 'external');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acs-ext-storage-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const storage = createProjectStorage(dir);
+  const key = `projects/${backupRestored.id}`;
+  await storage.write(null, JSON.stringify({ [key]: backupRestored }));
+  const storedProject = JSON.parse(await storage.read())[key];
+  assert.equal(readOffer(storedProject).mainOffers[0].productionMode, 'external');
+  assert.equal(readOffer(storedProject).mainOffers[0].suggestedType, undefined);
+});
+
+test('15. Tiered shared assets distinguish auto vs explicit external mode in signature and merge validation', async () => {
+  const sharedVagueBonus = {
+    name: 'Bonus Spesial Akselerasi',
+    description: 'Materi tambahan untuk peserta.',
+    value: 50000,
+  };
+  const tierProject = {
+    ...structuredClone(BASE_PROJECT),
+    offerData: {
+      structureType: 'tiered',
+      selectedOption: BASE_PROJECT.offerData.selectedOption,
+      mainOffers: BASE_PROJECT.offerData.mainOffers,
+      tierPackages: [
+        {
+          id: 't-1',
+          name: 'Starter',
+          features: ['Akses modul'],
+          bonuses: [{ id: 'tb-auto', ...sharedVagueBonus }],
+          finalPrice: 99000,
+          isRecommended: true,
+        },
+        {
+          id: 't-2',
+          name: 'Pro',
+          features: ['Akses modul lengkap'],
+          bonuses: [{ id: 'tb-ext', ...sharedVagueBonus, productionMode: 'external' }],
+          finalPrice: 179000,
+          isRecommended: false,
+        },
+      ],
+    },
+  };
+
+  const mixedModel = productionPlanSource(tierProject);
+  const [t1, t2] = mixedModel.packages;
+  assert.equal(t1.bonuses[0].suggestedType, undefined);
+  assert.equal(t1.bonuses[0].external, undefined);
+  assert.equal(t2.bonuses[0].suggestedType, undefined);
+  assert.equal(t2.bonuses[0].external, true);
+
+  // Sharing auto bonus with external bonus MUST be blocked even when both have suggestedType undefined
+  await assert.rejects(
+    prepareProductionPlan(tierProject, {
+      [t1.key]: { signature: t1.signature, main: [mixedModel.main[0].key], share: {} },
+      [t2.key]: {
+        signature: t2.signature,
+        main: [mixedModel.main[0].key],
+        share: { [t2.bonuses[0].key]: t1.bonuses[0].key },
+      },
+    }),
+    /format produk yang sama/,
+  );
+
+  // Flipping t1 bonus to external changes signature and allows sharing two matching external items
+  const bothExternal = structuredClone(tierProject);
+  bothExternal.offerData.tierPackages[0].bonuses[0].productionMode = 'external';
+  const bothModel = productionPlanSource(bothExternal);
+  const [e1, e2] = bothModel.packages;
+  assert.notEqual(e1.signature, t1.signature);
+
+  const sharedExtPlan = await prepareProductionPlan(bothExternal, {
+    [e1.key]: { signature: e1.signature, main: [bothModel.main[0].key], share: {} },
+    [e2.key]: {
+      signature: e2.signature,
+      main: [bothModel.main[0].key],
+      share: { [e2.bonuses[0].key]: e1.bonuses[0].key },
+    },
+  });
+  assert.equal(sharedExtPlan.envelope.payload.items.length, 2);
+  const sharedExtBonus = sharedExtPlan.envelope.payload.items.find((i) => i.title === sharedVagueBonus.name);
+  assert.equal(sharedExtBonus.suggestedType, undefined);
+});
+

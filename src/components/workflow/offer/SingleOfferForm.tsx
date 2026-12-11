@@ -24,7 +24,7 @@ import {
 } from "@/types/offer";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import ProductTypeSelect from "./ProductTypeSelect";
+import ProductTypeSelect, { applyProductTypePatch } from "./ProductTypeSelect";
 
 interface SingleOfferFormProps {
   mainOffers: MainOfferItem[];
@@ -336,8 +336,9 @@ export default function SingleOfferForm({
               </div>
 
               <ProductTypeSelect
-                value={item.suggestedType}
-                onChange={(val) => updateMainOffer(item.id, "suggestedType", val)}
+                suggestedType={item.suggestedType}
+                productionMode={item.productionMode}
+                onChange={(patch) => setMainOffers(prev => prev.map(row => row.id === item.id ? applyProductTypePatch(row, patch) : row))}
                 ariaLabel={`Format Produksi APF Penawaran #${index + 1}`}
               />
             </div>
@@ -478,8 +479,9 @@ export default function SingleOfferForm({
               </div>
 
               <ProductTypeSelect
-                value={item.suggestedType}
-                onChange={(val) => updateBonus(item.id, "suggestedType", val)}
+                suggestedType={item.suggestedType}
+                productionMode={item.productionMode}
+                onChange={(patch) => setBonuses(prev => prev.map(row => row.id === item.id ? applyProductTypePatch(row, patch) : row))}
                 ariaLabel={`Format Produksi APF Bonus #${index + 1}`}
               />
             </div>

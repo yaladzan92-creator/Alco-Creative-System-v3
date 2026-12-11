@@ -29,7 +29,7 @@ import {
 } from "@/types/offer";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import ProductTypeSelect from "./ProductTypeSelect";
+import ProductTypeSelect, { applyProductTypePatch } from "./ProductTypeSelect";
 
 interface UpsellFunnelFormProps {
   mainOffers: MainOfferItem[];
@@ -218,8 +218,9 @@ export default function UpsellFunnelForm({
               </div>
 
               <ProductTypeSelect
-                value={item.suggestedType}
-                onChange={(val) => updateMainOffer(item.id, "suggestedType", val)}
+                suggestedType={item.suggestedType}
+                productionMode={item.productionMode}
+                onChange={(patch) => setMainOffers(prev => prev.map(row => row.id === item.id ? applyProductTypePatch(row, patch) : row))}
                 ariaLabel={`Format Produksi APF Produk Utama #${index + 1}`}
               />
             </div>
@@ -351,8 +352,9 @@ export default function UpsellFunnelForm({
           </div>
 
           <ProductTypeSelect
-            value={orderBump.suggestedType}
-            onChange={(val) => setOrderBump(prev => ({ ...prev, suggestedType: val }))}
+            suggestedType={orderBump.suggestedType}
+            productionMode={orderBump.productionMode}
+            onChange={(patch) => setOrderBump(prev => applyProductTypePatch(prev, patch))}
             ariaLabel="Format Produksi APF Order Bump"
           />
         </div>
@@ -510,8 +512,9 @@ export default function UpsellFunnelForm({
                 </div>
 
                 <ProductTypeSelect
-                  value={upsell.suggestedType}
-                  onChange={(val) => updateUpsell(upsell.id, "suggestedType", val)}
+                  suggestedType={upsell.suggestedType}
+                  productionMode={upsell.productionMode}
+                  onChange={(patch) => setUpsells(prev => prev.map(row => row.id === upsell.id ? applyProductTypePatch(row, patch) : row))}
                   ariaLabel={`Format Produksi APF Upsell #${index + 1}`}
                 />
               </div>
