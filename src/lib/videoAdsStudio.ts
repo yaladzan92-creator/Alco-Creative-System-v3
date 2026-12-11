@@ -218,6 +218,11 @@ export interface NonUgcProductionPack {
   generatedAt: string;
 }
 
+export interface VideoRenderMetadataItem {
+  outputFingerprint: string;
+  confirmedAt: string;
+}
+
 export interface VideoRecommendationOutput {
   recommendedMode: VideoProductionMode;
   modeRationale: string;
@@ -1112,33 +1117,120 @@ Catatan Scene 3 (CTA): ${config.scene3Note || "Sesuai CTA dan tujuan komunikasi"
   return { prompt, systemInstruction };
 }
 
-function normalizeEnglishFlowPrompt(rawPrompt: string, mode: NonUgcProductionMode, sceneKey: "scene1" | "scene2" | "scene3", fallbackVisual: string): string {
-  const cleaned = toScalarString(rawPrompt, "").trim();
-  const baseText = cleaned || fallbackVisual || `${mode.replace("_", " ")} digital product advertisement visual`;
-  let normalized = baseText;
-  if (!/^A 9:16 vertical/i.test(normalized)) {
-    const modeShot =
-      mode === "product_led"
-        ? sceneKey === "scene1"
-          ? "A 9:16 vertical crisp macro product shot of"
-          : sceneKey === "scene2"
-          ? "A 9:16 vertical smooth angled showcase shot of"
-          : "A 9:16 vertical clean editorial flat-lay shot of"
-        : mode === "motion_led"
-        ? "A 9:16 vertical sleek motion graphic sequence featuring"
-        : "A 9:16 vertical warm cinematic shot depicting";
-    normalized = `${modeShot} ${normalized.replace(/^[.\s]+/, "")}`;
+const CONTRADICTORY_ASPECT_RATIO_RE = /\b(?:16:9|1:1|4:5|21:9|3:2|4:3|landscape|horizontal\s+frame|widescreen)\b/i;
+const INDONESIAN_PROMPT_STRONG_RE =
+  /\b(?:tampilan|menampilkan|menggunakan|menunjukkan|adegan|detik|ruangan|cahaya|wanita|pria|berbicara|pembukuan|panduan|tulisan|tombol|latar|meja|layar|produk|pelanggan|keuangan|sekarang|terlihat|adalah|sebuah|dengan|untuk|kepada|karena|tanpa|secara)\b/gi;
+const INDONESIAN_PROMPT_COMMON_RE =
+  /\b(?:yang|dan|atau|dari|pada|dalam|tidak|ini|itu|lebih|sangat|akan|sudah|bisa|saat|agar)\b/gi;
+
+function stripQuotedText(text: string): string {
+  return text.replace(/"[^"]*"|'[^']*'/g, " ");
+}
+
+function assertEnglishVisualPrompt(promptText: string, label: string): void {
+  const unquoted = stripQuotedText(promptText).trim();
+  if (!unquoted || !/[a-zA-Z]/.test(unquoted)) {
+    throw new Error(`${label} wajib ditulis dalam bahasa Inggris yang jelas.`);
   }
-  if (!/8 seconds\.?$/i.test(normalized)) {
-    normalized = `${normalized.replace(/[.]+$/, "")}, clean vertical 9:16 composition, 8 seconds.`;
-  } else if (!normalized.endsWith("8 seconds.")) {
-    normalized = normalized.replace(/8 seconds\.?$/i, "8 seconds.");
+  const strongMatches = unquoted.match(INDONESIAN_PROMPT_STRONG_RE) || [];
+  const commonMatches = unquoted.match(INDONESIAN_PROMPT_COMMON_RE) || [];
+  if (strongMatches.length >= 1 || commonMatches.length >= 2) {
+    throw new Error(
+      `${label} harus menggunakan bahasa Inggris (terdeteksi kata bahasa Indonesia: "${(strongMatches[0] || commonMatches[0] || "").trim()}").`
+    );
+  }
+  const words = unquoted.split(/\s+/).filter(Boolean);
+  if (words.length < 5) {
+    throw new Error(`${label} terlalu singkat dan belum mendeskripsikan adegan visual secara lengkap.`);
+  }
+}
+
+function findContradictoryDuration(text: string): string | null {
+  if (!text) return null;
+  const unquoted = stripQuotedText(text);
+  const unitRe = /(?<![.\d])\b(\d+(?:\.\d+)?)\s*(seconds?|secs?|sec|detik)\b|(?<![.\d])\b(\d+(?:\.\d+)?)s\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = unitRe.exec(unquoted)) !== null) {
+    const numStr = match[1] ?? match[3];
+    const num = Number(numStr);
+    if (Number.isFinite(num) && num !== 8) {
+      return match[0];
+    }
+  }
+  return null;
+}
+
+function tokenizeComparable(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+}
+
+function stripValidNoSpeechNegations(text: string): string {
+  return text
+    .replace(/\b(?:tanpa|no|without|non[- ]?)\s*(?:voiceover|voice[- ]?over|vo|narasi|narator|dialog|ucapan|bicara|speech|talking|narration|lip[- ]?sync)\b/gi, " ")
+    .replace(/\b(?:music|musik|sfx|audio|instrument(?:al)?)\s*(?:only|saja|murni)\b/gi, " ");
+}
+
+function validateAndFormatEnglishFlowPrompt(rawPrompt: string, sceneKey: string): string {
+  const cleaned = toScalarString(rawPrompt, "").trim();
+  if (!cleaned) {
+    throw new Error(`Prompt Google Flow pada ${sceneKey} tidak boleh kosong.`);
+  }
+  assertEnglishVisualPrompt(cleaned, `Prompt Google Flow ${sceneKey}`);
+
+  if (CONTRADICTORY_ASPECT_RATIO_RE.test(cleaned)) {
+    throw new Error(`Prompt Google Flow ${sceneKey} mengandung rasio aspek yang bertentangan (wajib vertikal 9:16).`);
+  }
+  const badDuration = findContradictoryDuration(cleaned);
+  if (badDuration) {
+    throw new Error(
+      `Prompt Google Flow ${sceneKey} mengandung instruksi durasi kontradiktif ("${badDuration}") — setiap scene wajib konsisten 8 detik.`
+    );
+  }
+  if (!/\b9:16\b/i.test(cleaned) && !/\bvertical\b/i.test(cleaned)) {
+    throw new Error(
+      `Prompt Google Flow ${sceneKey} tidak valid karena belum mencantumkan format vertikal 9:16 secara eksplisit.`
+    );
+  }
+  if (!/\b8\s*(?:seconds?|secs?|s)\b/i.test(cleaned)) {
+    throw new Error(
+      `Prompt Google Flow ${sceneKey} tidak valid karena belum mencantumkan durasi 8 detik ("8 seconds.") secara eksplisit.`
+    );
+  }
+
+  let normalized = cleaned;
+  if (!/^A 9:16 vertical/i.test(normalized) && /\b9:16\b/i.test(normalized) && /\bvertical\b/i.test(normalized)) {
+    normalized = normalized.replace(/^(?:vertical\s+9:16|9:16\s+vertical)/i, "A 9:16 vertical");
+  }
+  if (/8\s*(?:seconds?|secs?|s)\.?$/i.test(normalized)) {
+    normalized = normalized.replace(/8\s*(?:seconds?|secs?|s)\.?$/i, "8 seconds.");
   }
   return normalized;
 }
 
-function normalizeImagePrompt(rawPrompt: string, fallbackVisual: string): string {
-  const cleaned = toScalarString(rawPrompt, "").trim() || `Vertical 9:16 photorealistic commercial scene of ${fallbackVisual}`;
+function validateAndFormatImagePrompt(rawPrompt: string, sceneKey: string): string {
+  const cleaned = toScalarString(rawPrompt, "").trim();
+  if (!cleaned) {
+    throw new Error(`Prompt image pada ${sceneKey} tidak boleh kosong.`);
+  }
+  assertEnglishVisualPrompt(cleaned, `Prompt image ${sceneKey}`);
+
+  if (CONTRADICTORY_ASPECT_RATIO_RE.test(cleaned)) {
+    throw new Error(`Prompt image ${sceneKey} mengandung rasio aspek yang bertentangan (wajib vertikal 9:16).`);
+  }
+  const badDuration = findContradictoryDuration(cleaned);
+  if (badDuration) {
+    throw new Error(
+      `Prompt image ${sceneKey} mengandung durasi kontradiktif ("${badDuration}") — setiap scene berdurasi 8 detik.`
+    );
+  }
+  if (!/\b9:16\b/i.test(cleaned) && !/\bvertical\b/i.test(cleaned)) {
+    throw new Error(`Prompt image ${sceneKey} wajib mencantumkan spesifikasi vertikal 9:16.`);
+  }
   return /--ar\s*9:16/i.test(cleaned) ? cleaned : `${cleaned} --ar 9:16`;
 }
 
@@ -1161,25 +1253,158 @@ export function parseAndNormalizeNonUgcPack(
     { key: "scene3", title: "Scene 3: CTA (8 Detik)", objective: "CTA" },
   ];
 
+  for (const def of sceneDefs) {
+    if (!obj.script[def.key] || typeof obj.script[def.key] !== "object") {
+      throw new Error(`Output AI Non-UGC kehilangan data ${def.key}.`);
+    }
+  }
+
   const normalizedScenes = {} as NonUgcProductionPack["script"];
   for (const def of sceneDefs) {
     const rawScene = obj.script[def.key];
     if (!rawScene || typeof rawScene !== "object") {
       throw new Error(`Output AI Non-UGC kehilangan data ${def.key}.`);
     }
+
     const visualDescription = toScalarString(rawScene.visualDescription, "").trim();
     const rawFlowPrompt = toScalarString(rawScene.googleFlowPrompt, "").trim();
     const rawImagePrompt = toScalarString(rawScene.imagePrompt, "").trim();
+    const rawSpoken = toScalarString(rawScene.spokenScript ?? rawScene.audioScript, "").trim();
+    const rawAudioDirection = toScalarString(rawScene.audioDirection, "").trim();
+    const rawSubtitle = toScalarString(rawScene.subtitleText, "").trim();
     const overlayText = toScalarString(rawScene.overlayText, "").trim();
+    const cameraDirection = toScalarString(rawScene.cameraDirection, config.cameraDirection).trim();
 
-    if (!visualDescription || (!rawFlowPrompt && !rawImagePrompt)) {
-      throw new Error(`Data visual/prompt pada ${def.key} tidak lengkap.`);
+    if (!visualDescription) {
+      throw new Error(`Deskripsi visual pada ${def.key} tidak lengkap.`);
     }
 
-    const spokenScript =
-      config.audioMode === "music_sfx_only"
-        ? ""
-        : toScalarString(rawScene.spokenScript ?? rawScene.audioScript, "").trim();
+    // 1. Consistent 8-second scene duration & zero contradictory durations
+    if (rawScene.durationSeconds !== undefined && rawScene.durationSeconds !== null) {
+      const explicitDuration = Number(rawScene.durationSeconds);
+      if (!Number.isFinite(explicitDuration) || explicitDuration !== 8) {
+        throw new Error(`Durasi ${def.key} harus konsisten 8 detik (ditemukan: ${rawScene.durationSeconds}).`);
+      }
+    }
+    if (rawScene.time !== undefined && rawScene.time !== null) {
+      const badTime = findContradictoryDuration(toScalarString(rawScene.time, ""));
+      if (badTime) {
+        throw new Error(`Label waktu ${def.key} bertentangan dengan durasi 8 detik ("${badTime}").`);
+      }
+    }
+    for (const [fieldLabel, fieldVal] of [
+      ["arahan kamera", cameraDirection],
+      ["arahan audio", rawAudioDirection],
+    ] as const) {
+      const badFieldDur = findContradictoryDuration(fieldVal);
+      if (badFieldDur) {
+        throw new Error(`Terdapat instruksi durasi kontradiktif pada ${fieldLabel} ${def.key} ("${badFieldDur}").`);
+      }
+    }
+    const explicitSceneDurConflict = /\b(?:durasi\s+scene|scene\s+duration|total\s+scene)\s*(?::|=)?\s*(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|detik|s)\b/i.exec(
+      `${visualDescription} ${toScalarString(rawScene.editingNotes, "")}`
+    );
+    if (explicitSceneDurConflict && Number(explicitSceneDurConflict[1]) !== 8) {
+      throw new Error(
+        `Deskripsi ${def.key} memuat durasi scene yang bertentangan (${explicitSceneDurConflict[0]}), wajib 8 detik.`
+      );
+    }
+
+    // 2. Validate English visual prompts without blind wrapping
+    const validatedFlowPrompt = validateAndFormatEnglishFlowPrompt(rawFlowPrompt, def.key);
+    const validatedImagePrompt = validateAndFormatImagePrompt(rawImagePrompt, def.key);
+
+    // 3. Validate audio mode, realistic dialogue length, subtitle alignment & no-VO contradiction
+    let finalSpokenScript = "";
+    let finalSubtitleText = "";
+    let finalAudioDirection = rawAudioDirection;
+
+    if (config.audioMode === "voiceover_id") {
+      if (!rawSpoken || /^(?:\.{2,}|-+|\[.*\])$/.test(rawSpoken)) {
+        throw new Error(`Voiceover pada ${def.key} tidak boleh kosong ketika mode audio menggunakan Voiceover Bahasa Indonesia.`);
+      }
+      const spokenWords = rawSpoken.split(/\s+/).filter(Boolean);
+      if (spokenWords.length < 2) {
+        throw new Error(`Dialog voiceover pada ${def.key} terlalu singkat/tidak lengkap untuk scene 8 detik.`);
+      }
+      if (spokenWords.length > 26 || rawSpoken.length > 210) {
+        throw new Error(
+          `Dialog voiceover pada ${def.key} terlalu panjang (${spokenWords.length} kata) untuk durasi realistis 8 detik (maksimal 26 kata).`
+        );
+      }
+      if (
+        /\b(?:tanpa\s+voiceover|tanpa\s+vo|tanpa\s+narasi|no\s+voiceover|no\s+vo|without\s+voiceover|music\s+only|musik\s+saja)\b/i.test(
+          rawAudioDirection
+        )
+      ) {
+        throw new Error(`Arahan audio ${def.key} bertentangan dengan mode Voiceover Bahasa Indonesia.`);
+      }
+
+      if (rawSubtitle) {
+        const spokenTokens = tokenizeComparable(rawSpoken);
+        const subTokens = tokenizeComparable(rawSubtitle);
+        const spokenSet = new Set(spokenTokens);
+        const overlapCount = subTokens.filter((t) => spokenSet.has(t)).length;
+        const containment = overlapCount / Math.max(1, subTokens.length);
+        const coverage = overlapCount / Math.max(1, spokenTokens.length);
+        if (containment < 0.6 || coverage < 0.5) {
+          throw new Error(`Subtitle pada ${def.key} tidak sesuai dengan dialog voiceover.`);
+        }
+      }
+
+      finalSpokenScript = rawSpoken;
+      finalSubtitleText = rawSubtitle || rawSpoken;
+      if (!finalAudioDirection) {
+        finalAudioDirection = `VO Bahasa Indonesia + ${config.musicVibe}`;
+      }
+    } else {
+      // music_sfx_only
+      if (rawSpoken) {
+        throw new Error(
+          `Mode tanpa voiceover tidak boleh berisi naskah dialog/spokenScript pada ${def.key}.`
+        );
+      }
+      const cleanedAudioDir = stripValidNoSpeechNegations(rawAudioDirection);
+      if (
+        /\b(?:voiceover|voice[- ]?over|vo|narasi|narator|monologue|dialog|ucapan|bicara|berbicara|speaking|spoken|lip[- ]?sync)\b/i.test(
+          cleanedAudioDir
+        )
+      ) {
+        throw new Error(
+          `Arahan audio ${def.key} mengandung instruksi ucapan/voiceover yang bertentangan dengan mode Musik & SFX.`
+        );
+      }
+      const cleanedFlowForSpeech = stripValidNoSpeechNegations(validatedFlowPrompt);
+      if (
+        /\b(?:speaking\s+in|delivers\s+a\s+monologue|monologue\s+directly|lip[- ]?sync|spoken\s+dialogue|talking\s+(?:directly\s+)?to\s+(?:the\s+)?camera|voiceover)\b/i.test(
+          cleanedFlowForSpeech
+        )
+      ) {
+        throw new Error(
+          `Prompt Google Flow ${def.key} mengandung instruksi bicara/lip-sync yang bertentangan dengan mode tanpa voiceover.`
+        );
+      }
+      if (rawSubtitle) {
+        const overlayTokens = tokenizeComparable(overlayText);
+        const subTokens = tokenizeComparable(rawSubtitle);
+        const overlaySet = new Set(overlayTokens);
+        const matchesOverlay =
+          overlayTokens.length > 0 &&
+          subTokens.length > 0 &&
+          subTokens.filter((t) => overlaySet.has(t)).length / subTokens.length >= 0.6;
+        if (!matchesOverlay) {
+          throw new Error(
+            `Subtitle pada ${def.key} memuat teks ucapan yang bertentangan dengan mode tanpa voiceover.`
+          );
+        }
+      }
+
+      finalSpokenScript = "";
+      finalSubtitleText = rawSubtitle;
+      if (!finalAudioDirection) {
+        finalAudioDirection = `${config.musicVibe} + subtle transition SFX (Tanpa Voiceover)`;
+      }
+    }
 
     normalizedScenes[def.key] = {
       sceneKey: def.key,
@@ -1188,16 +1413,13 @@ export function parseAndNormalizeNonUgcPack(
       durationSeconds: 8,
       time: "8s duration",
       visualDescription,
-      cameraDirection: toScalarString(rawScene.cameraDirection, config.cameraDirection).trim(),
-      imagePrompt: normalizeImagePrompt(rawImagePrompt, visualDescription),
-      googleFlowPrompt: normalizeEnglishFlowPrompt(rawFlowPrompt, mode, def.key, visualDescription),
-      spokenScript,
-      audioDirection: toScalarString(
-        rawScene.audioDirection,
-        config.audioMode === "music_sfx_only" ? `${config.musicVibe} + subtle transition SFX` : `VO Bahasa Indonesia + ${config.musicVibe}`
-      ).trim(),
+      cameraDirection,
+      imagePrompt: validatedImagePrompt,
+      googleFlowPrompt: validatedFlowPrompt,
+      spokenScript: finalSpokenScript,
+      audioDirection: finalAudioDirection,
       overlayText: overlayText || (def.key === "scene1" ? config.hookIdea : def.key === "scene2" ? config.messageFocus : config.ctaText),
-      subtitleText: toScalarString(rawScene.subtitleText, spokenScript || overlayText || "").trim(),
+      subtitleText: finalSubtitleText,
       editingNotes: toScalarString(rawScene.editingNotes, "Tambahkan teks overlay kontras di safe-zone tengah layar.").trim(),
       assetChecklist: Array.isArray(rawScene.assetChecklist)
         ? rawScene.assetChecklist.map((x: unknown) => toScalarString(x, "").trim()).filter(Boolean)
@@ -1310,17 +1532,75 @@ export function resolveSelectedVideoPackMode(adsInputState: any): VideoProductio
   return "human_led";
 }
 
+export function computeModeOutputFingerprint(mode: VideoProductionMode, project: any): string | null {
+  const ads = project?.adsInputState ?? {};
+  if (mode === "human_led") {
+    const ugc = ads?.ugcOutput || project?.ugcOutput;
+    if (ugc?.script) {
+      return contextFingerprint({
+        kind: "ugc_output",
+        formatMode: ugc.formatMode ?? "3_scene",
+        digitalProductTitle: ugc.digitalProductTitle ?? "",
+        characterProfile: ugc.characterProfile ?? null,
+        characterReferenceImagePrompt: ugc.characterReferenceImagePrompt ?? "",
+        sceneVisualPrompts: ugc.sceneVisualPrompts ?? null,
+        googleFlowPrompts: ugc.googleFlowPrompts ?? null,
+        script: ugc.script,
+      });
+    }
+    const legacyRaw =
+      ads?.generatedVideoDirections ||
+      project?.generatedVideoDirections ||
+      project?.copyDirection?.output?.videoScripts ||
+      project?.marketingAngles?.output?.videoScripts;
+    if (Array.isArray(legacyRaw) && legacyRaw.length > 0) {
+      return contextFingerprint({
+        kind: "legacy_video_directions",
+        items: legacyRaw,
+      });
+    }
+    return null;
+  }
+
+  const nonUgcPack: NonUgcProductionPack | undefined = ads?.nonUgcOutputs?.[mode];
+  if (!nonUgcPack?.script?.scene1) return null;
+  return contextFingerprint({
+    kind: "non_ugc_pack",
+    mode: nonUgcPack.mode,
+    creativeStrategy: nonUgcPack.creativeStrategy,
+    audioMode: nonUgcPack.audioMode,
+    productTitle: nonUgcPack.productTitle,
+    summary: nonUgcPack.summary,
+    script: nonUgcPack.script,
+    googleFlowPrompts: nonUgcPack.googleFlowPrompts,
+  });
+}
+
 export function resolveModeProductionStatus(
   mode: VideoProductionMode,
   project: any
 ): VideoProductionStatus {
   const ads = project?.adsInputState ?? {};
   const explicitStatus = ads?.videoProductionStatuses?.[mode];
+  const renderMeta: VideoRenderMetadataItem | undefined = ads?.videoRenderMetadata?.[mode];
+  const currentFingerprint = computeModeOutputFingerprint(mode, project);
+
+  const isRenderConfirmedForCurrentOutput = Boolean(
+    explicitStatus === "video_rendered" &&
+      currentFingerprint &&
+      renderMeta?.outputFingerprint &&
+      renderMeta.outputFingerprint === currentFingerprint
+  );
 
   if (mode === "human_led") {
     const hasUgc = Boolean(ads?.ugcOutput?.script || project?.ugcOutput?.script);
-    const hasLegacyQuick = Array.isArray(ads?.generatedVideoDirections) && ads.generatedVideoDirections.length > 0;
-    if (explicitStatus === "video_rendered" && (hasUgc || hasLegacyQuick)) return "video_rendered";
+    const legacyRaw =
+      ads?.generatedVideoDirections ||
+      project?.generatedVideoDirections ||
+      project?.copyDirection?.output?.videoScripts ||
+      project?.marketingAngles?.output?.videoScripts;
+    const hasLegacyQuick = Array.isArray(legacyRaw) && legacyRaw.length > 0;
+    if (isRenderConfirmedForCurrentOutput && (hasUgc || hasLegacyQuick)) return "video_rendered";
     if (hasUgc) return "prompt_generated";
     if (hasLegacyQuick) return "script_generated";
     return "not_generated";
@@ -1328,7 +1608,7 @@ export function resolveModeProductionStatus(
 
   const nonUgcPack = ads?.nonUgcOutputs?.[mode];
   const hasPack = Boolean(nonUgcPack?.script?.scene1);
-  if (explicitStatus === "video_rendered" && hasPack) return "video_rendered";
+  if (isRenderConfirmedForCurrentOutput && hasPack) return "video_rendered";
   if (hasPack) return "prompt_generated";
   return "not_generated";
 }
@@ -1378,9 +1658,16 @@ export function resolveCampaignPackVideoAds(project: any): CampaignVideoPackReso
   if (selectedMode === "human_led") {
     const ugc = ads?.ugcOutput || project?.ugcOutput;
     if (ugc?.script) {
-      const sceneKeys = (ugc.formatMode === "2_scene" ? ["scene1", "scene2"] : ["scene1", "scene2", "scene3"]) as Array<
-        "scene1" | "scene2" | "scene3"
-      >;
+      const candidateKeys: Array<"scene1" | "scene2" | "scene3"> =
+        ugc.formatMode === "2_scene"
+          ? ["scene1", "scene2"]
+          : !ugc.formatMode && ugc.script?.scene1 && ugc.script?.scene2 && !ugc.script?.scene3
+          ? ["scene1", "scene2"]
+          : ["scene1", "scene2", "scene3"];
+
+      const presentKeys = candidateKeys.filter((key) => Boolean(ugc.script?.[key]));
+      const sceneKeys = presentKeys.length > 0 ? presentKeys : candidateKeys;
+
       const scenes = sceneKeys.map((key) => {
         const s = ugc.script?.[key] || {};
         return {
@@ -1396,6 +1683,9 @@ export function resolveCampaignPackVideoAds(project: any): CampaignVideoPackReso
         };
       });
 
+      const actualSceneCount = scenes.length;
+      const totalDurationSeconds = scenes.reduce((sum, sc) => sum + (sc.durationSeconds || 8), 0);
+
       const fullScript = scenes
         .map((sc) => `[${sc.title}]\nVO/Dialog: ${sc.spokenScript}\nOverlay: ${sc.overlayText}\nVisual: ${sc.visualDescription}`)
         .join("\n\n");
@@ -1408,11 +1698,11 @@ export function resolveCampaignPackVideoAds(project: any): CampaignVideoPackReso
         items: [
           {
             id: "ugc_flow_pack",
-            title: `Human Led (UGC 3-Scene) - ${ugc.digitalProductTitle || productName}`,
+            title: `Human Led (UGC ${actualSceneCount}-Scene) - ${ugc.digitalProductTitle || productName}`,
             production_mode: "human_led",
             status,
             hook_script: ugc.script?.scene1?.audioScript || ugc.script?.scene1?.onScreenText || "Hook 8 detik pertama",
-            visual_pacing: "3 Scene x 8 Detik (24s Total, 9:16 Google Flow)",
+            visual_pacing: `${actualSceneCount} Scene x 8 Detik (${totalDurationSeconds}s Total, 9:16 Google Flow)`,
             persona: ugc.characterProfile?.name || "Kreator Video UGC",
             full_script: fullScript,
             scenes,
@@ -1431,13 +1721,13 @@ export function resolveCampaignPackVideoAds(project: any): CampaignVideoPackReso
       return {
         selectedMode: "human_led",
         modeLabel,
-        status: explicitStatusOrLegacy(ads?.videoProductionStatuses?.human_led, "script_generated"),
+        status,
         hasOutput: true,
         items: legacyRaw.map((v: any, idx: number) => ({
           id: v.id || `video_${idx + 1}`,
           title: v.title || `Video Ad Script ${idx + 1} - ${productName}`,
           production_mode: "human_led",
-          status: explicitStatusOrLegacy(ads?.videoProductionStatuses?.human_led, "script_generated"),
+          status,
           hook_script: v.hookScript || v.hook || "Hook pembuka 2 detik pertama",
           visual_pacing: v.pacing || v.visualPacing || "Fast-paced 9:16 mobile cuts",
           persona: v.persona || "Presenter / Kreator Video",
@@ -1517,8 +1807,4 @@ export function resolveCampaignPackVideoAds(project: any): CampaignVideoPackReso
       },
     ],
   };
-}
-
-function explicitStatusOrLegacy(explicit: VideoProductionStatus | undefined, fallback: VideoProductionStatus): VideoProductionStatus {
-  return explicit === "video_rendered" ? "video_rendered" : fallback;
 }

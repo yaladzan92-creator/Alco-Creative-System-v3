@@ -27,6 +27,7 @@ const {
   resolveSelectedVideoPackMode,
   resolveModeProductionStatus,
   resolveCampaignPackVideoAds,
+  computeModeOutputFingerprint,
 } = require("../src/lib/videoAdsStudio.ts");
 const { buildMetaAdsCampaignPack } = require("../src/lib/metaAdsCampaignPack.ts");
 const { normalizeProject } = require("../src/lib/projectSchema.ts");
@@ -140,7 +141,7 @@ function buildValidNonUgcAiResponse(mode, strategy, withVo = true) {
         spokenScript: withVo ? "Omzet harian kelihatan ramai, tapi akhir bulan saldo tetap bikin bingung?" : "",
         audioDirection: withVo ? "VO Bahasa Indonesia lugas + beat modern ringan" : "Beat modern bersih + efek whoosh transisi halus",
         overlayText: "Omzet Ramai, Saldo Kosong?",
-        subtitleText: "Omzet harian kelihatan ramai, tapi akhir bulan saldo tetap bikin bingung?",
+        subtitleText: withVo ? "Omzet harian kelihatan ramai, tapi akhir bulan saldo tetap bikin bingung?" : "",
         editingNotes: "Gunakan font tebal kontras tinggi di area atas tengah selama 2.5 detik awal.",
         assetChecklist: ["Foto meja usaha / mockup tablet"],
       },
@@ -154,7 +155,7 @@ function buildValidNonUgcAiResponse(mode, strategy, withVo = true) {
         spokenScript: withVo ? "Pakai Sistem Kas UMKM ini: cukup isi pemasukan harian, laba bersih langsung ketahuan." : "",
         audioDirection: withVo ? "VO Bahasa Indonesia jelas + SFX klik halus" : "Musik ritmis stabil + SFX klik checklist",
         overlayText: "Cukup 10 Menit Sehari",
-        subtitleText: "Cukup isi pemasukan harian, laba bersih langsung ketahuan.",
+        subtitleText: withVo ? "Cukup isi pemasukan harian, laba bersih langsung ketahuan." : "",
         editingNotes: "Tambahkan highlight panah menunjuk kolom Laba Bersih.",
         assetChecklist: ["Screenshot halaman utama template"],
       },
@@ -168,7 +169,7 @@ function buildValidNonUgcAiResponse(mode, strategy, withVo = true) {
         spokenScript: withVo ? "Klik tombol di bawah dan rapikan pembukuan usaha Anda hari ini." : "",
         audioDirection: withVo ? "VO persuasif tenang + resolve chord" : "Musik resolve + chime CTA lembut",
         overlayText: "Ambil Sistem Kas UMKM",
-        subtitleText: "Klik tombol di bawah dan rapikan pembukuan usaha Anda hari ini.",
+        subtitleText: withVo ? "Klik tombol di bawah dan rapikan pembukuan usaha Anda hari ini." : "",
         editingNotes: "Sisakan safe-zone bawah untuk tombol CTA Meta Ads.",
         assetChecklist: ["Cover bundel produk"],
       },
@@ -452,7 +453,7 @@ test("V06: product_led builds non-UGC showcase payload and avoids dense unreadab
   assert.ok(pack.script.scene1.spokenScript.length > 0);
 });
 
-test("V07: motion_led with music_sfx_only clears spokenScript and separates clean ID overlayText", () => {
+test("V07: motion_led with music_sfx_only keeps spokenScript empty, separates ID overlayText, and rejects contradictory speech", () => {
   const project = createBaseUmkmProject();
   const snapshot = extractVideoStrategySnapshot(project);
   const configs = normalizeNonUgcConfigs(undefined, snapshot);
@@ -467,8 +468,8 @@ test("V07: motion_led with music_sfx_only clears spokenScript and separates clea
   assert.match(systemInstruction, /Mode audio adalah Musik \+ SFX tanpa Voiceover/);
   assert.match(systemInstruction, /Pisahkan teks overlay Indonesia yang akurat/);
 
-  const rawWithAccidentalVoiceover = buildValidNonUgcAiResponse("motion_led", "benefit_comparison", true);
-  const pack = parseAndNormalizeNonUgcPack(rawWithAccidentalVoiceover, "motion_led", motionCfg);
+  const validNoVo = buildValidNonUgcAiResponse("motion_led", "benefit_comparison", false);
+  const pack = parseAndNormalizeNonUgcPack(validNoVo, "motion_led", motionCfg);
 
   assert.equal(pack.audioMode, "music_sfx_only");
   assert.equal(pack.script.scene1.spokenScript, "");
@@ -479,6 +480,13 @@ test("V07: motion_led with music_sfx_only clears spokenScript and separates clea
   const scriptCopy = buildNonUgcSceneScriptText(pack.script.scene1);
   assert.match(scriptCopy, /Musik & SFX \(Tanpa Voiceover\)/);
   assert.match(scriptCopy, /Teks Overlay \(Editing\):/);
+
+  // Contradictory AI output containing spokenScript under music_sfx_only must be REJECTED (not silently wiped)
+  const rawWithSpeech = buildValidNonUgcAiResponse("motion_led", "benefit_comparison", true);
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(rawWithSpeech, "motion_led", motionCfg),
+    /Mode tanpa voiceover tidak boleh berisi naskah dialog/
+  );
 });
 
 test("V08: story_led generates narrative visual storytelling without forced UGC lip-sync or fake claims", () => {
@@ -506,15 +514,15 @@ test("V08: story_led generates narrative visual storytelling without forced UGC 
   assert.equal(pack.creativeStrategy, "transformation");
 });
 
-test("V09: All Non-UGC scenes enforce 9:16, 8s per scene, 24s total, --ar 9:16 imagePrompt, and Google Flow narrative format", () => {
+test("V09: All Non-UGC scenes enforce 9:16, 8s per scene, 24s total, --ar 9:16 imagePrompt, and reject invalid prompt strings", () => {
   const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
   const configs = normalizeNonUgcConfigs(undefined, snapshot);
 
   for (const mode of ["product_led", "motion_led", "story_led"]) {
-    const raw = buildValidNonUgcAiResponse(mode, configs[mode].creativeStrategy, true);
-    // Test normalization even if AI omits prefix/suffix markers
-    raw.script.scene1.googleFlowPrompt = "Clean minimalist tablet showcase on oak desk";
-    raw.script.scene1.imagePrompt = "Minimalist digital product mockup on wooden table";
+    const withVo = configs[mode].audioMode === "voiceover_id";
+    const raw = buildValidNonUgcAiResponse(mode, configs[mode].creativeStrategy, withVo);
+    // Valid prompt omitting only the optional --ar flag when "Vertical 9:16" is already explicit
+    raw.script.scene1.imagePrompt = "Vertical 9:16 minimalist digital product mockup on clean wooden table";
     const pack = parseAndNormalizeNonUgcPack(raw, mode, configs[mode]);
 
     assert.equal(pack.aspectRatio, "9:16");
@@ -531,6 +539,14 @@ test("V09: All Non-UGC scenes enforce 9:16, 8s per scene, 24s total, --ar 9:16 i
 
     assert.match(buildNonUgcAllImagePromptsText(pack), /SCENE 3 IMAGE PROMPT/);
     assert.match(buildNonUgcAllVideoPromptsText(pack), /GOOGLE FLOW VIDEO PROMPT SCENE 2/);
+
+    // Invalid short prompt lacking 9:16 & 8 seconds MUST be rejected rather than blindly wrapped
+    const invalidRaw = buildValidNonUgcAiResponse(mode, configs[mode].creativeStrategy, withVo);
+    invalidRaw.script.scene1.googleFlowPrompt = "Clean minimalist tablet showcase on oak desk";
+    assert.throws(
+      () => parseAndNormalizeNonUgcPack(invalidRaw, mode, configs[mode]),
+      /belum mencantumkan format vertikal 9:16/
+    );
   }
 });
 
@@ -591,6 +607,10 @@ test("V11: Multi-format video state survives project normalize + backup/restore 
     { ...configs.motion_led, audioMode: "music_sfx_only" }
   );
 
+  const productFingerprint = computeModeOutputFingerprint("product_led", {
+    adsInputState: { nonUgcOutputs: { product_led: productPack } },
+  });
+
   const original = createBaseUmkmProject({
     adsInputState: {
       activeFormat: "video",
@@ -613,6 +633,9 @@ test("V11: Multi-format video state survives project normalize + backup/restore 
         product_led: "video_rendered",
         motion_led: "prompt_generated",
       },
+      videoRenderMetadata: {
+        product_led: { outputFingerprint: productFingerprint, confirmedAt: "2026-01-01T00:00:00.000Z" },
+      },
       ugcOutput: {
         formatMode: "3_scene",
         script: { scene1: { title: "S1", visualDescription: "V", audioScript: "A" } },
@@ -630,6 +653,8 @@ test("V11: Multi-format video state survives project normalize + backup/restore 
   assert.equal(restored.adsInputState.nonUgcOutputs.product_led.mode, "product_led");
   assert.equal(restored.adsInputState.nonUgcOutputs.motion_led.mode, "motion_led");
   assert.equal(restored.adsInputState.videoProductionStatuses.product_led, "video_rendered");
+  assert.equal(restored.adsInputState.videoRenderMetadata.product_led.outputFingerprint, productFingerprint);
+  assert.equal(resolveModeProductionStatus("product_led", restored), "video_rendered");
   assert.ok(restored.adsInputState.ugcOutput.script.scene1);
 });
 
@@ -644,8 +669,11 @@ test("V12: Meta Ads Campaign Pack consumes active selected mode and returns empt
     "product_led",
     configs.product_led
   );
+  const productFingerprint = computeModeOutputFingerprint("product_led", {
+    adsInputState: { nonUgcOutputs: { product_led: productPack } },
+  });
 
-  // Case A: product_led selected and generated
+  // Case A: product_led selected, generated, and render-confirmed with matching outputFingerprint
   const projectWithProductLed = createBaseUmkmProject({
     adsInputState: {
       activeVideoMode: "product_led",
@@ -653,6 +681,9 @@ test("V12: Meta Ads Campaign Pack consumes active selected mode and returns empt
       nonUgcConfigs: configs,
       nonUgcOutputs: { product_led: productPack },
       videoProductionStatuses: { product_led: "video_rendered" },
+      videoRenderMetadata: {
+        product_led: { outputFingerprint: productFingerprint, confirmedAt: "2026-01-01T00:00:00.000Z" },
+      },
     },
   });
 
@@ -801,4 +832,233 @@ test("V16: Mode registry covers exact 4 modes and 8 creative strategies cleanly"
     "social_proof",
     "transformation",
   ]);
+});
+
+// =========================================================================
+// V17: Targeted Non-UGC Prompt & Dialogue Validation
+// =========================================================================
+test("V17: Strict Non-UGC validation rejects contradictory durations, non-English prompts, unrealistic/empty VO, subtitle mismatch, and speech in no-VO mode", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+  const voConfig = configs.product_led;
+  const noVoConfig = { ...configs.motion_led, audioMode: "music_sfx_only" };
+
+  // 1. Contradictory duration in prompt or durationSeconds or time
+  const badDurPrompt = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  badDurPrompt.script.scene1.googleFlowPrompt =
+    "A 9:16 vertical shot of a tablet on a tidy desk, smooth camera glide, 15 seconds.";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(badDurPrompt, "product_led", voConfig),
+    /instruksi durasi kontradiktif/
+  );
+
+  const badExplicitDur = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  badExplicitDur.script.scene2.durationSeconds = 12;
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(badExplicitDur, "product_led", voConfig),
+    /harus konsisten 8 detik/
+  );
+
+  // 2. Contradictory aspect ratio or non-English visual prompt
+  const badRatio = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  badRatio.script.scene1.imagePrompt = "Horizontal 16:9 widescreen studio shot of a digital product";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(badRatio, "product_led", voConfig),
+    /rasio aspek yang bertentangan/
+  );
+
+  const indonesianFlowPrompt = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  indonesianFlowPrompt.script.scene2.googleFlowPrompt =
+    "A 9:16 vertical shot menampilkan tampilan meja kerja dengan layar produk panduan pembukuan selama 8 seconds.";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(indonesianFlowPrompt, "product_led", voConfig),
+    /harus menggunakan bahasa Inggris/
+  );
+
+  // 3. Empty VO or overly long unrealistic VO when voiceover_id is required
+  const emptyVo = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  emptyVo.script.scene1.spokenScript = "";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(emptyVo, "product_led", voConfig),
+    /Voiceover pada scene1 tidak boleh kosong/
+  );
+
+  const overlongVo = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  overlongVo.script.scene2.spokenScript =
+    "Setiap pemilik usaha mikro kecil menengah pasti sering merasa sangat kewalahan saat harus menghitung seluruh catatan transaksi pemasukan pengeluaran harian mingguan bulanan secara manual berulang kali tanpa bantuan sistem terstruktur.";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(overlongVo, "product_led", voConfig),
+    /terlalu panjang.*untuk durasi realistis 8 detik/
+  );
+
+  // 4. Subtitle must match VO dialogue
+  const mismatchedSub = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  mismatchedSub.script.scene3.subtitleText = "Promo flash sale diskon tujuh puluh persen khusus malam ini saja!";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(mismatchedSub, "product_led", voConfig),
+    /Subtitle pada scene3 tidak sesuai dengan dialog voiceover/
+  );
+
+  // 5. No-VO mode rejects contradictory speech instructions in audioDirection, googleFlowPrompt, or subtitle
+  const badAudioDirNoVo = buildValidNonUgcAiResponse("motion_led", "benefit_comparison", false);
+  badAudioDirNoVo.script.scene1.audioDirection = "Narator wanita berbicara energik + beat modern";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(badAudioDirNoVo, "motion_led", noVoConfig),
+    /instruksi ucapan\/voiceover yang bertentangan/
+  );
+
+  const badFlowSpeechNoVo = buildValidNonUgcAiResponse("motion_led", "benefit_comparison", false);
+  badFlowSpeechNoVo.script.scene2.googleFlowPrompt =
+    "A 9:16 vertical motion graphic sequence with a presenter speaking in Indonesian directly to the camera, 8 seconds.";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(badFlowSpeechNoVo, "motion_led", noVoConfig),
+    /instruksi bicara\/lip-sync yang bertentangan/
+  );
+
+  const badSubNoVo = buildValidNonUgcAiResponse("motion_led", "benefit_comparison", false);
+  badSubNoVo.script.scene1.subtitleText = "Halo teman-teman, kali ini aku mau cerita panjang lebar soal pembukuan.";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(badSubNoVo, "motion_led", noVoConfig),
+    /memuat teks ucapan yang bertentangan dengan mode tanpa voiceover/
+  );
+
+  // 6. Verify UI preserves previous output & displays error banner without extra auto-AI retry
+  const nonUgcSrc = readSource("src/components/workflow/NonUgcVideoStudio.tsx");
+  const adsSrc = readSource("src/components/workflow/AdsContentStep.tsx");
+  assert.match(nonUgcSrc, /data-testid="non-ugc-error-banner"/);
+  assert.match(adsSrc, /setNonUgcError\(message\)/);
+});
+
+// =========================================================================
+// V18: Render Status Fingerprint Binding & Automatic Invalidation
+// =========================================================================
+test("V18: video_rendered status requires matching output fingerprint and invalidates automatically when script or prompt changes", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+  const productPack = parseAndNormalizeNonUgcPack(
+    buildValidNonUgcAiResponse("product_led", "product_proof", true),
+    "product_led",
+    configs.product_led
+  );
+
+  const ugcProject = createBaseUmkmProject({
+    adsInputState: {
+      activeVideoMode: "human_led",
+      selectedVideoPackMode: "human_led",
+      ugcOutput: {
+        formatMode: "3_scene",
+        digitalProductTitle: "Sistem Kas UMKM",
+        characterProfile: { id: "c1", name: "Rian", gender: "male", ageRange: "26-35" },
+        googleFlowPrompts: {
+          scene1Prompt: 'A 9:16 vertical close-up shot speaking in Indonesian synchronizing to: "Halo". UGC style, 8 seconds.',
+          scene2Prompt: 'A 9:16 vertical medium shot speaking in Indonesian synchronizing to: "Ini solusinya". UGC style, 8 seconds.',
+          scene3Prompt: 'A 9:16 vertical close-up shot speaking in Indonesian synchronizing to: "Klik". UGC style, 8 seconds.',
+        },
+        script: {
+          scene1: { title: "Scene 1", visualDescription: "V1", audioScript: "Halo", onScreenText: "Hook" },
+          scene2: { title: "Scene 2", visualDescription: "V2", audioScript: "Ini solusinya", onScreenText: "Solusi" },
+          scene3: { title: "Scene 3", visualDescription: "V3", audioScript: "Klik", onScreenText: "CTA" },
+        },
+      },
+      nonUgcOutputs: { product_led: productPack },
+    },
+  });
+
+  const ugcFp = computeModeOutputFingerprint("human_led", ugcProject);
+  const productFp = computeModeOutputFingerprint("product_led", ugcProject);
+  assert.ok(ugcFp && productFp);
+
+  // Unbound video_rendered without matching metadata MUST NOT be treated as rendered
+  const unboundProject = structuredClone(ugcProject);
+  unboundProject.adsInputState.videoProductionStatuses = { human_led: "video_rendered", product_led: "video_rendered" };
+  assert.equal(resolveModeProductionStatus("human_led", unboundProject), "prompt_generated");
+  assert.equal(resolveModeProductionStatus("product_led", unboundProject), "prompt_generated");
+
+  // Bound video_rendered with matching fingerprint IS valid
+  const boundProject = structuredClone(unboundProject);
+  boundProject.adsInputState.videoRenderMetadata = {
+    human_led: { outputFingerprint: ugcFp, confirmedAt: "2026-01-01T00:00:00.000Z" },
+    product_led: { outputFingerprint: productFp, confirmedAt: "2026-01-01T00:00:00.000Z" },
+  };
+  assert.equal(resolveModeProductionStatus("human_led", boundProject), "video_rendered");
+  assert.equal(resolveModeProductionStatus("product_led", boundProject), "video_rendered");
+
+  // Mutating UGC scene script (simulating handleRegenerateScene) MUST invalidate human_led render status while leaving product_led intact
+  const afterUgcEdit = structuredClone(boundProject);
+  afterUgcEdit.adsInputState.ugcOutput.script.scene1.audioScript = "Halo versi revisi baru";
+  assert.equal(resolveModeProductionStatus("human_led", afterUgcEdit), "prompt_generated");
+  assert.equal(buildMetaAdsCampaignPack(afterUgcEdit).video_pack_meta.status, "prompt_generated");
+  assert.equal(resolveModeProductionStatus("product_led", afterUgcEdit), "video_rendered");
+
+  // Mutating Non-UGC Google Flow prompt MUST invalidate product_led render status
+  const afterNonUgcEdit = structuredClone(boundProject);
+  afterNonUgcEdit.adsInputState.nonUgcOutputs.product_led.script.scene2.googleFlowPrompt =
+    "A 9:16 vertical close-up shot of an updated dashboard screen on a clean wooden desk, 8 seconds.";
+  assert.equal(resolveModeProductionStatus("product_led", afterNonUgcEdit), "prompt_generated");
+});
+
+// =========================================================================
+// V19: Legacy 2-Scene vs Default 3-Scene Campaign Pack Accuracy
+// =========================================================================
+test("V19: Campaign Pack reflects actual UGC scene count and duration (2 scene = 16s, 3 scene = 24s)", () => {
+  const twoSceneExplicit = createBaseUmkmProject({
+    adsInputState: {
+      selectedVideoPackMode: "human_led",
+      ugcOutput: {
+        formatMode: "2_scene",
+        digitalProductTitle: "Ebook Kas Cepat",
+        characterProfile: { id: "c2", name: "Dina", gender: "female", ageRange: "26-35" },
+        googleFlowPrompts: {
+          scene1Prompt: 'A 9:16 vertical shot speaking in Indonesian synchronizing to: "Hook". UGC style, 8 seconds.',
+          scene2Prompt: 'A 9:16 vertical shot speaking in Indonesian synchronizing to: "CTA". UGC style, 8 seconds.',
+        },
+        script: {
+          scene1: { title: "Scene 1: Hook (8 Detik)", visualDescription: "V1", audioScript: "Hook", onScreenText: "Stop" },
+          scene2: { title: "Scene 2: CTA (8 Detik)", visualDescription: "V2", audioScript: "CTA", onScreenText: "Klik" },
+        },
+      },
+    },
+  });
+
+  const pack2 = buildMetaAdsCampaignPack(twoSceneExplicit);
+  assert.equal(pack2.video_ads.length, 1);
+  assert.equal(pack2.video_ads[0].scenes.length, 2);
+  assert.match(pack2.video_ads[0].title, /UGC 2-Scene/);
+  assert.match(pack2.video_ads[0].visual_pacing, /2 Scene x 8 Detik \(16s Total/);
+
+  const twoSceneImplicit = createBaseUmkmProject({
+    adsInputState: {
+      selectedVideoPackMode: "human_led",
+      ugcOutput: {
+        digitalProductTitle: "Ebook Kas Legacy",
+        script: {
+          scene1: { title: "Scene 1", visualDescription: "V1", audioScript: "Hook" },
+          scene2: { title: "Scene 2", visualDescription: "V2", audioScript: "CTA" },
+        },
+      },
+    },
+  });
+  const packImplicit2 = buildMetaAdsCampaignPack(twoSceneImplicit);
+  assert.equal(packImplicit2.video_ads[0].scenes.length, 2);
+  assert.match(packImplicit2.video_ads[0].title, /UGC 2-Scene/);
+  assert.match(packImplicit2.video_ads[0].visual_pacing, /16s Total/);
+
+  const threeSceneDefault = createBaseUmkmProject({
+    adsInputState: {
+      selectedVideoPackMode: "human_led",
+      ugcOutput: {
+        formatMode: "3_scene",
+        digitalProductTitle: "Ebook Kas Lengkap",
+        script: {
+          scene1: { title: "Scene 1", visualDescription: "V1", audioScript: "S1" },
+          scene2: { title: "Scene 2", visualDescription: "V2", audioScript: "S2" },
+          scene3: { title: "Scene 3", visualDescription: "V3", audioScript: "S3" },
+        },
+      },
+    },
+  });
+  const pack3 = buildMetaAdsCampaignPack(threeSceneDefault);
+  assert.equal(pack3.video_ads[0].scenes.length, 3);
+  assert.match(pack3.video_ads[0].title, /UGC 3-Scene/);
+  assert.match(pack3.video_ads[0].visual_pacing, /3 Scene x 8 Detik \(24s Total/);
 });

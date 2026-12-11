@@ -58,6 +58,7 @@ import {
   buildNonUgcPromptPayload,
   buildVideoRecommendationPrompt,
   buildVideoStrategyFingerprint,
+  computeModeOutputFingerprint,
   CREATIVE_STRATEGIES,
   extractVideoStrategySnapshot,
   isNonUgcProductionMode,
@@ -76,6 +77,7 @@ import {
   type VideoProductionMode,
   type VideoProductionStatus,
   type VideoRecommendationRecord,
+  type VideoRenderMetadataItem,
 } from "@/lib/videoAdsStudio";
 
 interface AdsContentStepProps {
@@ -258,8 +260,12 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
     () => project?.adsInputState?.nonUgcOutputs ?? {}
   );
   const [nonUgcLoading, setNonUgcLoading] = React.useState<boolean>(false);
+  const [nonUgcError, setNonUgcError] = React.useState<string | null>(null);
   const [videoProductionStatuses, setVideoProductionStatuses] = React.useState<Partial<Record<VideoProductionMode, VideoProductionStatus>>>(
     () => project?.adsInputState?.videoProductionStatuses ?? {}
+  );
+  const [videoRenderMetadata, setVideoRenderMetadata] = React.useState<Partial<Record<VideoProductionMode, VideoRenderMetadataItem>>>(
+    () => project?.adsInputState?.videoRenderMetadata ?? {}
   );
 
   const activeProjectIdRef = React.useRef<string>(String(project?.id || project?.uid || ""));
@@ -392,6 +398,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
       setVideoRecommendationLoading(false);
       setNonUgcLoading(false);
       setVideoRecommendationError(null);
+      setNonUgcError(null);
       if (!project?.adsInputState?.ugcOutput) setUgcOutput(null);
     }
 
@@ -403,6 +410,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
       setNonUgcConfigs(normalizeNonUgcConfigs(ads?.nonUgcConfigs, extractVideoStrategySnapshot(project, ads)));
       setNonUgcOutputs(ads?.nonUgcOutputs ?? {});
       setVideoProductionStatuses(ads?.videoProductionStatuses ?? {});
+      setVideoRenderMetadata(ads?.videoRenderMetadata ?? {});
     }
 
     if (project?.adsRecommendationsState) {
@@ -875,6 +883,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
         nonUgcConfigs,
         nonUgcOutputs,
         videoProductionStatuses,
+        videoRenderMetadata,
         ...inputUpdates,
       },
       adsRecommendationsState: recommendations,
@@ -1929,6 +1938,7 @@ Important rules:
   // --- MULTI-FORMAT VIDEO ADS HANDLERS (RECOMMENDATION ENGINE & SHARED NON-UGC GENERATOR) ---
   const handleSelectVideoMode = (mode: VideoProductionMode) => {
     setActiveVideoMode(mode);
+    setNonUgcError(null);
     saveStateToProject({ adsInputState: { activeVideoMode: mode } });
   };
 
@@ -1939,23 +1949,53 @@ Important rules:
   };
 
   const handleToggleVideoRendered = (mode: VideoProductionMode, rendered: boolean) => {
-    const nextStatus: VideoProductionStatus = rendered
-      ? "video_rendered"
-      : resolveModeProductionStatus(mode, {
-          ...project,
-          adsInputState: {
-            ...(project?.adsInputState || {}),
-            ugcOutput,
-            nonUgcOutputs,
-            videoProductionStatuses: {
-              ...videoProductionStatuses,
-              [mode]: undefined,
-            },
-          },
-        });
-    const updatedStatuses = { ...videoProductionStatuses, [mode]: nextStatus };
-    setVideoProductionStatuses(updatedStatuses);
-    saveStateToProject({ adsInputState: { videoProductionStatuses: updatedStatuses } });
+    const snapshotProject = {
+      ...project,
+      adsInputState: {
+        ...(project?.adsInputState || {}),
+        ugcOutput,
+        generatedVideoDirections,
+        nonUgcOutputs,
+        videoProductionStatuses,
+        videoRenderMetadata,
+      },
+    };
+    const currentFingerprint = computeModeOutputFingerprint(mode, snapshotProject);
+
+    if (rendered) {
+      if (!currentFingerprint) {
+        toast.error("Belum ada hasil produksi yang dapat ditandai selesai dirender.");
+        return;
+      }
+      const nextStatuses = { ...videoProductionStatuses, [mode]: "video_rendered" as VideoProductionStatus };
+      const nextRenderMeta = {
+        ...videoRenderMetadata,
+        [mode]: { outputFingerprint: currentFingerprint, confirmedAt: new Date().toISOString() },
+      };
+      setVideoProductionStatuses(nextStatuses);
+      setVideoRenderMetadata(nextRenderMeta);
+      saveStateToProject({
+        adsInputState: { videoProductionStatuses: nextStatuses, videoRenderMetadata: nextRenderMeta },
+      });
+      return;
+    }
+
+    const clearedRenderMeta = { ...videoRenderMetadata };
+    delete clearedRenderMeta[mode];
+    const baseStatus = resolveModeProductionStatus(mode, {
+      ...snapshotProject,
+      adsInputState: {
+        ...snapshotProject.adsInputState,
+        videoProductionStatuses: { ...videoProductionStatuses, [mode]: undefined },
+        videoRenderMetadata: clearedRenderMeta,
+      },
+    });
+    const nextStatuses = { ...videoProductionStatuses, [mode]: baseStatus };
+    setVideoProductionStatuses(nextStatuses);
+    setVideoRenderMetadata(clearedRenderMeta);
+    saveStateToProject({
+      adsInputState: { videoProductionStatuses: nextStatuses, videoRenderMetadata: clearedRenderMeta },
+    });
   };
 
   const handleRecommendVideoStrategy = async () => {
@@ -2053,6 +2093,7 @@ Important rules:
     const capturedProjectId = activeProjectIdRef.current;
     const requestToken = ++nonUgcRequestTokenRef.current;
     setNonUgcLoading(true);
+    setNonUgcError(null);
     try {
       const cfg = nonUgcConfigs[mode];
       const { prompt, systemInstruction } = buildNonUgcPromptPayload({
@@ -2073,9 +2114,12 @@ Important rules:
         ...videoProductionStatuses,
         [mode]: "prompt_generated",
       };
+      const nextRenderMeta = { ...videoRenderMetadata };
+      delete nextRenderMeta[mode];
 
       setNonUgcOutputs(nextOutputs);
       setVideoProductionStatuses(nextStatuses);
+      setVideoRenderMetadata(nextRenderMeta);
       setSelectedVideoPackMode(mode);
       setActiveSubTab("output");
 
@@ -2086,6 +2130,7 @@ Important rules:
           nonUgcConfigs,
           nonUgcOutputs: nextOutputs,
           videoProductionStatuses: nextStatuses,
+          videoRenderMetadata: nextRenderMeta,
         },
       });
       toast.success(`Paket Produksi ${VIDEO_PRODUCTION_MODES[mode].shortLabel} (3 Scene Google Flow) berhasil dibuat!`);
@@ -2093,6 +2138,8 @@ Important rules:
       if (activeProjectIdRef.current !== capturedProjectId || nonUgcRequestTokenRef.current !== requestToken) {
         return;
       }
+      const message = err?.message || `Gagal membuat paket video ${VIDEO_PRODUCTION_MODES[mode].shortLabel}.`;
+      setNonUgcError(message);
       handleAIError(err, `Gagal membuat paket video ${VIDEO_PRODUCTION_MODES[mode].shortLabel}.`);
     } finally {
       if (activeProjectIdRef.current === capturedProjectId && nonUgcRequestTokenRef.current === requestToken) {
@@ -2533,6 +2580,7 @@ Important rules:
                     generatedVideoDirections,
                     nonUgcOutputs,
                     videoProductionStatuses,
+                    videoRenderMetadata,
                   },
                 });
                 const statusText =
@@ -4174,6 +4222,7 @@ Important rules:
                       ugcOutput,
                       generatedVideoDirections,
                       videoProductionStatuses,
+                      videoRenderMetadata,
                     },
                   })}
                   onToggleRendered={(rendered) => handleToggleVideoRendered("human_led", rendered)}
@@ -4202,12 +4251,15 @@ Important rules:
                       ...(project?.adsInputState || {}),
                       nonUgcOutputs,
                       videoProductionStatuses,
+                      videoRenderMetadata,
                     },
                   })}
                   onToggleRendered={(rendered) => handleToggleVideoRendered(activeVideoMode, rendered)}
                   isSelectedForCampaignPack={selectedVideoPackMode === activeVideoMode}
                   onSelectForCampaignPack={() => handleSelectVideoPackMode(activeVideoMode)}
                   coverImage={ugcProductCoverImage}
+                  error={nonUgcError}
+                  onDismissError={() => setNonUgcError(null)}
                 />
               )}
             </div>

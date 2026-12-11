@@ -57,6 +57,8 @@ interface NonUgcVideoStudioProps {
   isSelectedForCampaignPack: boolean;
   onSelectForCampaignPack: () => void;
   coverImage?: string;
+  error?: string | null;
+  onDismissError?: () => void;
 }
 
 export default function NonUgcVideoStudio({
@@ -74,6 +76,8 @@ export default function NonUgcVideoStudio({
   isSelectedForCampaignPack,
   onSelectForCampaignPack,
   coverImage,
+  error,
+  onDismissError,
 }: NonUgcVideoStudioProps) {
   const [showAdvanced, setShowAdvanced] = React.useState(false);
   const [flowGuideTarget, setFlowGuideTarget] = React.useState<{ location: string; label: string } | null>(null);
@@ -136,6 +140,33 @@ export default function NonUgcVideoStudio({
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300 text-left">
+      {error && (
+        <div
+          role="alert"
+          data-testid="non-ugc-error-banner"
+          className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-start justify-between gap-3"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+            <div className="space-y-0.5 min-w-0">
+              <p className="text-xs font-black uppercase tracking-wider text-rose-600 dark:text-rose-400">
+                Output AI Ditolak Validasi (Hasil Produksi Sebelumnya Dipertahankan)
+              </p>
+              <p className="text-xs text-foreground leading-relaxed break-words">{error}</p>
+            </div>
+          </div>
+          {onDismissError && (
+            <button
+              type="button"
+              onClick={onDismissError}
+              className="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
+              aria-label="Tutup pesan error"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
       {/* FORM TAB */}
       {activeSubTab === "form" && (
         <Card className="p-6 md:p-8 border border-indigo-500/30 rounded-[2rem] bg-card shadow-xl space-y-6">
