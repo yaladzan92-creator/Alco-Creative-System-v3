@@ -109,21 +109,67 @@ export function ProductionPlanAction({ project }: { project: any }) {
                   update({ ...selected, main: event.target.checked ? [...selected.main, item.key] : selected.main.filter(key => key !== item.key) })} />
                 {" "}{item.title}
               </label>)}
-              {pkg.bonuses.map(item => <label key={item.key} className="block">{item.title}
-                <select className="ml-2 border" value={selected.share[item.key] ?? ""} onChange={event => {
-                  const share = { ...selected.share };
-                  if (event.target.value) share[item.key] = event.target.value;
-                  else delete share[item.key];
-                  update({ ...selected, share });
-                }}>
-                  <option value="">Aset terpisah</option>
-                  {source.packages.filter(other => other.key !== pkg.key).flatMap(other =>
-                    other.bonuses.filter(candidate => candidate.title === item.title && candidate.description === item.description)
-                      .map(candidate => <option key={candidate.key} value={candidate.key}>{other.title} · {candidate.title}</option>))}
-                </select>
-              </label>)}
+              {pkg.bonuses.map(item => {
+                const sameNameDiffType = source.packages
+                  .filter(other => other.key !== pkg.key)
+                  .some(other => other.bonuses.some(candidate =>
+                    candidate.title === item.title &&
+                    candidate.description === item.description &&
+                    candidate.suggestedType !== item.suggestedType
+                  ));
+                const compatibleCandidates = source.packages
+                  .filter(other => other.key !== pkg.key)
+                  .flatMap(other =>
+                    other.bonuses
+                      .filter(candidate =>
+                        candidate.title === item.title &&
+                        candidate.description === item.description &&
+                        candidate.suggestedType === item.suggestedType
+                      )
+                      .map(candidate => ({ pkgTitle: other.title, candidate }))
+                  );
+                const currentShare = selected.share[item.key] ?? "";
+                const validValue = compatibleCandidates.some(({ candidate }) => candidate.key === currentShare) ? currentShare : "";
+                return <div key={item.key} className="space-y-1">
+                  <label className="block">{item.title}
+                    <select className="ml-2 border" value={validValue} onChange={event => {
+                      const share = { ...selected.share };
+                      if (event.target.value) share[item.key] = event.target.value;
+                      else delete share[item.key];
+                      update({ ...selected, share });
+                    }}>
+                      <option value="">Aset terpisah</option>
+                      {compatibleCandidates.map(({ pkgTitle, candidate }) => (
+                        <option key={candidate.key} value={candidate.key}>{pkgTitle} · {candidate.title}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {sameNameDiffType && (
+                    <p className="text-xs text-amber-600 dark:text-amber-400">
+                      Bonus serupa pada tier lain memiliki format produk berbeda sehingga tidak dapat digabung sebagai aset bersama.
+                    </p>
+                  )}
+                </div>;
+              })}
               <Button type="button" variant="outline" disabled={!selected.main.length}
-                onClick={() => update({ ...selected, signature: pkg.signature })}>Konfirmasi pemetaan tier</Button>
+                onClick={() => {
+                  const cleanedShare = Object.fromEntries(
+                    Object.entries(selected.share).filter(([fromKey, targetKey]) => {
+                      const entry = pkg.bonuses.find(b => b.key === fromKey);
+                      if (!entry) return false;
+                      return source.packages.some(other =>
+                        other.key !== pkg.key &&
+                        other.bonuses.some(candidate =>
+                          candidate.key === targetKey &&
+                          candidate.title === entry.title &&
+                          candidate.description === entry.description &&
+                          candidate.suggestedType === entry.suggestedType
+                        )
+                      );
+                    })
+                  );
+                  update({ ...selected, share: cleanedShare, signature: pkg.signature });
+                }}>Konfirmasi pemetaan tier</Button>
             </>}
           </fieldset>;
         })}

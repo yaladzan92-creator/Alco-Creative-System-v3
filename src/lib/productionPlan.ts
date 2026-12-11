@@ -1,11 +1,13 @@
-import { exportOfferHandoff } from "./forgeHandoff.ts";
+import { exportOfferHandoff, getForgeReadiness } from "./forgeHandoff.ts";
+import { inferProductTypeFromText, isExternalProductText, normalizeSuggestedType } from "./productionCapabilities.ts";
 import { canonical, fingerprint, invariant, isUuid, validatePlan, version, wrap,
-  type Envelope, type Item, type OfferDetails, type Package, type Plan, type Role } from "./productionWire.ts";
+  type Envelope, type Item, type OfferDetails, type Package, type Plan, type ProductionType, type Role } from "./productionWire.ts";
 import { isLegacyBonusId, readOffer, rupiahAmount } from "./workflowData.ts";
 
 type PlacementReview = { signature: string; main: string[]; share: Record<string, string> };
 export type TierReviews = Record<string, PlacementReview>;
-type SourceItem = { key: string; title: string; description: string; role: Role };
+type ProvenanceEntry = { sourcePath: string; status: "source" | "fallback" | "unverified" };
+type SourceItem = { key: string; title: string; description: string; role: Role; suggestedType?: ProductionType };
 type DraftPackage = { key: string; title: string; signature: string; bonuses: SourceItem[]; priceText?: string };
 export type StoredPlan = {
   id: string; itemIds: Record<string, string>; packageIds: Record<string, string>; reviews: TierReviews;
@@ -136,24 +138,58 @@ const guaranteeDetails = (row: any) => ({
 export function productionPlanSource(project: any, mode: "approved" | "express" = "approved") {
   const offer = readOffer(project, mode);
   invariant(offer, "Offer belum disetujui atau snapshot Express belum tersedia.");
-  const main = named(offer.mainOffers).map((row: any) => sourceItem("main", row));
-  invariant(main.length > 0, "Produk utama belum tersedia.");
-  const standardBonuses = named(offer.bonuses).map(row => sourceItem("bonus", row));
+  const sourcePath = mode === "express" ? "offerData.draft" : "offerData";
+  const source = mode === "express" ? project.offerData?.draft : project.offerData;
+  const legacyOffer = getForgeReadiness(project, mode).result;
+  const legacyProductType = normalizeSuggestedType(legacyOffer.offer.productType);
+  const legacyProductProvenance = legacyOffer.provenance["offer.productType"];
+  const namedMain = named(offer.mainOffers);
+  invariant(namedMain.length > 0, "Produk utama belum tersedia.");
+  const typeProvenance = new Map<string, ProvenanceEntry>();
+
+  const resolveItem = (role: Role, row: any, fieldPath: string, scope = "") => {
+    const explicit = normalizeSuggestedType(row?.suggestedType);
+    let suggestedType: ProductionType | undefined;
+    let provenanceEntry: ProvenanceEntry | undefined;
+    if (explicit) {
+      suggestedType = explicit;
+      provenanceEntry = {
+        sourcePath: fieldPath,
+        status: mode === "express" && project.offerData?.output ? "unverified" : "source",
+      };
+    } else if (role === "main" && namedMain.length === 1 && legacyProductType && !isExternalProductText(row.name, row.description)) {
+      suggestedType = legacyProductType;
+      provenanceEntry = legacyProductProvenance ?? { sourcePath, status: "source" };
+    } else {
+      const inferred = inferProductTypeFromText(row.name, row.description);
+      if (inferred) {
+        suggestedType = inferred;
+        provenanceEntry = { sourcePath: `${fieldPath}.inferred`, status: "fallback" };
+      }
+    }
+    const built = sourceItem(role, row, scope, suggestedType);
+    if (provenanceEntry) typeProvenance.set(built.key, provenanceEntry);
+    return built;
+  };
+
+  const mainSourcePath = Array.isArray(source?.mainOffers) ? `${sourcePath}.mainOffers` : sourcePath;
+  const bonusSourcePath = Array.isArray(source?.bonuses) ? `${sourcePath}.bonuses` : `${sourcePath}.selectedOption`;
+  const main = namedMain.map((row: any) => resolveItem("main", row, mainSourcePath));
+  const standardBonuses = named(offer.bonuses).map(row => resolveItem("bonus", row, bonusSourcePath));
   const orderBump = populated(offer.orderBump?.name) ? offer.orderBump : undefined;
   const extras = offer.structureType === "upsell" ? [
-    ...(orderBump ? [sourceItem("bump", orderBump)] : []),
-    ...named(offer.upsells).map(row => sourceItem("upsell", row)),
+    ...(orderBump ? [resolveItem("bump", orderBump, `${sourcePath}.orderBump`)] : []),
+    ...named(offer.upsells).map(row => resolveItem("upsell", row, `${sourcePath}.upsells`)),
   ] : [];
   const selection = offer.selection;
   // readOffer may format numeric legacy prices; carry only genuine text into priceText.
-  const source = mode === "express" ? project.offerData?.draft : project.offerData;
   const storedText = [selection?.pricing_strategy, selection?.price_point, source?.priceText].find(populated);
   const activeTier = offer.tierPackages.find((tier: any) => tier.isRecommended) ?? offer.tierPackages[0];
   const packages: DraftPackage[] = offer.structureType === "tiered"
     ? offer.tierPackages.map((tier: any) => {
       invariant(populated(tier.id) && populated(tier.name), "Lengkapi ID dan nama setiap tier.");
       const key = "tier:" + tier.id;
-      const bonuses = named(tier.bonuses).map(row => sourceItem("bonus", row, key));
+      const bonuses = named(tier.bonuses).map(row => resolveItem("bonus", row, `${sourcePath}.tierPackages`, key));
       const priceText = populated(tier.priceText) ? tier.priceText
         : tier.id === activeTier?.id && storedText && rupiahAmount(storedText) === tier.finalPrice ? storedText : undefined;
       return {
@@ -180,13 +216,19 @@ export function productionPlanSource(project: any, mode: "approved" | "express" 
     ...(orderBump ? { orderBump: pick(orderBump, [...commercial, "price", "normalPrice"]) } : {}),
     upsells: named(offer.upsells).map(row => pick(row, [...commercial, "normalPrice", "upsellPrice"])),
   } as OfferDetails;
-  return { main, packages, extras, all, offerDetails, tiered: offer.structureType === "tiered" };
+  return { main, packages, extras, all, offerDetails, tiered: offer.structureType === "tiered", typeProvenance };
 }
 
-function sourceItem(role: Role, row: any, scope = ""): SourceItem {
+function sourceItem(role: Role, row: any, scope = "", suggestedType?: ProductionType): SourceItem {
   invariant(stableId(role, row.id),
     "Item legacy belum memiliki ID stabil. Simpan ulang item yang ambigu di editor sebelum ekspor.");
-  return { key: itemKey(scope, role, row.id), title: row.name, description: text(row.description), role };
+  return {
+    key: itemKey(scope, role, row.id),
+    title: row.name,
+    description: text(row.description),
+    role,
+    ...(suggestedType ? { suggestedType } : {}),
+  };
 }
 
 export async function prepareProductionPlan(project: any, reviews: TierReviews, mode: "approved" | "express" = "approved") {
@@ -211,17 +253,24 @@ export async function prepareProductionPlan(project: any, reviews: TierReviews, 
       const entry = map.get(key)!;
       const shared = source.tiered && entry.role === "bonus" && Object.hasOwn(review.share, key) ? review.share[key] : key;
       const target = map.get(shared);
-      invariant(target?.role === entry.role && target.title === entry.title && target.description === entry.description,
-        "Aset bersama harus merujuk bonus lain dengan judul dan brief yang sama.");
+      invariant(
+        target?.role === entry.role &&
+          target.title === entry.title &&
+          target.description === entry.description &&
+          target.suggestedType === entry.suggestedType,
+        "Aset bersama harus merujuk bonus lain dengan judul, brief, dan format produk yang sama.",
+      );
       const targetOwner = source.packages.find(other => other.bonuses.some(bonus => bonus.key === shared));
       invariant(!targetOwner || !Object.hasOwn(reviews[targetOwner.key]?.share ?? {}, shared) ||
         reviews[targetOwner.key].share[shared] === shared, "Rujuk langsung bonus asal aset bersama.");
       used.add(key);
       const itemId = itemIds[shared] ??= crypto.randomUUID();
-      const suggestedType = source.main.length === 1 && entry.role === "main" ? legacy.payload.offer.productType as Item["suggestedType"] : undefined;
+      const suggestedType = target.suggestedType;
       items.set(itemId, { itemId, title: target.title, description: target.description, ...(suggestedType ? { suggestedType } : {}) });
       provenance[`items.${itemId}.description`] = { sourcePath, status: target.description ? "source" : "unverified" };
-      if (suggestedType) provenance[`items.${itemId}.suggestedType`] = legacy.payload.provenance["offer.productType"];
+      if (suggestedType) {
+        provenance[`items.${itemId}.suggestedType`] = source.typeProvenance.get(target.key) ?? { sourcePath, status: "source" };
+      }
       return { itemId, role: entry.role, required: entry.role === "main" || entry.role === "bonus" };
     });
     const packageId = packageIds[pkg.key] ??= crypto.randomUUID();

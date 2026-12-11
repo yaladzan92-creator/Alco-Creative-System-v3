@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { TierPackage, BonusItem, GuaranteeItem, formatRp, parseNum } from "@/types/offer";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import ProductTypeSelect from "./ProductTypeSelect";
 
 interface TieredPackagesFormProps {
   packages: TierPackage[];
@@ -316,6 +317,11 @@ export default function TieredPackagesForm({
                           onChange={event => updateBonus(pkg.id, bonus.id, { description: event.target.value })} />
                         <Input aria-label="Nilai bonus tier" inputMode="numeric" value={bonus.value ? formatRp(bonus.value) : ""}
                           onChange={event => updateBonus(pkg.id, bonus.id, { value: parseNum(event.target.value) })} />
+                        <ProductTypeSelect
+                          value={bonus.suggestedType}
+                          onChange={(val) => updateBonus(pkg.id, bonus.id, { suggestedType: val })}
+                          ariaLabel={`Format bonus tier ${pkg.name || idx + 1} #${index + 1}`}
+                        />
                         <div className="flex gap-1">
                           <Button type="button" variant="ghost" size="icon" aria-label="Naikkan bonus" disabled={index === 0}
                             onClick={() => moveBonus(pkg.id, bonus.id, -1)}><ChevronUp /></Button>

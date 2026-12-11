@@ -24,6 +24,7 @@ import {
 } from "@/types/offer";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import ProductTypeSelect from "./ProductTypeSelect";
 
 interface SingleOfferFormProps {
   mainOffers: MainOfferItem[];
@@ -333,6 +334,12 @@ export default function SingleOfferForm({
                   className="bg-background rounded-xl text-xs resize-none"
                 />
               </div>
+
+              <ProductTypeSelect
+                value={item.suggestedType}
+                onChange={(val) => updateMainOffer(item.id, "suggestedType", val)}
+                ariaLabel={`Format Produksi APF Penawaran #${index + 1}`}
+              />
             </div>
           ))}
         </div>
@@ -469,6 +476,12 @@ export default function SingleOfferForm({
                   className="bg-background rounded-xl text-xs resize-none"
                 />
               </div>
+
+              <ProductTypeSelect
+                value={item.suggestedType}
+                onChange={(val) => updateBonus(item.id, "suggestedType", val)}
+                ariaLabel={`Format Produksi APF Bonus #${index + 1}`}
+              />
             </div>
           ))}
         </div>

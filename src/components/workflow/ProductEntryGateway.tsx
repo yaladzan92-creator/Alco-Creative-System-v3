@@ -1,3 +1,5 @@
+import { formatCapabilityPromptContext, normalizeSuggestedType } from "@/lib/productionCapabilities";
+import type { ProductionType } from "@/lib/productionWire";
 import { createExpressWorkflow, readOffer } from "@/lib/workflowData";
 import { ForgeProductionAction } from "./ForgeProductionAction";
 import { getBusinessValue, saveBusinessValue } from "../../lib/firebase";
@@ -201,6 +203,7 @@ export default function ProductEntryGateway({ project, onComplete, onSkip }: Pro
     targetMarket: string;
     mainPromise: string;
     format: string;
+    suggestedType?: ProductionType;
     priceRange: string;
     reasoning: string;
   }>>([]);
@@ -272,7 +275,9 @@ export default function ProductEntryGateway({ project, onComplete, onSkip }: Pro
 
     const systemPrompt = `Anda adalah konsultan bisnis produk digital & pakar penerbitan e-book terkemuka.
 Tugas Anda adalah menghasilkan 3 ide produk digital yang SANGAT MUDAH & CEPAT DIBUAT oleh pemula digital marketer.
-PRIORITAS UTAMA: FORMAT EBOOK / PDF GUIDE (atau mini template/cheat sheet).
+PRIORITAS UTAMA: FORMAT EBOOK / PDF GUIDE (atau mini template/cheat sheet sesuai kemampuan produksi APF).
+
+${formatCapabilityPromptContext()}
 
 Return JSON array of 3 objects strictly adhering to schema:
 [
@@ -281,7 +286,8 @@ Return JSON array of 3 objects strictly adhering to schema:
     "topic": "Topik Spesifik",
     "targetMarket": "Target Calon Pembeli Spesifik (Contoh: Ibu Rumah Tangga & Reseller Pemula)",
     "mainPromise": "Janji Hasil Utama / Transformasi Pembaca (Contoh: Mendapatkan 100 orderan pertama tanpa modal iklan besar)",
-    "format": "Ebook PDF + Checksheet Bonus",
+    "format": "Ebook PDF",
+    "suggestedType": "ebook | workbook | checklist | sop | prompt-pack | template-pack | mini-course | lead-magnet | null",
     "priceRange": "${preferredPrice}",
     "reasoning": "Mengapa ide ebook ini sangat cepat dibuat dan potensial diiklan Meta Ads"
   }
@@ -294,7 +300,10 @@ Pastikan ide realistis, memecahkan masalah mendesak (pain point), dan mudah dibu
       const rawRes = await generateAIContent(userPrompt, systemPrompt);
       const parsed = safeParseJSON(rawRes.text || rawRes, []);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        setGeneratedIdeas(parsed);
+        setGeneratedIdeas(parsed.map((idea: any) => {
+          const suggestedType = normalizeSuggestedType(idea?.suggestedType);
+          return suggestedType ? { ...idea, suggestedType } : idea;
+        }));
         setSelectedIdeaIndex(0); // Auto-select first idea
         toast.success("3 Ide Ebook Digital Berhasil Dibuat AI!");
       } else {
@@ -356,12 +365,14 @@ Target Market Input User: ${hasProductAudience || "Belum diisi"}`;
         return;
       }
       const rawIdea = generatedIdeas[selectedIdeaIndex];
+      const normalizedIdeaType = normalizeSuggestedType(rawIdea.suggestedType);
       idea = {
         title: isEditingSelectedIdea ? customTitle : rawIdea.title,
         topic: isEditingSelectedIdea ? customTopic : rawIdea.topic,
         targetMarket: isEditingSelectedIdea ? customTargetMarket : rawIdea.targetMarket,
         mainPromise: isEditingSelectedIdea ? customMainPromise : rawIdea.mainPromise,
         format: typeof rawIdea.format === "string" ? rawIdea.format : "",
+        ...(normalizedIdeaType ? { suggestedType: normalizedIdeaType } : {}),
         priceRange: isEditingSelectedIdea ? customPrice : (rawIdea.priceRange || preferredPrice),
         reasoning: rawIdea.reasoning
       };
@@ -374,6 +385,8 @@ Target Market Input User: ${hasProductAudience || "Belum diisi"}`;
       const prompt = `Anda adalah pakar strategi Meta Ads & pembuat campaign produk digital instant.
 Buat draf campaign Meta Ads lengkap untuk produk digital berikut dalam Bahasa Indonesia.
 
+${formatCapabilityPromptContext()}
+
 Detail Produk:
 - Nama Produk/Ebook: "${idea.title}"
 - Topik: "${idea.topic}"
@@ -385,7 +398,10 @@ Detail Produk:
 Return ONLY JSON adhering to this structure:
 {
   "usp": "Janji unik pembeda utama dari pesaing",
-  "bonuses": ["Bonus #1: ...", "Bonus #2: ...", "Bonus #3: ..."],
+  "bonuses": [
+    { "name": "Bonus #1: ...", "description": "Manfaat praktis bonus", "suggestedType": "checklist | template-pack | workbook | prompt-pack | null" },
+    { "name": "Bonus #2: ...", "description": "Manfaat praktis bonus", "suggestedType": "template-pack | checklist | null" }
+  ],
   "guarantee": "Garansi kepuasan atau garansi akses produk instan",
   "angles": [
     {

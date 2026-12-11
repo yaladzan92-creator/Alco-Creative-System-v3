@@ -28,8 +28,10 @@ test('A.2 single offer maps multiple main items and retries the exact wire trans
   const first = await prepareProductionPlan(source, {});
   const loaded = await readPlan(first.raw);
   assert.equal(loaded.envelope.version, '1.1.0');
-  assert.equal(loaded.envelope.payload.items.length, 2);
-  assert.ok(loaded.envelope.payload.items.every(item => !item.suggestedType));
+  const [firstItem, secondItem] = loaded.envelope.payload.items;
+  assert.equal(firstItem.suggestedType, undefined);
+  assert.equal(secondItem.suggestedType, 'workbook');
+  assert.equal(loaded.envelope.payload.provenance[`items.${secondItem.itemId}.suggestedType`].status, 'fallback');
   assert.equal(loaded.envelope.payload.packages[0].priceText, 'IDR 79000');
   const retried = await prepareProductionPlan({ ...source, productionPlan: first.metadata }, {});
   assert.equal(retried.raw, first.raw);

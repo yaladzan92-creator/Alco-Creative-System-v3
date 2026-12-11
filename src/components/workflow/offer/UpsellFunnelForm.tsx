@@ -29,6 +29,7 @@ import {
 } from "@/types/offer";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import ProductTypeSelect from "./ProductTypeSelect";
 
 interface UpsellFunnelFormProps {
   mainOffers: MainOfferItem[];
@@ -215,6 +216,12 @@ export default function UpsellFunnelForm({
                   className="bg-background rounded-xl text-xs resize-none"
                 />
               </div>
+
+              <ProductTypeSelect
+                value={item.suggestedType}
+                onChange={(val) => updateMainOffer(item.id, "suggestedType", val)}
+                ariaLabel={`Format Produksi APF Produk Utama #${index + 1}`}
+              />
             </div>
           ))}
 
@@ -342,6 +349,12 @@ export default function UpsellFunnelForm({
               className="bg-background rounded-xl text-xs resize-none"
             />
           </div>
+
+          <ProductTypeSelect
+            value={orderBump.suggestedType}
+            onChange={(val) => setOrderBump(prev => ({ ...prev, suggestedType: val }))}
+            ariaLabel="Format Produksi APF Order Bump"
+          />
         </div>
       </div>
 
@@ -495,6 +508,12 @@ export default function UpsellFunnelForm({
                     className="bg-background rounded-xl text-xs resize-none"
                   />
                 </div>
+
+                <ProductTypeSelect
+                  value={upsell.suggestedType}
+                  onChange={(val) => updateUpsell(upsell.id, "suggestedType", val)}
+                  ariaLabel={`Format Produksi APF Upsell #${index + 1}`}
+                />
               </div>
             ))}
           </div>

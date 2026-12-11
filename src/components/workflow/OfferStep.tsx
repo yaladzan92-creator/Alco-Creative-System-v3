@@ -1,3 +1,4 @@
+import { formatCapabilityPromptContext, normalizeSuggestedType } from "@/lib/productionCapabilities";
 import { readOffer, readOfferDraft, rupiahAmount } from "@/lib/workflowData";
 import React from "react";
 import { 
@@ -90,6 +91,7 @@ AUDIENCE TARGET: ${project?.targetAudience || JSON.stringify(project?.painPointD
 POSITIONING: ${JSON.stringify(project?.positioningData?.selectedOption || {})}
 STRUKTUR YANG DIINGINKAN: ${structureType.toUpperCase()}
 EXTRA CONTEXT: ${extraContext || "Buat penawaran yang sangat persuasif, harga realistis rupiah, bonus bernilai nyata, dan garansi kuat."}
+${formatCapabilityPromptContext()}
       `;
 
       let prompt = "";
@@ -98,11 +100,11 @@ EXTRA CONTEXT: ${extraContext || "Buat penawaran yang sangat persuasif, harga re
 Hasilkan struktur Single Offer Stack dalam format JSON:
 {
   "mainOffers": [
-    { "name": "...", "description": "...", "price": 299000 }
+    { "name": "...", "description": "...", "price": 299000, "suggestedType": "ebook | workbook | checklist | sop | prompt-pack | template-pack | mini-course | lead-magnet | null" }
   ],
   "bonuses": [
-    { "name": "...", "description": "...", "value": 99000 },
-    { "name": "...", "description": "...", "value": 149000 }
+    { "name": "...", "description": "...", "value": 99000, "suggestedType": "checklist | template-pack | workbook | prompt-pack | null" },
+    { "name": "...", "description": "...", "value": 149000, "suggestedType": "template-pack | checklist | null" }
   ],
   "guarantees": [
     { "title": "Garansi 100% Kepuasan & Uang Kembali", "duration": "30 Hari", "description": "..." }
@@ -128,7 +130,7 @@ Hasilkan struktur Tiered Packages (minimal 3 tingkatan paket: Starter, Pro, Comp
       "tagline": "...",
       "isRecommended": false,
       "features": ["Fitur 1", "Fitur 2", "Fitur 3"],
-      "bonuses": [{ "name": "...", "description": "...", "value": 49000 }],
+      "bonuses": [{ "name": "...", "description": "...", "value": 49000, "suggestedType": "checklist | template-pack | workbook | null" }],
       "guarantee": { "title": "Garansi 14 Hari", "duration": "14 Hari", "description": "..." },
       "totalValue": 299000,
       "normalPrice": 199000,
@@ -142,7 +144,7 @@ Hasilkan struktur Tiered Packages (minimal 3 tingkatan paket: Starter, Pro, Comp
       "tagline": "...",
       "isRecommended": true,
       "features": ["Semua fitur Starter", "Fitur Pro 1", "Fitur Pro 2", "Fitur Pro 3"],
-      "bonuses": [{ "name": "...", "description": "...", "value": 99000 }, { "name": "...", "description": "...", "value": 149000 }],
+      "bonuses": [{ "name": "...", "description": "...", "value": 99000, "suggestedType": "workbook | template-pack | null" }, { "name": "...", "description": "...", "value": 149000, "suggestedType": "template-pack | prompt-pack | null" }],
       "guarantee": { "title": "Garansi 30 Hari Uang Kembali", "duration": "30 Hari", "description": "..." },
       "totalValue": 599000,
       "normalPrice": 399000,
@@ -156,7 +158,7 @@ Hasilkan struktur Tiered Packages (minimal 3 tingkatan paket: Starter, Pro, Comp
       "tagline": "...",
       "isRecommended": false,
       "features": ["Semua fitur Pro", "1-on-1 Konsultasi", "Akses VIP Circle"],
-      "bonuses": [{ "name": "...", "description": "...", "value": 299000 }],
+      "bonuses": [{ "name": "...", "description": "...", "value": 299000, "suggestedType": null }],
       "guarantee": { "title": "Garansi 60 Hari Kepuasan Penuh", "duration": "60 Hari", "description": "..." },
       "totalValue": 1199000,
       "normalPrice": 799000,
@@ -174,7 +176,7 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
 Hasilkan struktur Main Offer + Order Bump + Upsells dalam format JSON:
 {
   "mainOffers": [
-    { "name": "...", "description": "...", "price": 299000 }
+    { "name": "...", "description": "...", "price": 299000, "suggestedType": "ebook | workbook | mini-course | template-pack | null" }
   ],
   "pricing": {
     "normalPrice": 299000,
@@ -188,14 +190,16 @@ Hasilkan struktur Main Offer + Order Bump + Upsells dalam format JSON:
     "name": "...",
     "description": "...",
     "price": 49000,
-    "normalPrice": 149000
+    "normalPrice": 149000,
+    "suggestedType": "checklist | template-pack | prompt-pack | null"
   },
   "upsells": [
     {
       "name": "...",
       "description": "...",
       "normalPrice": 499000,
-      "upsellPrice": 199000
+      "upsellPrice": 199000,
+      "suggestedType": "workbook | mini-course | null"
     }
   ]
 }
@@ -220,10 +224,14 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
       const recommendation = Array.isArray(parsed.options) ? parsed.options[0] : parsed;
       if (!recommendation || typeof recommendation !== "object") throw new Error("Draft offer kosong.");
       const draft = readOfferDraft({ offerData: recommendation });
-      if (Array.isArray(recommendation.mainOffers)) setMainOffers(draft.mainOffers.map((item: any, index: number) => ({
-        id: item.id || "ai-main-" + index, name: item.name || "", description: item.description || "",
-        price: rupiahAmount(item.price) ?? 0,
-      })));
+      if (Array.isArray(recommendation.mainOffers)) setMainOffers(draft.mainOffers.map((item: any, index: number) => {
+        const suggestedType = normalizeSuggestedType(item.suggestedType);
+        return {
+          id: item.id || "ai-main-" + index, name: item.name || "", description: item.description || "",
+          price: rupiahAmount(item.price) ?? 0,
+          ...(suggestedType ? { suggestedType } : {}),
+        };
+      }));
       if (Array.isArray(recommendation.bonuses)) setBonuses(draft.bonuses.map((item: any, index: number) => ({
         ...item, id: item.id || "ai-bonus-" + index, value: rupiahAmount(item.value) ?? 0,
       })));
@@ -346,10 +354,12 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
             urgencyNote: "Trigger Urgensi / Batas Promo",
             ctaText: "Teks Tombol CTA Menarik"
           }}
+          extraInstruction={formatCapabilityPromptContext()}
           onApplyAll={(newVals) => {
             if (newVals.mainOfferName || newVals.mainOfferDesc) {
               setMainOffers(prev => [
                 {
+                  ...prev[0],
                   id: prev[0]?.id || "draft-main", price: prev[0]?.price ?? 0,
                   name: newVals.mainOfferName || prev[0]?.name || "",
                   description: newVals.mainOfferDesc || prev[0]?.description || ""
@@ -360,6 +370,7 @@ Kembalikan HANYA JSON murni tanpa markdown pembuka/penutup.
             if (newVals.bonus1Name || newVals.bonus1Desc) {
               setBonuses(prev => [
                 {
+                  ...prev[0],
                   id: prev[0]?.id || "draft-bonus", value: prev[0]?.value ?? 0,
                   name: newVals.bonus1Name || prev[0]?.name || "",
                   description: newVals.bonus1Desc || prev[0]?.description || ""

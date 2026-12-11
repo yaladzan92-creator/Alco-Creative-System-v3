@@ -24,6 +24,7 @@ interface StepAiDraftBarProps {
   generateDraft?: () => Promise<Record<string, string>>;
   protectExisting?: boolean;
   customPromptBuilder?: (project: any, currentValues: Record<string, any>) => string;
+  extraInstruction?: string;
 }
 
 export default function StepAiDraftBar({
@@ -33,7 +34,7 @@ export default function StepAiDraftBar({
   currentValues,
   fieldLabels,
   onApplyAll,
-  customPromptBuilder, generateDraft, protectExisting
+  customPromptBuilder, generateDraft, protectExisting, extraInstruction
 }: StepAiDraftBarProps) {
   const [loading, setLoading] = React.useState(false);
   const [previewOpen, setPreviewOpen] = React.useState(false);
@@ -107,6 +108,7 @@ export default function StepAiDraftBar({
           {
             ${fieldKeys.map(k => `"${k}": "[Teks draf rekomendasi untuk ${fieldLabels[k]}]"`).join(",\n")}
           }
+          ${extraInstruction?.trim() ? `\n\nKONTEKS TAMBAHAN:\n${extraInstruction.trim()}` : ""}
         `;
       }
 
