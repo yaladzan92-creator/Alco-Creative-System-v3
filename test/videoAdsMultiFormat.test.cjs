@@ -849,7 +849,7 @@ test("V17: Strict Non-UGC validation rejects contradictory durations, non-Englis
     "A 9:16 vertical shot of a tablet on a tidy desk, smooth camera glide, 15 seconds.";
   assert.throws(
     () => parseAndNormalizeNonUgcPack(badDurPrompt, "product_led", voConfig),
-    /instruksi durasi kontradiktif/
+    /instruksi durasi tidak valid\/kontradiktif/
   );
 
   const badExplicitDur = buildValidNonUgcAiResponse("product_led", "product_proof", true);
@@ -888,7 +888,7 @@ test("V17: Strict Non-UGC validation rejects contradictory durations, non-Englis
     "Setiap pemilik usaha mikro kecil menengah pasti sering merasa sangat kewalahan saat harus menghitung seluruh catatan transaksi pemasukan pengeluaran harian mingguan bulanan secara manual berulang kali tanpa bantuan sistem terstruktur.";
   assert.throws(
     () => parseAndNormalizeNonUgcPack(overlongVo, "product_led", voConfig),
-    /terlalu panjang.*untuk durasi realistis 8 detik/
+    /terlalu panjang.*untuk estimasi ucapan natural 8 detik/
   );
 
   // 4. Subtitle must match VO dialogue
@@ -1062,3 +1062,100 @@ test("V19: Campaign Pack reflects actual UGC scene count and duration (2 scene =
   assert.match(pack3.video_ads[0].title, /UGC 3-Scene/);
   assert.match(pack3.video_ads[0].visual_pacing, /3 Scene x 8 Detik \(24s Total/);
 });
+
+// =========================================================================
+// V20: Non-UGC Internal Action Timings vs Total/Exceeding Duration & VO Alignment
+// =========================================================================
+test("V20: Non-UGC validator accepts valid internal action timings <= 8s, rejects total/exceeding durations, and aligns VO estimation", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+  const voConfig = configs.product_led;
+
+  // 1. Valid internal timings alongside Scene duration: 8 seconds MUST PASS
+  const validInternalTimings = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  validInternalTimings.script.scene1.time = "0-8s";
+  validInternalTimings.script.scene1.cameraDirection =
+    "Slow zoom for 2 seconds, hold product for 3 seconds, transition after 4 seconds";
+  validInternalTimings.script.scene1.googleFlowPrompt =
+    "A 9:16 vertical product showcase on a clean wooden desk. Scene duration: 8 seconds. Slow zoom for 2 seconds. Hold product for 3 seconds. Transition after 4 seconds.";
+  validInternalTimings.script.scene1.editingNotes =
+    "Tampilkan headline selama 2.5 detik awal lalu geser badge setelah 4 detik.";
+  const normalizedValid = parseAndNormalizeNonUgcPack(validInternalTimings, "product_led", voConfig);
+  assert.match(normalizedValid.script.scene1.googleFlowPrompt, /Slow zoom for 2 seconds/);
+  assert.match(normalizedValid.script.scene1.googleFlowPrompt, /Transition after 4 seconds\./);
+
+  // 2. Total scene duration != 8s MUST BE REJECTED (even if 8 seconds also appears elsewhere)
+  const badTotalDuration = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  badTotalDuration.script.scene2.googleFlowPrompt =
+    "A 9:16 vertical product showcase. Total scene duration: 12 seconds. Slow zoom for 2 seconds, 8 seconds.";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(badTotalDuration, "product_led", voConfig),
+    /Total scene duration: 12 seconds/
+  );
+
+  const badSceneLabel = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  badSceneLabel.script.scene2.visualDescription = "Scene duration: 5 seconds, sorotan produk di meja.";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(badSceneLabel, "product_led", voConfig),
+    /Scene duration: 5 seconds/
+  );
+
+  const badTimeRange = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  badTimeRange.script.scene3.time = "0-12s";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(badTimeRange, "product_led", voConfig),
+    /Label waktu scene3 bertentangan dengan durasi 8 detik/
+  );
+
+  // 3. Actions clearly exceeding 8s scene duration MUST BE REJECTED
+  const exceedingHold = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  exceedingHold.script.scene1.googleFlowPrompt =
+    "A 9:16 vertical product showcase. Scene duration: 8 seconds. Hold product for 10 seconds.";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(exceedingHold, "product_led", voConfig),
+    /10 seconds/
+  );
+
+  const exceedingCamAction = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  exceedingCamAction.script.scene2.cameraDirection = "Slow zoom for 9 seconds across the screen";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(exceedingCamAction, "product_led", voConfig),
+    /9 seconds/
+  );
+
+  const exceedingHyphenAction = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  exceedingHyphenAction.script.scene3.googleFlowPrompt =
+    "A 9:16 vertical studio shot with a 12-second camera pan around the tablet mockup, 8 seconds.";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(exceedingHyphenAction, "product_led", voConfig),
+    /12-second/
+  );
+
+  // 4. Generator VO prompt instruction and validator threshold stay aligned around natural 8s speech estimation
+  const { systemInstruction } = buildNonUgcPromptPayload({
+    mode: "product_led",
+    config: voConfig,
+    snapshot,
+    campaignContext: "Konteks kampanye produk digital UMKM.",
+  });
+  assert.match(systemInstruction, /natural dan realistis/i);
+  assert.match(systemInstruction, /~22 kata/);
+  assert.match(systemInstruction, /bukan jaminan durasi ucapan aktual/i);
+
+  const naturalVoPack = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  naturalVoPack.script.scene1.spokenScript =
+    "Omzet harian terlihat ramai, tapi akhir bulan saldo masih menipis? Rapikan catatan kas usaha Anda sekarang.";
+  naturalVoPack.script.scene1.subtitleText = naturalVoPack.script.scene1.spokenScript;
+  const parsedNaturalVo = parseAndNormalizeNonUgcPack(naturalVoPack, "product_led", voConfig);
+  assert.equal(parsedNaturalVo.script.scene1.spokenScript, naturalVoPack.script.scene1.spokenScript);
+
+  const overEstimateVoPack = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  overEstimateVoPack.script.scene1.spokenScript =
+    "Banyak pemilik usaha kecil menengah merasa sangat kewalahan saat mencatat seluruh arus kas masuk dan keluar setiap hari kerja secara manual berulang kali tanpa sistem.";
+  overEstimateVoPack.script.scene1.subtitleText = overEstimateVoPack.script.scene1.spokenScript;
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(overEstimateVoPack, "product_led", voConfig),
+    /batas estimasi wajar ~22 kata/
+  );
+});
+

@@ -1009,7 +1009,7 @@ export function buildNonUgcPromptPayload(params: {
   const assetsSummary = config.productAssets.map((a) => `${a.kind}: ${a.label}${a.notes ? ` (${a.notes})` : ""}`);
   const voInstruction =
     config.audioMode === "voiceover_id"
-      ? "Sertakan naskah Voiceover singkat Bahasa Indonesia (max 15-22 kata per scene agar pas 8 detik)."
+      ? "Sertakan naskah Voiceover Bahasa Indonesia yang natural dan realistis untuk diucapkan dalam 8 detik (panduan estimasi ~12-20 kata, batas estimasi wajar ~22 kata per scene; jumlah kata hanyalah estimasi pacing, bukan jaminan durasi ucapan aktual)."
       : "Mode audio adalah Musik + SFX tanpa Voiceover (isi 'spokenScript' dengan string kosong ''). Tonjolkan 'overlayText' dan 'audioDirection' (musik/SFX).";
 
   const systemInstruction = `You are a ${profile.roleTitle} specializing in 9:16 Meta Ads for digital products.
@@ -1145,19 +1145,101 @@ function assertEnglishVisualPrompt(promptText: string, label: string): void {
   }
 }
 
-function findContradictoryDuration(text: string): string | null {
+const ACTION_TIMING_PREPOSITION_RE =
+  /\b(?:for|after|over|during|within|around|at|in|until|before|first|last|next|every|final|remaining|to|from|about|approx|approximately|roughly|selama|setelah|pada|dalam|hingga|sampai|sekitar|tiap|awal|akhir)\s*$/i;
+
+function findExplicitSceneDurationConflict(text: string): string | null {
   if (!text) return null;
   const unquoted = stripQuotedText(text);
-  const unitRe = /(?<![.\d])\b(\d+(?:\.\d+)?)\s*(seconds?|secs?|sec|detik)\b|(?<![.\d])\b(\d+(?:\.\d+)?)s\b/gi;
+
+  const labelBeforeRe =
+    /\b(?:total\s+scene\s+duration|scene\s+duration|total\s+duration|overall\s+duration|video\s+duration|clip\s+duration|total\s+scene|durasi\s+total\s+scene|durasi\s+scene|durasi\s+total|durasi\s+video|durasi\s+klip)\s*(?::|=|is|adalah|sekitar)?\s*(\d+(?:\.\d+)?)\s*(seconds?|secs?|sec|detik|s)\b/gi;
   let match: RegExpExecArray | null;
-  while ((match = unitRe.exec(unquoted)) !== null) {
-    const numStr = match[1] ?? match[3];
-    const num = Number(numStr);
+  while ((match = labelBeforeRe.exec(unquoted)) !== null) {
+    const num = Number(match[1]);
     if (Number.isFinite(num) && num !== 8) {
       return match[0];
     }
   }
+
+  const labelAfterRe =
+    /(?<![.\d])\b(\d+(?:\.\d+)?)\s*(seconds?|secs?|sec|detik|s)\s+(?:total|overall|scene\s+duration|video\s+duration|clip\s+duration|total\s+duration|keseluruhan)\b/gi;
+  while ((match = labelAfterRe.exec(unquoted)) !== null) {
+    const num = Number(match[1]);
+    if (Number.isFinite(num) && num !== 8) {
+      return match[0];
+    }
+  }
+
+  const trailingStandaloneRe = /(?:^|[,;.]\s*|\s+)(\d+(?:\.\d+)?\s*(?:seconds?|secs?|sec|detik|s))\.?\s*$/i;
+  const trailingMatch = trailingStandaloneRe.exec(unquoted);
+  if (trailingMatch) {
+    const tokenText = trailingMatch[1];
+    const tokenOffset = trailingMatch.index + trailingMatch[0].indexOf(tokenText);
+    const prefix = unquoted.slice(0, tokenOffset);
+    const numMatch = /^(\d+(?:\.\d+)?)/.exec(tokenText);
+    const num = numMatch ? Number(numMatch[1]) : NaN;
+    if (!ACTION_TIMING_PREPOSITION_RE.test(prefix) && Number.isFinite(num) && num !== 8) {
+      return tokenText;
+    }
+  }
+
   return null;
+}
+
+function findExceedingDurationAction(text: string): string | null {
+  if (!text) return null;
+  const unquoted = stripQuotedText(text);
+
+  const rangeRe = /(?<![.\d])\b(\d+(?:\.\d+)?)\s*(?:-|–|to|sampai|hingga)\s*(\d+(?:\.\d+)?)\s*(seconds?|secs?|sec|detik|s)\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = rangeRe.exec(unquoted)) !== null) {
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= 0 || end > 8 || end - start > 8) {
+      return match[0];
+    }
+  }
+
+  const unitRe =
+    /(?<![.\d])\b(\d+(?:\.\d+)?)\s*(seconds?|secs?|sec|detik)\b|(?<![.\d])\b(?!(?:19|20)\d{2}s\b)(\d+(?:\.\d+)?)s\b|(?<![.\d])\b(\d+(?:\.\d+)?)-seconds?\b/gi;
+  while ((match = unitRe.exec(unquoted)) !== null) {
+    const num = Number(match[1] ?? match[3] ?? match[4]);
+    if (!Number.isFinite(num) || num <= 0 || num > 8) {
+      return match[0];
+    }
+  }
+
+  return null;
+}
+
+function validateSceneTimeLabel(rawTime: string): string | null {
+  const trimmed = rawTime.trim();
+  if (!trimmed) return null;
+
+  const rangeMatch =
+    /(\d+(?:\.\d+)?)\s*(?:-|–|to|sampai|hingga)\s*(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|sec|detik|s)?/i.exec(trimmed);
+  if (rangeMatch) {
+    const start = Number(rangeMatch[1]);
+    const end = Number(rangeMatch[2]);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > 8 || end - start !== 8) {
+      return rangeMatch[0];
+    }
+    return null;
+  }
+
+  const singleMatch = /(\d+(?:\.\d+)?)\s*(seconds?|secs?|sec|detik|s)?/i.exec(trimmed);
+  if (singleMatch) {
+    const num = Number(singleMatch[1]);
+    if (!Number.isFinite(num) || num !== 8) {
+      return singleMatch[0];
+    }
+  }
+  return null;
+}
+
+function findNonUgcDurationViolation(text: string): string | null {
+  return findExplicitSceneDurationConflict(text) || findExceedingDurationAction(text);
 }
 
 function tokenizeComparable(text: string): string[] {
@@ -1185,10 +1267,10 @@ function validateAndFormatEnglishFlowPrompt(rawPrompt: string, sceneKey: string)
   if (CONTRADICTORY_ASPECT_RATIO_RE.test(cleaned)) {
     throw new Error(`Prompt Google Flow ${sceneKey} mengandung rasio aspek yang bertentangan (wajib vertikal 9:16).`);
   }
-  const badDuration = findContradictoryDuration(cleaned);
+  const badDuration = findNonUgcDurationViolation(cleaned);
   if (badDuration) {
     throw new Error(
-      `Prompt Google Flow ${sceneKey} mengandung instruksi durasi kontradiktif ("${badDuration}") — setiap scene wajib konsisten 8 detik.`
+      `Prompt Google Flow ${sceneKey} mengandung instruksi durasi tidak valid/kontradiktif ("${badDuration}") — total durasi scene wajib konsisten 8 detik.`
     );
   }
   if (!/\b9:16\b/i.test(cleaned) && !/\bvertical\b/i.test(cleaned)) {
@@ -1222,10 +1304,10 @@ function validateAndFormatImagePrompt(rawPrompt: string, sceneKey: string): stri
   if (CONTRADICTORY_ASPECT_RATIO_RE.test(cleaned)) {
     throw new Error(`Prompt image ${sceneKey} mengandung rasio aspek yang bertentangan (wajib vertikal 9:16).`);
   }
-  const badDuration = findContradictoryDuration(cleaned);
+  const badDuration = findNonUgcDurationViolation(cleaned);
   if (badDuration) {
     throw new Error(
-      `Prompt image ${sceneKey} mengandung durasi kontradiktif ("${badDuration}") — setiap scene berdurasi 8 detik.`
+      `Prompt image ${sceneKey} mengandung durasi tidak valid/kontradiktif ("${badDuration}") — setiap scene berdurasi 8 detik.`
     );
   }
   if (!/\b9:16\b/i.test(cleaned) && !/\bvertical\b/i.test(cleaned)) {
@@ -1279,7 +1361,9 @@ export function parseAndNormalizeNonUgcPack(
       throw new Error(`Deskripsi visual pada ${def.key} tidak lengkap.`);
     }
 
-    // 1. Consistent 8-second scene duration & zero contradictory durations
+    const rawEditingNotes = toScalarString(rawScene.editingNotes, "").trim();
+
+    // 1. Consistent 8-second total scene duration while allowing internal action timings <= 8s
     if (rawScene.durationSeconds !== undefined && rawScene.durationSeconds !== null) {
       const explicitDuration = Number(rawScene.durationSeconds);
       if (!Number.isFinite(explicitDuration) || explicitDuration !== 8) {
@@ -1287,7 +1371,7 @@ export function parseAndNormalizeNonUgcPack(
       }
     }
     if (rawScene.time !== undefined && rawScene.time !== null) {
-      const badTime = findContradictoryDuration(toScalarString(rawScene.time, ""));
+      const badTime = validateSceneTimeLabel(toScalarString(rawScene.time, ""));
       if (badTime) {
         throw new Error(`Label waktu ${def.key} bertentangan dengan durasi 8 detik ("${badTime}").`);
       }
@@ -1295,26 +1379,22 @@ export function parseAndNormalizeNonUgcPack(
     for (const [fieldLabel, fieldVal] of [
       ["arahan kamera", cameraDirection],
       ["arahan audio", rawAudioDirection],
+      ["deskripsi visual", visualDescription],
+      ["catatan editing", rawEditingNotes],
     ] as const) {
-      const badFieldDur = findContradictoryDuration(fieldVal);
+      const badFieldDur = findNonUgcDurationViolation(fieldVal);
       if (badFieldDur) {
-        throw new Error(`Terdapat instruksi durasi kontradiktif pada ${fieldLabel} ${def.key} ("${badFieldDur}").`);
+        throw new Error(
+          `Terdapat instruksi durasi tidak valid/kontradiktif pada ${fieldLabel} ${def.key} ("${badFieldDur}").`
+        );
       }
-    }
-    const explicitSceneDurConflict = /\b(?:durasi\s+scene|scene\s+duration|total\s+scene)\s*(?::|=)?\s*(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|detik|s)\b/i.exec(
-      `${visualDescription} ${toScalarString(rawScene.editingNotes, "")}`
-    );
-    if (explicitSceneDurConflict && Number(explicitSceneDurConflict[1]) !== 8) {
-      throw new Error(
-        `Deskripsi ${def.key} memuat durasi scene yang bertentangan (${explicitSceneDurConflict[0]}), wajib 8 detik.`
-      );
     }
 
     // 2. Validate English visual prompts without blind wrapping
     const validatedFlowPrompt = validateAndFormatEnglishFlowPrompt(rawFlowPrompt, def.key);
     const validatedImagePrompt = validateAndFormatImagePrompt(rawImagePrompt, def.key);
 
-    // 3. Validate audio mode, realistic dialogue length, subtitle alignment & no-VO contradiction
+    // 3. Validate audio mode, natural/realistic dialogue estimate, subtitle alignment & no-VO contradiction
     let finalSpokenScript = "";
     let finalSubtitleText = "";
     let finalAudioDirection = rawAudioDirection;
@@ -1327,9 +1407,9 @@ export function parseAndNormalizeNonUgcPack(
       if (spokenWords.length < 2) {
         throw new Error(`Dialog voiceover pada ${def.key} terlalu singkat/tidak lengkap untuk scene 8 detik.`);
       }
-      if (spokenWords.length > 26 || rawSpoken.length > 210) {
+      if (spokenWords.length > 22 || rawSpoken.length > 190) {
         throw new Error(
-          `Dialog voiceover pada ${def.key} terlalu panjang (${spokenWords.length} kata) untuk durasi realistis 8 detik (maksimal 26 kata).`
+          `Dialog voiceover pada ${def.key} terlalu panjang (${spokenWords.length} kata) untuk estimasi ucapan natural 8 detik (batas estimasi wajar ~22 kata / 190 karakter; jumlah kata adalah estimasi durasi).`
         );
       }
       if (
