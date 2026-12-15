@@ -1527,5 +1527,163 @@ test("V26: Quality Review separates 4 statuses, binds Video Reviewed to active o
   assert.equal(resolveModeProductionStatus("product_led", staleState), "prompt_generated");
 });
 
+// =========================================================================
+// V27: UI Audio & Narasi Panel, Copy Naskah Audio, Copy Video Prompt & Tanpa Narasi
+// =========================================================================
+test("V27: Non-UGC and UGC workspaces expose Audio & Narasi section with 4 audio cues, Tanpa narasi state, and Copy Naskah Audio without duplicating audio source", () => {
+  const nonUgcSrc = readSource("src/components/workflow/NonUgcVideoStudio.tsx");
+  const ugcSrc = readSource("src/components/workflow/UGCCharacterFlow.tsx");
+
+  // Non-UGC Scene Workspace & Overview
+  assert.match(nonUgcSrc, /data-testid="non-ugc-audio-narasi"/);
+  assert.match(nonUgcSrc, /Audio & Narasi/);
+  assert.match(nonUgcSrc, /Naskah Audio \/ Voiceover/);
+  assert.match(nonUgcSrc, /Arahan Penyampaian Suara/);
+  assert.match(nonUgcSrc, /Background Music/);
+  assert.match(nonUgcSrc, /Sound Effects \(SFX\)/);
+  assert.match(nonUgcSrc, /Tanpa narasi/);
+  assert.match(nonUgcSrc, /Copy Naskah Audio/);
+  assert.match(nonUgcSrc, /Copy Video Prompt/);
+  assert.match(nonUgcSrc, /resolveNonUgcSceneAudioCues\(/);
+  assert.match(nonUgcSrc, /buildNonUgcSceneScriptText\(activeScene, output, config\)/);
+  assert.match(nonUgcSrc, /buildNonUgcSceneScriptText\(scene, output, config\)/);
+
+  // UGC Scene Workspace & Overview (uses existing audioScript without altering protected prompt formatters)
+  assert.match(ugcSrc, /data-testid="ugc-audio-narasi"/);
+  assert.match(ugcSrc, /Audio & Narasi/);
+  assert.match(ugcSrc, /Naskah Audio \/ Dialog Talent/);
+  assert.match(ugcSrc, /Arahan Penyampaian Suara/);
+  assert.match(ugcSrc, /Background Music/);
+  assert.match(ugcSrc, /Sound Effects \(SFX\)/);
+  assert.match(ugcSrc, /Copy Naskah Audio/);
+  assert.match(ugcSrc, /Copy Video Prompt/);
+  assert.match(ugcSrc, /activeSceneData\.audioScript/);
+  assert.match(ugcSrc, /scene\?\.audioScript/);
+});
+
+// =========================================================================
+// V28: Cross-Mode Audio Consistency (UI Data, Google Flow Prompt, Copy Video, Copy All, Full Pack)
+// =========================================================================
+test("V28: All 4 production modes and both audio modes maintain exact audio script parity across UI data, Google Flow prompt, Copy All, and Full Pack", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+
+  // 1. All 3 Non-UGC modes in voiceover_id mode
+  for (const [mode, strategy] of [
+    ["product_led", "product_proof"],
+    ["motion_led", "education"],
+    ["story_led", "transformation"],
+  ]) {
+    const cfg = { ...configs[mode], audioMode: "voiceover_id" };
+    const raw = buildValidNonUgcAiResponse(mode, strategy, true);
+    raw.script.scene1.musicDirection = "Clean warm upbeat synth bed";
+    raw.script.scene1.sfxDirection = "Subtle notification pop and page turn SFX";
+    const pack = parseAndNormalizeNonUgcPack(raw, mode, cfg);
+
+    const scriptCopy = buildNonUgcSceneScriptText(pack.script.scene1, pack, cfg);
+    const videoPromptCopy = buildNonUgcSceneVideoPrompt(pack.script.scene1, pack, cfg);
+    const allVideoCopy = buildNonUgcAllVideoPromptsText(pack, cfg);
+    const fullPackCopy = buildNonUgcFullPackText(pack, cfg);
+    const campaignPack = buildMetaAdsCampaignPack(
+      createBaseUmkmProject({
+        adsInputState: {
+          selectedVideoPackMode: mode,
+          nonUgcConfigs: { ...configs, [mode]: cfg },
+          nonUgcOutputs: { [mode]: pack },
+        },
+      })
+    );
+
+    const exactVo = pack.script.scene1.spokenScript;
+    assert.ok(exactVo.length > 0);
+    assert.ok(scriptCopy.includes(`"${exactVo}"`));
+    assert.match(scriptCopy, /Arahan Musik: Clean warm upbeat synth bed/);
+    assert.match(scriptCopy, /Arahan SFX: Subtle notification pop and page turn SFX/);
+
+    // Video prompt & Full pack embed the exact spoken script + all 7 elements
+    assert.ok(videoPromptCopy.includes(`"${exactVo}"`));
+    assert.match(videoPromptCopy, /Camera direction:/);
+    assert.match(videoPromptCopy, /Audio:/);
+    assert.match(videoPromptCopy, /Music direction: Clean warm upbeat synth bed/);
+    assert.match(videoPromptCopy, /SFX direction: Subtle notification pop and page turn SFX/);
+    assert.match(videoPromptCopy, /Duration:\s*8 seconds\.$/);
+
+    assert.ok(allVideoCopy.includes(`"${exactVo}"`));
+    assert.ok(fullPackCopy.includes(`"${exactVo}"`));
+    assert.ok(campaignPack.video_ads[0].full_script.includes(`"${exactVo}"`));
+    assert.equal(campaignPack.video_ads[0].scenes[0].spokenScript, exactVo);
+    assert.ok(campaignPack.video_ads[0].scenes[0].googleFlowPrompt.includes(`"${exactVo}"`));
+  }
+
+  // 2. Non-UGC Music + SFX Only emits "Tanpa narasi" + music/SFX without inventing speech
+  for (const [mode, strategy] of [
+    ["product_led", "product_proof"],
+    ["motion_led", "benefit_comparison"],
+    ["story_led", "problem_solution"],
+  ]) {
+    const cfg = { ...configs[mode], audioMode: "music_sfx_only", musicVibe: "Crisp modern instrumental pulse" };
+    const raw = buildValidNonUgcAiResponse(mode, strategy, false);
+    const pack = parseAndNormalizeNonUgcPack(raw, mode, cfg);
+
+    assert.equal(pack.script.scene1.spokenScript, "");
+    const scriptCopy = buildNonUgcSceneScriptText(pack.script.scene1, pack, cfg);
+    const videoPromptCopy = buildNonUgcSceneVideoPrompt(pack.script.scene1, pack, cfg);
+    const fullPackCopy = buildNonUgcFullPackText(pack, cfg);
+
+    assert.match(scriptCopy, /Tanpa narasi/);
+    assert.match(scriptCopy, /Musik & SFX \(Tanpa Voiceover\)/);
+    assert.match(scriptCopy, /Arahan Musik:/);
+    assert.match(scriptCopy, /Arahan SFX:/);
+    assert.match(fullPackCopy, /Tanpa narasi/);
+    assert.doesNotMatch(videoPromptCopy, /Spoken script/i);
+    assert.match(videoPromptCopy, /no narrator, no spoken dialogue, no lip-sync/i);
+  }
+
+  // 3. Partial AI prompt containing only Camera direction (missing Spoken script & SFX) does NOT duplicate headers when normalized
+  const partialFlow = formatNonUgcGoogleFlowPrompt({
+    mode: "product_led",
+    audioMode: "voiceover_id",
+    musicVibe: "Minimal warm beat",
+    scene: {
+      cameraDirection: "Slow vertical push-in",
+      spokenScript: "Rapikan kas harian toko Anda dalam sepuluh menit tanpa ribet.",
+      googleFlowPrompt:
+        "A 9:16 vertical close-up shot of a neat tablet ledger. Camera direction: Old partial cue. Audio: Old audio cue, 8 seconds.",
+    },
+  });
+  assert.equal((partialFlow.match(/Camera direction:/gi) || []).length, 1);
+  assert.equal((partialFlow.match(/Audio:/gi) || []).length, 1);
+  assert.ok(partialFlow.includes('Spoken script (Indonesian): "Rapikan kas harian toko Anda dalam sepuluh menit tanpa ribet."'));
+  assert.match(partialFlow, /Music direction: Minimal warm beat/);
+  assert.match(partialFlow, /SFX direction:/);
+  assert.match(partialFlow, /Duration: 8 seconds\.$/);
+
+  // 4. Human Led preserves existing UGC audioScript + speaking in Indonesian prompt
+  const ugcProject = createBaseUmkmProject({
+    adsInputState: {
+      selectedVideoPackMode: "human_led",
+      ugcOutput: {
+        formatMode: "3_scene",
+        digitalProductTitle: "Sistem Kas UMKM",
+        characterProfile: { id: "c1", name: "Rian", gender: "male", ageRange: "26-35", speakingStyle: "Santai, jujur, ekspresif" },
+        googleFlowPrompts: {
+          scene1Prompt: 'A 9:16 vertical close-up shot of Rian in front of a laptop. The creator delivers a realistic monologue directly to the camera with natural mouth movements speaking in Indonesian synchronizing to: "Capek rekap kas manual tiap malam?". Natural indoor lighting, UGC style, 8 seconds.',
+          scene2Prompt: 'A 9:16 vertical medium shot of Rian holding a smartphone demonstrating the solution. The creator delivers a realistic monologue directly to the camera with natural mouth movements speaking in Indonesian synchronizing to: "Pakai template otomatis ini, beres sepuluh menit.". Natural indoor lighting, UGC style, 8 seconds.',
+          scene3Prompt: 'A 9:16 vertical slight push-in CTA shot of Rian smiling confidently. The creator delivers a realistic monologue directly to the camera with natural mouth movements speaking in Indonesian synchronizing to: "Klik tombol di bawah buat coba sekarang.". Natural indoor lighting, UGC style, 8 seconds.',
+        },
+        script: {
+          scene1: { title: "Scene 1: Hook (8 Detik)", visualDescription: "V1", audioScript: "Capek rekap kas manual tiap malam?", onScreenText: "Kas Berantakan?" },
+          scene2: { title: "Scene 2: Solution (8 Detik)", visualDescription: "V2", audioScript: "Pakai template otomatis ini, beres sepuluh menit.", onScreenText: "10 Menit Beres" },
+          scene3: { title: "Scene 3: CTA (8 Detik)", visualDescription: "V3", audioScript: "Klik tombol di bawah buat coba sekarang.", onScreenText: "Coba Sekarang" },
+        },
+      },
+    },
+  });
+  const ugcPack = buildMetaAdsCampaignPack(ugcProject);
+  assert.equal(ugcPack.video_ads[0].scenes[0].spokenScript, "Capek rekap kas manual tiap malam?");
+  assert.match(ugcPack.video_ads[0].scenes[0].googleFlowPrompt, /speaking in Indonesian synchronizing to: "Capek rekap kas manual tiap malam\?"/);
+});
+
+
 
 

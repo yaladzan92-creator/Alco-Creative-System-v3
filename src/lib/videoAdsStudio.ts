@@ -1446,9 +1446,20 @@ export function formatNonUgcGoogleFlowPrompt(params: FormatNonUgcGoogleFlowParam
         : "A 9:16 vertical cinematic situational storytelling shot with warm natural indoor lighting and authentic workspace movement";
     visualBase = modeVisualFallback;
   } else {
-    // Remove only a plain trailing ", 8 seconds." so internal timing cues like "Transition after 4 seconds." stay intact
-    visualBase = visualBase.replace(/,\s*8\s*(?:seconds?|secs?|s)\.?$/i, ".").trim();
-    if (!/[.!?]$/.test(visualBase)) {
+    // Remove only a plain trailing ", 8 seconds." so internal timing cues like "Transition after 4 seconds." stay intact,
+    // and strip any partial trailing metadata block so Camera/Audio/Music/SFX directions are never duplicated.
+    visualBase = visualBase
+      .replace(/\s*(?:Camera direction:|Audio:|Spoken script(?:\s*\(Indonesian\))?:|Music direction:|SFX direction:)[\s\S]*$/i, "")
+      .replace(/,\s*8\s*(?:seconds?|secs?|s)\.?$/i, ".")
+      .trim();
+    if (!visualBase) {
+      visualBase =
+        mode === "product_led"
+          ? "A 9:16 vertical close-up product showcase displaying clean digital product pages on a tidy desk, soft studio lighting."
+          : mode === "motion_led"
+          ? "A 9:16 vertical kinetic editorial motion graphic animation with clean high-contrast visual cards and safe negative space."
+          : "A 9:16 vertical cinematic situational storytelling shot with warm natural indoor lighting and authentic workspace movement.";
+    } else if (!/[.!?]$/.test(visualBase)) {
       visualBase = `${visualBase}.`;
     }
   }
@@ -1797,18 +1808,36 @@ export function parseAndNormalizeNonUgcPack(
   };
 }
 
-export function buildNonUgcSceneScriptText(scene: NonUgcSceneOutput): string {
+export function buildNonUgcSceneScriptText(
+  scene: NonUgcSceneOutput,
+  pack?: Pick<NonUgcProductionPack, "mode" | "audioMode" | "musicVibe">,
+  fallbackConfig?: Pick<NonUgcModeConfig, "audioMode" | "musicVibe">
+): string {
+  const cleanSpoken = toScalarString(scene.spokenScript, "").replace(/^"+|"+$/g, "").trim();
+  const effectiveAudioMode: NonUgcAudioMode =
+    pack?.audioMode || fallbackConfig?.audioMode || (cleanSpoken ? "voiceover_id" : "music_sfx_only");
+  const hasVoiceover = effectiveAudioMode === "voiceover_id" && Boolean(cleanSpoken);
+  const cues = resolveNonUgcSceneAudioCues({
+    mode: pack?.mode || "product_led",
+    audioMode: effectiveAudioMode,
+    audioDirection: scene.audioDirection,
+    musicDirection: scene.musicDirection,
+    sfxDirection: scene.sfxDirection,
+    musicVibe: pack?.musicVibe || fallbackConfig?.musicVibe,
+  });
+
   return [
     scene.title,
     `Durasi: ${scene.durationSeconds} detik (${scene.objective})`,
     `Visual: ${scene.visualDescription}`,
     `Kamera: ${scene.cameraDirection}`,
-    scene.spokenScript ? `Voiceover: "${scene.spokenScript}"` : "Audio: Musik & SFX (Tanpa Voiceover)",
+    hasVoiceover ? `Voiceover: "${cleanSpoken}"` : "Audio: Musik & SFX (Tanpa Voiceover)",
+    hasVoiceover ? "" : "Naskah Audio: Tanpa narasi",
     `Teks Overlay (Editing): "${scene.overlayText}"`,
     scene.subtitleText ? `Subtitle: "${scene.subtitleText}"` : "",
-    `Arahan Audio: ${scene.audioDirection}`,
-    scene.musicDirection ? `Arahan Musik: ${scene.musicDirection}` : "",
-    scene.sfxDirection ? `Arahan SFX: ${scene.sfxDirection}` : "",
+    `Arahan Audio: ${cues.audioDirectionSummary}`,
+    `Arahan Musik: ${cues.musicDirection}`,
+    `Arahan SFX: ${cues.sfxDirection}`,
     `Catatan Editing: ${scene.editingNotes}`,
   ]
     .filter(Boolean)
@@ -1855,7 +1884,7 @@ export function buildNonUgcFullPackText(
     "",
     ...scenes.flatMap((scene) => [
       `--- ${scene.title} ---`,
-      buildNonUgcSceneScriptText(scene),
+      buildNonUgcSceneScriptText(scene, pack, fallbackConfig),
       `Prompt Image: ${scene.imagePrompt}`,
       `Prompt Video Google Flow: ${buildNonUgcSceneVideoPrompt(scene, pack, fallbackConfig)}`,
       "",
@@ -2151,7 +2180,7 @@ export function resolveCampaignPackVideoAds(project: any): CampaignVideoPackReso
           nonUgcPack.summary.hookIdea,
         visual_pacing: `3 Scene x 8 Detik (24s Total, 9:16) — ${CREATIVE_STRATEGIES[nonUgcPack.creativeStrategy]?.label || ""}`.trim(),
         persona: personaLabel,
-        full_script: buildNonUgcFullPackText(nonUgcPack),
+        full_script: buildNonUgcFullPackText(nonUgcPack, modeCfg),
         scenes: scenesList,
       },
     ],

@@ -38,6 +38,7 @@ import {
   buildNonUgcSceneVideoPrompt,
   CREATIVE_STRATEGIES,
   CREATIVE_STRATEGY_ORDER,
+  resolveNonUgcSceneAudioCues,
   VIDEO_PRODUCTION_MODES,
   type CreativeStrategyId,
   type NonUgcAudioMode,
@@ -728,6 +729,24 @@ export default function NonUgcVideoStudio({
             {/* VIEW 1: SCENE WORKSPACE */}
             {workspaceView === "workspace" && activeScene && (() => {
               const sceneVideoPrompt = buildNonUgcSceneVideoPrompt(activeScene, output, config);
+              const exactSpokenScript = (activeScene.spokenScript || "").replace(/^"+|"+$/g, "").trim();
+              const effectiveAudioMode = output.audioMode || config.audioMode || (exactSpokenScript ? "voiceover_id" : "music_sfx_only");
+              const hasSpokenAudio = effectiveAudioMode === "voiceover_id" && Boolean(exactSpokenScript);
+              const sceneAudioCues = resolveNonUgcSceneAudioCues({
+                mode: output.mode,
+                audioMode: effectiveAudioMode,
+                audioDirection: activeScene.audioDirection,
+                musicDirection: activeScene.musicDirection,
+                sfxDirection: activeScene.sfxDirection,
+                musicVibe: output.musicVibe || config.musicVibe,
+              });
+              const audioModeBadge = !hasSpokenAudio
+                ? "Musik + SFX Only"
+                : output.mode === "product_led"
+                ? "Narasi Produk (ID)"
+                : output.mode === "story_led"
+                ? "Narasi Cerita (ID)"
+                : "Voiceover (ID)";
               return (
                 <div className="space-y-5" data-testid="non-ugc-scene-workspace">
                   {/* Scene Navigation Bar */}
@@ -803,7 +822,7 @@ export default function NonUgcVideoStudio({
                           variant="outline"
                           onClick={() =>
                             handleCopyTextOnly(
-                              buildNonUgcSceneScriptText(activeScene),
+                              buildNonUgcSceneScriptText(activeScene, output, config),
                               `${activeScene.title} script disalin!`
                             )
                           }
@@ -872,19 +891,78 @@ export default function NonUgcVideoStudio({
                           </p>
                         </div>
 
-                        <div className="rounded-xl border border-border bg-card p-3.5 space-y-1.5">
-                          <span className="text-[11px] font-medium text-muted-foreground block">
-                            {activeScene.spokenScript ? "Voiceover Script (Bahasa Indonesia)" : "Audio Direction (Tanpa Voiceover)"}
-                          </span>
-                          {activeScene.spokenScript ? (
-                            <p className="text-foreground font-medium leading-relaxed">
-                              "{activeScene.spokenScript}"
+                        <div className="rounded-xl border border-border bg-card p-3.5 space-y-2.5" data-testid="non-ugc-audio-narasi">
+                          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <Volume2 className="w-3.5 h-3.5 text-primary shrink-0" />
+                              <span className="text-xs font-semibold text-foreground">Audio & Narasi</span>
+                              <span className="text-[11px] text-muted-foreground">· {audioModeBadge}</span>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!hasSpokenAudio}
+                              onClick={() =>
+                                handleCopyTextOnly(
+                                  exactSpokenScript,
+                                  `Naskah audio ${activeScene.title} disalin!`
+                                )
+                              }
+                              title={hasSpokenAudio ? "Salin kalimat naskah audio persis" : "Mode Musik + SFX Only: Tanpa narasi"}
+                              className="h-7 px-2.5 text-[11px] font-medium rounded-lg cursor-pointer whitespace-nowrap"
+                            >
+                              <Copy className="w-3 h-3 mr-1" /> Copy Naskah Audio
+                            </Button>
+                          </div>
+
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-medium text-muted-foreground block">
+                              Naskah Audio / Voiceover
+                            </span>
+                            {hasSpokenAudio ? (
+                              <p className="text-foreground font-medium leading-relaxed bg-secondary/30 p-2.5 rounded-lg border border-border/50">
+                                "{exactSpokenScript}"
+                              </p>
+                            ) : (
+                              <p className="text-muted-foreground font-medium bg-secondary/20 p-2 rounded-lg border border-border/40">
+                                Tanpa narasi
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-medium text-muted-foreground block">
+                              Arahan Penyampaian Suara
+                            </span>
+                            <p className="text-foreground leading-relaxed">
+                              {hasSpokenAudio
+                                ? sceneAudioCues.audioDirectionSummary
+                                : "Tanpa narasi atau dialog lisan — fokus pada musik latar dan SFX."}
                             </p>
-                          ) : (
-                            <p className="text-muted-foreground leading-relaxed">{activeScene.audioDirection}</p>
-                          )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-border/50">
+                            <div className="space-y-0.5">
+                              <span className="text-[11px] font-medium text-muted-foreground block">
+                                Background Music
+                              </span>
+                              <p className="text-[11px] text-foreground leading-relaxed">
+                                {sceneAudioCues.musicDirection}
+                              </p>
+                            </div>
+                            <div className="space-y-0.5">
+                              <span className="text-[11px] font-medium text-muted-foreground block">
+                                Sound Effects (SFX)
+                              </span>
+                              <p className="text-[11px] text-foreground leading-relaxed">
+                                {sceneAudioCues.sfxDirection}
+                              </p>
+                            </div>
+                          </div>
+
                           {activeScene.subtitleText && (
-                            <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/50">
+                            <p className="text-[11px] text-muted-foreground pt-1.5 border-t border-border/50">
                               Subtitle: "{activeScene.subtitleText}"
                             </p>
                           )}
@@ -994,6 +1072,17 @@ export default function NonUgcVideoStudio({
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-4" data-testid="non-ugc-all-scenes-overview">
                 {([output.script.scene1, output.script.scene2, output.script.scene3] as const).map((scene, idx) => {
                   const sceneVideoPrompt = buildNonUgcSceneVideoPrompt(scene, output, config);
+                  const cleanSpoken = (scene.spokenScript || "").replace(/^"+|"+$/g, "").trim();
+                  const effectiveAudioMode = output.audioMode || config.audioMode || (cleanSpoken ? "voiceover_id" : "music_sfx_only");
+                  const hasSpokenAudio = effectiveAudioMode === "voiceover_id" && Boolean(cleanSpoken);
+                  const sceneCues = resolveNonUgcSceneAudioCues({
+                    mode: output.mode,
+                    audioMode: effectiveAudioMode,
+                    audioDirection: scene.audioDirection,
+                    musicDirection: scene.musicDirection,
+                    sfxDirection: scene.sfxDirection,
+                    musicVibe: output.musicVibe || config.musicVibe,
+                  });
                   return (
                     <div
                       key={scene.sceneKey}
@@ -1021,31 +1110,53 @@ export default function NonUgcVideoStudio({
                           </Button>
                         </div>
 
-                        <div className="p-3 rounded-xl bg-card border border-border space-y-1.5 text-xs">
+                        <div className="p-3 rounded-xl bg-card border border-border space-y-2 text-xs">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-medium text-muted-foreground flex items-center gap-1">
-                              <FileText className="w-3.5 h-3.5" /> Naskah & Overlay
+                              <FileText className="w-3.5 h-3.5" /> Audio & Narasi + Overlay
                             </span>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() =>
-                                handleCopyTextOnly(buildNonUgcSceneScriptText(scene), `${scene.title} disalin!`)
-                              }
-                              className="h-7 px-2 text-[11px] font-medium rounded-lg cursor-pointer"
-                            >
-                              Copy Script
-                            </Button>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={!hasSpokenAudio}
+                                onClick={() =>
+                                  handleCopyTextOnly(cleanSpoken, `Naskah audio ${scene.title} disalin!`)
+                                }
+                                className="h-7 px-2 text-[11px] font-medium rounded-lg cursor-pointer"
+                              >
+                                Copy Naskah Audio
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  handleCopyTextOnly(buildNonUgcSceneScriptText(scene, output, config), `${scene.title} disalin!`)
+                                }
+                                className="h-7 px-2 text-[11px] font-medium rounded-lg cursor-pointer"
+                              >
+                                Copy Script
+                              </Button>
+                            </div>
                           </div>
                           <p className="text-foreground line-clamp-3">{scene.visualDescription}</p>
-                          {scene.spokenScript ? (
+                          {hasSpokenAudio ? (
                             <p className="text-foreground font-medium bg-secondary/30 p-2 rounded-lg">
-                              VO: "{scene.spokenScript}"
+                              Naskah Audio: "{cleanSpoken}"
                             </p>
                           ) : (
-                            <p className="text-muted-foreground italic">Audio: {scene.audioDirection}</p>
+                            <p className="text-muted-foreground font-medium bg-secondary/20 p-2 rounded-lg">
+                              Naskah Audio: Tanpa narasi
+                            </p>
                           )}
+                          <p className="text-[11px] text-muted-foreground">
+                            Arahan Suara: {hasSpokenAudio ? sceneCues.audioDirectionSummary : "Fokus instrumen & SFX"}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Musik: {sceneCues.musicDirection} · SFX: {sceneCues.sfxDirection}
+                          </p>
                           <p className="text-[11px] text-muted-foreground">
                             Overlay: <strong className="text-foreground">"{scene.overlayText}"</strong>
                           </p>
@@ -1069,7 +1180,7 @@ export default function NonUgcVideoStudio({
                               }
                               className="h-7 px-2.5 bg-primary hover:bg-primary/90 text-primary-foreground text-[11px] font-medium rounded-lg cursor-pointer"
                             >
-                              Copy Video
+                              Copy Video Prompt
                             </Button>
                           </div>
                           <div className="p-2.5 rounded-lg bg-secondary/40 dark:bg-slate-950 font-mono text-[10.5px] text-foreground leading-relaxed max-h-28 overflow-y-auto break-words">

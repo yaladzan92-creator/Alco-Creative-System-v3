@@ -20,6 +20,7 @@ import {
   User,
   UserPlus,
   Video,
+  Volume2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -602,6 +603,14 @@ export default function UGCCharacterFlow({
     const duration = scene.time || meta.duration;
     const sceneImagePrompt = getSceneImagePrompt(sceneKey, ugcOutput);
     const sceneVideoPrompt = getSceneVideoPrompt(sceneKey);
+    const cleanAudioScript = (scene?.audioScript || "").replace(/^"+|"+$/g, "").trim();
+    const voiceDelivery =
+      [
+        ugcOutput?.characterProfile?.speakingStyle,
+        scene?.emotion ? `Emosi: ${normalizeSingleLine(scene.emotion)}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ") || "Dialog langsung ke kamera dengan intonasi natural & meyakinkan";
 
     return (
       <div key={sceneKey} className="p-4 bg-background/60 border border-border rounded-2xl space-y-3.5 flex flex-col justify-between">
@@ -627,28 +636,44 @@ export default function UGCCharacterFlow({
             </Button>
           </div>
 
-          {/* 1. Script & Overlay */}
+          {/* 1. Audio & Narasi + Overlay */}
           <div className="p-3 rounded-xl bg-card border border-border space-y-2 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-muted-foreground flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5" /> Naskah & Overlay
+                <FileText className="w-3.5 h-3.5" /> Audio & Narasi + Overlay
               </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => handleCopy(scriptText, `${title} script disalin!`)}
-                className="h-7 px-2 text-[11px] font-medium rounded-lg cursor-pointer"
-              >
-                Copy Script
-              </Button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={!cleanAudioScript}
+                  onClick={() => handleCopy(cleanAudioScript, `Naskah audio ${title} disalin!`)}
+                  className="h-7 px-2 text-[11px] font-medium rounded-lg cursor-pointer"
+                >
+                  Copy Naskah Audio
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleCopy(scriptText, `${title} script disalin!`)}
+                  className="h-7 px-2 text-[11px] font-medium rounded-lg cursor-pointer"
+                >
+                  Copy Script
+                </Button>
+              </div>
             </div>
             <p className="text-foreground line-clamp-3">{normalizeSingleLine(scene?.visualDescription)}</p>
-            {scene?.audioScript && (
-              <p className="text-foreground font-medium bg-secondary/30 p-2 rounded-lg">
-                VO: "{scene.audioScript}"
-              </p>
-            )}
+            <p className="text-foreground font-medium bg-secondary/30 p-2 rounded-lg">
+              Naskah Audio: "{cleanAudioScript || "Dialog belum tersedia"}"
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              Arahan Suara: {voiceDelivery}
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              Musik: Natural ambient (opsional editing) · SFX: Suara natural adegan talent
+            </p>
             {scene?.onScreenText && (
               <p className="text-[11px] text-muted-foreground">
                 Overlay: <strong className="text-foreground">"{scene.onScreenText}"</strong>
@@ -673,7 +698,7 @@ export default function UGCCharacterFlow({
                 }
                 className="h-7 px-2.5 bg-primary hover:bg-primary/90 text-primary-foreground text-[11px] font-medium rounded-lg cursor-pointer"
               >
-                Copy Video
+                Copy Video Prompt
               </Button>
             </div>
             <div className="p-2.5 rounded-lg bg-secondary/40 dark:bg-slate-950 font-mono text-[10.5px] text-foreground leading-relaxed max-h-28 overflow-y-auto break-words">
@@ -1542,19 +1567,80 @@ export default function UGCCharacterFlow({
                         )}
                       </div>
 
-                      <div className="rounded-xl border border-border bg-card p-3.5 space-y-1.5">
-                        <span className="text-[11px] font-medium text-muted-foreground block">
-                          Voiceover / Dialog Karakter (Bahasa Indonesia)
-                        </span>
-                        <p className="text-foreground font-medium leading-relaxed">
-                          "{normalizeSingleLine(activeSceneData.audioScript, "Dialog belum tersedia")}"
-                        </p>
-                        {activeSceneData.subtitleText && (
-                          <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/50">
-                            Subtitle: "{activeSceneData.subtitleText}"
-                          </p>
-                        )}
-                      </div>
+                      {(() => {
+                        const exactAudioScript = (activeSceneData.audioScript || "").replace(/^"+|"+$/g, "").trim();
+                        const voiceDelivery =
+                          [
+                            ugcOutput?.characterProfile?.speakingStyle,
+                            activeSceneData.emotion ? `Emosi: ${normalizeSingleLine(activeSceneData.emotion)}` : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "Dialog langsung ke kamera dengan intonasi natural & meyakinkan";
+                        return (
+                          <div className="rounded-xl border border-border bg-card p-3.5 space-y-2.5" data-testid="ugc-audio-narasi">
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <Volume2 className="w-3.5 h-3.5 text-primary shrink-0" />
+                                <span className="text-xs font-semibold text-foreground">Audio & Narasi</span>
+                                <span className="text-[11px] text-muted-foreground">· Dialog Talent (Lip-Sync ID)</span>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={!exactAudioScript}
+                                onClick={() =>
+                                  handleCopy(exactAudioScript, `Naskah audio ${activeSceneTitle} disalin!`)
+                                }
+                                className="h-7 px-2.5 text-[11px] font-medium rounded-lg cursor-pointer whitespace-nowrap"
+                              >
+                                <Copy className="w-3 h-3 mr-1" /> Copy Naskah Audio
+                              </Button>
+                            </div>
+
+                            <div className="space-y-1">
+                              <span className="text-[11px] font-medium text-muted-foreground block">
+                                Naskah Audio / Dialog Talent
+                              </span>
+                              <p className="text-foreground font-medium leading-relaxed bg-secondary/30 p-2.5 rounded-lg border border-border/50">
+                                "{exactAudioScript || "Dialog belum tersedia"}"
+                              </p>
+                            </div>
+
+                            <div className="space-y-1">
+                              <span className="text-[11px] font-medium text-muted-foreground block">
+                                Arahan Penyampaian Suara
+                              </span>
+                              <p className="text-foreground leading-relaxed">{voiceDelivery}</p>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-border/50">
+                              <div className="space-y-0.5">
+                                <span className="text-[11px] font-medium text-muted-foreground block">
+                                  Background Music
+                                </span>
+                                <p className="text-[11px] text-foreground leading-relaxed">
+                                  Tanpa musik wajib (suara langsung talent ke kamera; musik latar pelan opsional saat editing)
+                                </p>
+                              </div>
+                              <div className="space-y-0.5">
+                                <span className="text-[11px] font-medium text-muted-foreground block">
+                                  Sound Effects (SFX)
+                                </span>
+                                <p className="text-[11px] text-foreground leading-relaxed">
+                                  Natural ambient ruangan & gerakan talent (lip-sync langsung)
+                                </p>
+                              </div>
+                            </div>
+
+                            {activeSceneData.subtitleText && (
+                              <p className="text-[11px] text-muted-foreground pt-1.5 border-t border-border/50">
+                                Subtitle: "{activeSceneData.subtitleText}"
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3.5 flex items-start justify-between gap-2">
                         <div className="space-y-1 min-w-0">
