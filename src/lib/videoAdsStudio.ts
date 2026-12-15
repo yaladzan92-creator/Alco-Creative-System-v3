@@ -1,4 +1,5 @@
 import { contextFingerprint, offerCampaignContext, readApprovedBrand, readOffer, toScalarString } from "./workflowData.ts";
+import { assertVideoMarketingQuality, buildVideoMarketingBrief, formatVideoMarketingBrief, type VideoMarketingBrief } from './videoMarketingBrief.ts';
 import { productionAdsOfferContext } from "./productionReport.ts";
 
 export type VideoProductionMode = "human_led" | "product_led" | "motion_led" | "story_led";
@@ -285,6 +286,7 @@ export interface VideoAssetAvailability {
 }
 
 export interface VideoStrategySnapshot {
+  marketingBrief?: VideoMarketingBrief;
   projectId: string;
   niche: string;
   productName: string;
@@ -408,13 +410,14 @@ function detectVerifiedCustomerProof(validationStep: any): {
   const out = validationStep.output && typeof validationStep.output === "object"
     ? validationStep.output
     : {};
+  if (validationStep.verifiedSocialProof === false || sel.verifiedSocialProof === false || out.verifiedSocialProof === false) {
+    return { hasVerifiedSocialProof: false, verifiedItems: [] };
+  }
 
   // Explicit verified customer proof containers
   const explicitVerified = [
     ...normalizeStringList(sel.verified_testimonials),
     ...normalizeStringList(out.verified_testimonials),
-    ...normalizeStringList(sel.customer_testimonials),
-    ...normalizeStringList(out.customer_testimonials),
     ...normalizeStringList(sel.verified_proof),
     ...normalizeStringList(out.verified_proof),
   ].filter((item) => !UNVERIFIED_PROOF_NEGATIVE_RE.test(item));
@@ -435,7 +438,7 @@ function detectVerifiedCustomerProof(validationStep: any): {
 
   const verifiedFromProofPoints = proofPoints.filter((item) => {
     if (UNVERIFIED_PROOF_NEGATIVE_RE.test(item)) return false;
-    return explicitFlag || VERIFIED_CUSTOMER_PROOF_RE.test(item);
+    return explicitFlag && VERIFIED_CUSTOMER_PROOF_RE.test(item);
   });
 
   if (verifiedFromProofPoints.length > 0) {
@@ -497,7 +500,7 @@ export function inspectVideoAssetAvailability(
   const scopedAssetsCount =
     activeMode && isNonUgcProductionMode(activeMode)
       ? uploadedAssetsByMode[activeMode]
-      : allUniqueCount;
+      : activeMode === 'human_led' ? 0 : allUniqueCount;
 
   const otherModesUploadedAssetCount =
     activeMode && isNonUgcProductionMode(activeMode)
@@ -570,8 +573,6 @@ export function extractVideoStrategySnapshot(
   const offerTitle =
     approvedOffer?.mainOffer ||
     approvedOffer?.title ||
-    offerCtx?.offer?.mainOffer ||
-    offerCtx?.offer?.title ||
     initial?.productName ||
     project?.name ||
     "Produk Digital";
@@ -586,10 +587,10 @@ export function extractVideoStrategySnapshot(
       : "none";
 
   const copyCta =
-    project?.copyDirection?.selectedOption?.ctas?.[0] ||
-    project?.copyDirection?.output?.ctas?.[0] ||
-    (adsInputState?.ctas?.[0]) ||
-    (offerStatus === "approved" ? `Dapatkan ${offerTitle} Sekarang` : "Pelajari Solusi Ini Sekarang");
+    offerStatus === "approved"
+      ? offerCtx?.offer?.cta || project?.copyDirection?.selectedOption?.ctas?.[0] ||
+        project?.copyDirection?.output?.ctas?.[0] || adsInputState?.ctas?.[0] || `Dapatkan ${offerTitle} Sekarang`
+      : "Pelajari Solusi Ini Sekarang";
 
   const assetAvailability = inspectVideoAssetAvailability(project, adsInputState, activeMode);
 
@@ -604,7 +605,7 @@ export function extractVideoStrategySnapshot(
     "Belum ditentukan";
 
   const deliverables: string[] = [];
-  if (approvedOffer?.mainOffers?.length) {
+  if (offerStatus === 'approved' && approvedOffer?.mainOffers?.length) {
     for (const mo of approvedOffer.mainOffers) {
       const n = toScalarString(mo?.name, "").trim();
       const d = toScalarString(mo?.description, "").trim();
@@ -616,11 +617,9 @@ export function extractVideoStrategySnapshot(
     if (!deliverables.includes(line)) deliverables.push(line);
   }
 
-  const explicitMechanism = toScalarString(
-    initial?.productMechanism || initial?.mechanism || approvedOffer?.selection?.mechanism || project?.copyDirection?.selectedOption?.mechanism,
-    ""
-  ).trim();
-  const mechanismSummary = explicitMechanism || (deliverables.length > 0 ? deliverables[0] : "");
+  const mechanismSource = typeof initial.productMechanism === 'string' && initial.productMechanism.trim()
+    ? 'initialProductData.productMechanism' : 'initialProductData.mechanism';
+  const mechanismSummary = toScalarString(initial[mechanismSource.split('.')[1]], '').trim();
   const hasConcreteMechanism = Boolean(mechanismSummary && mechanismSummary.length >= 10);
 
   const isOfferApproved = offerStatus === "approved";
@@ -632,9 +631,6 @@ export function extractVideoStrategySnapshot(
           ...(typeof approvedOffer?.finalPrice === "number" && approvedOffer.finalPrice > 0 ? [approvedOffer.finalPrice] : []),
           ...(Array.isArray(approvedOffer?.mainOffers)
             ? approvedOffer.mainOffers.map((m: any) => Number(m?.price)).filter((n: number) => Number.isFinite(n) && n > 0)
-            : []),
-          ...(Array.isArray(approvedOffer?.sellingBonuses)
-            ? approvedOffer.sellingBonuses.map((b: any) => Number(b?.value)).filter((n: number) => Number.isFinite(n) && n > 0)
             : []),
         ])
       )
@@ -652,7 +648,7 @@ export function extractVideoStrategySnapshot(
     ...normalizeStringList(approvedOffer?.selection?.benefits),
   ];
 
-  return {
+  const snapshot: VideoStrategySnapshot = {
     projectId: String(project?.id || project?.uid || ""),
     niche:
       readStepLabel(project?.nicheData) ||
@@ -716,6 +712,12 @@ export function extractVideoStrategySnapshot(
       marketValidationSummary: validationText || "Belum ada ringkasan validasi",
     },
   };
+  snapshot.marketingBrief = buildVideoMarketingBrief(project, snapshot, activeMode, mechanismSource,
+    proofDetection.verifiedItems.map(value => ({ value, provenance: 'VERIFIED',
+      source: ['selectedOption', 'output'].flatMap(key => ['verified_testimonials', 'verified_proof', 'proof_points']
+        .filter(field => normalizeStringList(validationStep?.[key]?.[field]).includes(value))
+        .map(field => `validationData.${key}.${field}`)).join(' | ') })), adsInputState ?? project?.adsInputState);
+  return snapshot;
 }
 
 export function buildVideoStrategyFingerprint(project: any): string {
@@ -734,6 +736,7 @@ export function buildVideoStrategyFingerprint(project: any): string {
     approvedBrand,
     initialProductData: project?.initialProductData ?? null,
     productStatus: project?.productStatus ?? null,
+    sharedBusinessContext: project?.sharedBusinessContext ?? null,
   });
 }
 
@@ -921,7 +924,8 @@ Return ONLY valid JSON matching this EXACT schema:
 
   const prompt = `Analisis konteks bisnis aktual berikut (termasuk brand identity, bukti validasi, kesiapan offer, dan ketersediaan aset) dan berikan rekomendasi video ads terbaik dalam format JSON valid:
 
-${JSON.stringify(snapshot, null, 2)}`.trim();
+${JSON.stringify(snapshot, null, 2)}
+${snapshot.marketingBrief ? formatVideoMarketingBrief(snapshot.marketingBrief) : ''}`.trim();
 
   return { prompt, systemInstruction };
 }
@@ -1414,7 +1418,7 @@ function buildNonUgcGroundingAndQualityDirectives(params: {
 
   const mechanismNote = snapshot.productFacts.hasConcreteMechanism
     ? `Mekanisme produk aktual: ${snapshot.productFacts.mechanismSummary}.`
-    : "Data mekanisme detail belum terisi rinci — jelaskan cara kerja sebatas fakta format/positioning yang tersedia, JANGAN mengarang nama bab, modul, atau layar fitur fiktif.";
+    : "Data mekanisme detail belum terisi rinci - tampilkan format atau isi yang tercatat saja. Jangan mendemonstrasikan cara kerja yang belum tercatat. JANGAN mengarang nama bab, modul, atau layar fitur fiktif.";
 
   const sharedSystemRules = `1. GROUNDING DATA & PEMISAHAN FAKTA vs KLAIM (WAJIB DIPATUHI):
 - Pisahkan secara ketat: (A) Product Facts (format, isi/deliverables nyata, mekanisme penggunaan, pembeda faktual), (B) Offer Facts (status & harga/bonus resmi jika approved), (C) Marketing Claims (aspirasi/manfaat — BUKAN jaminan hasil pasti!), dan (D) Verified Evidence (bukti pelanggan terverifikasi).
@@ -1427,7 +1431,7 @@ function buildNonUgcGroundingAndQualityDirectives(params: {
 - Rancang alur internal yang utuh: Audience Problem -> Product Mechanism -> Reason to Believe -> Relevant Benefit -> Primary CTA.
 - Funnel Calibration from Existing Fields (DO NOT add new funnel fields): Analyze 'communicationGoal' ("${config.communicationGoal}") and 'offerStatus' ("${snapshot.offerFacts.status}") to calibrate whether communication leans toward Awareness (problem/insight framing), Consideration (mechanism, proof & differentiation), or Conversion (direct clear CTA grounded in confirmed offer).
 - Hook Quality (0-3 detik pertama Scene 1): Lead immediately with relevant visual friction, contrast, product demonstration, or sharp curiosity tied directly to the product category and pain point. Synchronize visual action with 'spokenScript' / 'overlayText'. Zero generic greetings, small talk, or hype clickbait.
-- Solution & Product Mechanism (Scene 2): Never merely mention the product name. Concretely communicate HOW the product helps (active demonstration / mechanism flow, bukan sekadar cover statis), WHAT real deliverables/values the audience gets, WHY it is relevant, and WHAT differentiates it from alternatives—using actual product facts only.
+- Solution & Product Mechanism (Scene 2): NEVER merely mention the product name. Communicate WHAT real deliverables/values the audience gets and WHY they matter. Show HOW only when the mechanism is documented; otherwise explain the actual format and use the approved deliverables that are available.
 - CTA Quality (Scene 3): One clear primary action matched to 'communicationGoal', 'offerStatus', and the value communicated in Scenes 1-2. Mention prices/bonuses/guarantees ONLY if explicitly confirmed in Offer Facts. Never promise guaranteed results.
 - Strategy-to-Scene Mapping (WAJIB pertahankan creativeStrategy = "${config.creativeStrategy}", JANGAN runtuhkan strategi lain menjadi problem_solution generik; scene1=Hook, scene2=Solution, scene3=CTA):
   ${strategySceneRule}${
@@ -1630,7 +1634,7 @@ Fix any weakness before returning ONLY valid JSON matching this EXACT schema:
 }`;
 
   const prompt = `
-${campaignContext}
+${snapshot.marketingBrief ? formatVideoMarketingBrief(snapshot.marketingBrief, config.creativeStrategy, config.communicationGoal) : campaignContext}
 
 ${groundedFactsPromptBlock}
 Catatan Scene 1 (Hook): ${config.scene1Note || "Sesuai hook strategis 0-3 detik pertama"}
@@ -2195,6 +2199,54 @@ function assertGroundedTextClaims(
   }
 }
 
+export function validateVideoMarketingOutput(params: {
+  snapshot: VideoStrategySnapshot;
+  script: Record<string, any>;
+  promptOverrides?: Record<string, string>;
+  extraText?: string[];
+  hasProductAsset?: boolean;
+}): void {
+  const { snapshot, script, promptOverrides, extraText = [], hasProductAsset = snapshot.assetAvailability.hasUploadedProductAssets } = params;
+  const texts = [...extraText, ...Object.values(promptOverrides || {}), ...Object.values(script || {}).flatMap(scene =>
+    Object.values(scene || {}).filter((value): value is string => typeof value === 'string'))];
+  assertGroundedTextClaims(texts, snapshot);
+  const offer = snapshot.offerFacts;
+  const canonical = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
+  for (const text of texts) {
+    if (/\b\d+\s*(?:hari|minggu)\s+(?:bebas begadang|pasti berhasil|pasti untung)\b/i.test(text)) {
+      throw new Error('Naskah menjanjikan hasil dalam tenggat tertentu. Jelaskan durasi program tanpa menjanjikan hasil.');
+    }
+    for (const match of text.matchAll(/\$\s*\d[\d.,]*/g)) {
+      if (!offer.isApproved || !offer.confirmedPrice.replace(/\s/g, '').includes(match[0].replace(/\s/g, ''))) {
+        throw new Error(`Harga ${match[0]} tidak tercantum pada offer resmi.`);
+      }
+    }
+    for (const match of text.matchAll(/\b(?:diskon|potongan|hemat)\s+(\d+)\s*%/gi)) {
+      const approved = [...offer.confirmedPrice.matchAll(/\b(?:diskon|potongan|hemat)\s+(\d+)\s*%/gi)];
+      if (!offer.isApproved || !approved.some(entry => entry[1] === match[1])) {
+        throw new Error(`Diskon ${match[1]}% tidak tercantum pada offer resmi.`);
+      }
+    }
+    for (const [pattern, allowed, label] of [
+      [/\b(?:bonus|gratis)\s+([\p{L}\p{N}][^.,;!?'"\n]{1,65})/giu, offer.confirmedBonuses, 'Bonus'],
+      [/\b(?:garansi|jaminan)\s+([\p{L}\p{N}][^.,;!?'"\n]{1,65})/giu, offer.confirmedGuarantees, 'Jaminan'],
+    ] as const) {
+      for (const match of text.matchAll(pattern)) {
+        if (!offer.isApproved || !allowed.some(value => canonical(match[1]).startsWith(canonical(value)))) {
+          throw new Error(`${label} tidak dapat ditelusuri ke offer yang disetujui: ${match[0]}.`);
+        }
+      }
+    }
+    const proofPattern = new RegExp(`${UNVERIFIED_SOCIAL_PROOF_CLAIM_RE.source}|\\b\\d+\\s+(?:pembeli|pelanggan|klien|testimoni|ulasan)\\b`, 'gi');
+    for (const proof of text.matchAll(proofPattern)) {
+      if (!snapshot.verifiedEvidence.verifiedItems.some(value => canonical(value).includes(canonical(proof[0])))) {
+        throw new Error(`Klaim bukti pelanggan tidak cocok dengan bukti terverifikasi: ${proof[0]}.`);
+      }
+    }
+  }
+  assertVideoMarketingQuality({ brief: snapshot.marketingBrief, script, promptOverrides, hasProductAsset });
+}
+
 function normalizeAndValidateNonUgcScene(
   rawScene: any,
   def: { key: NonUgcSceneKey; title: string; objective: "Hook" | "Solution" | "CTA" },
@@ -2416,7 +2468,7 @@ function normalizeAndValidateNonUgcScene(
 
   // 3c. Groundedness & overclaim validation per scene
   assertGroundedTextClaims(
-    [visualDescription, finalSpokenScript, overlayText, rawSubtitle, rawEditingNotes],
+    [visualDescription, finalSpokenScript, overlayText, rawSubtitle, rawEditingNotes, validatedImagePrompt, validatedFlowPrompt],
     snapshot
   );
 
@@ -2657,7 +2709,7 @@ ${sharedSystemRules}
     sceneKey === "scene1"
       ? "Hook 0-3 detik pertama: buka langsung dengan friksi nyata, kontras relevan, atau demo cepat tanpa basa-basi/clickbait."
       : sceneKey === "scene2"
-      ? "Solution & Product Mechanism: jelaskan secara konkret cara kerja & isi nyata produk sebagai solusi/turning point."
+      ? "Solution & Product Mechanism: gunakan isi nyata produk sebagai solusi/turning point. Jelaskan cara kerja hanya jika tercatat dalam brief."
       : "CTA: tutup dengan satu tindakan utama yang jelas dan selaras kesiapan offer tanpa menjanjikan hasil terjamin."
   }
 - Revision Handling: ${
@@ -2693,7 +2745,7 @@ Verify revised scene matches mode "${mode}", creativeStrategy "${effectiveStrate
 }`;
 
   const prompt = `
-${campaignContext}
+${snapshot.marketingBrief ? formatVideoMarketingBrief(snapshot.marketingBrief, effectiveConfig.creativeStrategy, effectiveConfig.communicationGoal) : campaignContext}
 
 ${groundedFactsPromptBlock}
 

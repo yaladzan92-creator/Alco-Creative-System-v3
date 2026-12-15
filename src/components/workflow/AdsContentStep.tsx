@@ -43,10 +43,11 @@ import {
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { generateAIContent, safeParseJSON } from "@/services/aiService";
+import { formatVideoMarketingBrief } from '@/lib/videoMarketingBrief';
 import { toast } from "sonner";
 import { cn, safeCopyToClipboard, handleAIError } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
-import UGCCharacterFlow from "./UGCCharacterFlow";
+import UGCCharacterFlow, { formatNarrativeGoogleFlowPrompt } from "./UGCCharacterFlow";
 import LandingBuilder from "./LandingBuilder";
 import CampaignPackReviewHub from "./CampaignPackReviewHub";
 import NonUgcVideoStudio from "./NonUgcVideoStudio";
@@ -63,6 +64,8 @@ import {
   createNonUgcMutationCoordinator,
   CREATIVE_STRATEGIES,
   extractVideoStrategySnapshot,
+  type VideoStrategySnapshot,
+  validateVideoMarketingOutput,
   isNonUgcProductionMode,
   isRecommendationStale,
   normalizeNonUgcConfigs,
@@ -1054,7 +1057,8 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
   const handleGenerateVideoDirections = async (customRevision?: string) => {
     setVideoDirectionsLoading(true);
     try {
-      const activeContext = getCampaignContext();
+      const snapshot = extractVideoStrategySnapshot(project, { ...project?.adsInputState, ugcProductCoverImage }, 'human_led');
+      const activeContext = formatVideoMarketingBrief(snapshot.marketingBrief!, videoTargetStyle);
       const currentInputs = `
         === VIDEO ADS SPECIFICATION ===
         Hook Type: ${videoHookType}
@@ -1209,6 +1213,16 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
       if (!parsed || !Array.isArray(parsed.directions)) {
         throw new Error("Respon AI tidak memiliki format draf video directions yang valid.");
       }
+      if (parsed.directions.length !== 1 || parsed.directions[0]?.id !== videoTargetStyle) {
+        throw new Error('Draf video tidak sesuai gaya yang dipilih.');
+      }
+      const direction = parsed.directions[0];
+      if (!Array.isArray(direction.script) || direction.script.length !== 4 || typeof direction.videoPrompt !== 'string') {
+        throw new Error('Draf video kehilangan naskah atau prompt produksi.');
+      }
+      validateVideoMarketingOutput({ snapshot, script: Object.fromEntries([0, 2, 3].map((index, beat) =>
+        [`scene${beat + 1}`, { audioScript: direction.script[index]?.audioText, visualDescription: direction.script[index]?.visual }])),
+      extraText: [direction.videoPrompt, ...direction.script.flatMap((scene: any) => [scene?.audioText || '', scene?.visual || ''])] });
 
       setGeneratedVideoDirections(parsed.directions);
       setSelectedVideoOption(parsed.directions[0]?.id || "A");
@@ -1560,7 +1574,8 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
   const handleGetAISceneNoteSuggestion = async (sceneKey: "scene1" | "scene2" | "scene3") => {
     setAiNoteLoading((prev) => ({ ...prev, [sceneKey]: true }));
     try {
-      const activeContext = getCampaignContext();
+      const snapshot = extractVideoStrategySnapshot(project, { ...project?.adsInputState, ugcProductCoverImage }, 'human_led');
+      const activeContext = formatVideoMarketingBrief(snapshot.marketingBrief!);
       let sceneGoal = "";
       if (sceneKey === "scene1") {
         sceneGoal = "Hook (Scene 1): Menghentikan scroll penonton, mengangkat pain point emosional utama, dan menyampaikan angle iklan yang kuat.";
@@ -1598,6 +1613,19 @@ Tulis dalam Bahasa Indonesia yang lugas dan to-the-point tanpa tanda kutip.
     }
   };
 
+  const validateUgcMarketingOutput = (output: any, snapshot: VideoStrategySnapshot) => {
+    const keys = (['scene1', 'scene2', 'scene3'] as const).filter(key => output.script?.[key]);
+    const script = Object.fromEntries(keys.map(key => [key, {
+      ...output.script[key], imagePrompt: output.sceneVisualPrompts?.[`${key}ReferenceImagePrompt`],
+    }]));
+    const promptOverrides = Object.fromEntries(keys.map(key => {
+      const rawPrompt = output.googleFlowPrompts?.[`${key}Prompt`] || output.script[key]?.googleFlowPrompt;
+      return [`${key}Prompt`, formatNarrativeGoogleFlowPrompt(key, output.script[key], output, rawPrompt)];
+    }));
+    validateVideoMarketingOutput({ snapshot, script, promptOverrides,
+      extraText: [...Object.values<string>(output.googleFlowPrompts || {}), output.characterReferenceImagePrompt || ''] });
+  };
+
   const handleRegenerateScene = async (sceneKey: "scene1" | "scene2" | "scene3") => {
     if (!ugcOutput || !ugcOutput.script) {
       toast.error("Belum ada output UGC yang dibuat.");
@@ -1605,7 +1633,9 @@ Tulis dalam Bahasa Indonesia yang lugas dan to-the-point tanpa tanda kutip.
     }
     setRegenerateSceneLoading((prev) => ({ ...prev, [sceneKey]: true }));
     try {
-      const activeContext = getCampaignContext();
+      const capturedProjectId = activeProjectIdRef.current;
+      const snapshot = extractVideoStrategySnapshot(project, { ...project?.adsInputState, ugcProductCoverImage }, 'human_led');
+      const activeContext = formatVideoMarketingBrief(snapshot.marketingBrief!);
       const currentProfile = ugcOutput.characterProfile || {};
       const existingScript = ugcOutput.script || {};
       const specificNote = sceneKey === "scene1" ? scene1Note : sceneKey === "scene2" ? scene2Note : scene3Note;
@@ -1688,6 +1718,7 @@ Mandatory Rules:
 `;
 
       const response = await generateAIContent(promptContext, systemInstruction);
+      if (activeProjectIdRef.current !== capturedProjectId) return;
       const parsed = safeParseJSON(response.text, null);
 
       if (parsed && (parsed.scene || parsed.script)) {
@@ -1697,7 +1728,7 @@ Mandatory Rules:
           sceneKey === "scene1"
             ? `A 9:16 vertical close-up shot of ${characterDescriptor} in front of a laptop. The creator delivers a realistic monologue directly to the camera with natural mouth movements speaking in Indonesian synchronizing to: "${speechSample}". Natural indoor lighting, UGC style, 8 seconds.`
             : sceneKey === "scene2"
-            ? `A 9:16 vertical medium shot of ${characterDescriptor} holding a smartphone demonstrating the solution. The creator delivers a realistic monologue directly to the camera with natural mouth movements speaking in Indonesian synchronizing to: "${speechSample}". Natural indoor lighting, UGC style, 8 seconds.`
+            ? `A 9:16 vertical medium shot of ${characterDescriptor} ${ugcProductCoverImage ? 'showing the supplied product cover on a smartphone' : 'talking directly to camera with no fabricated product screen'}. The creator delivers a realistic monologue directly to the camera with natural mouth movements speaking in Indonesian synchronizing to: "${speechSample}". Natural indoor lighting, UGC style, 8 seconds.`
             : `A 9:16 vertical slight push-in CTA shot of ${characterDescriptor} smiling confidently and gesturing downward. The creator delivers a realistic monologue directly to the camera with natural mouth movements speaking in Indonesian synchronizing to: "${speechSample}". Natural indoor lighting, UGC style, 8 seconds.`;
         const updatedPrompt = parsed.googleFlowPrompt || updatedScene.googleFlowPrompt || fallbackPrompt;
 
@@ -1721,6 +1752,7 @@ Mandatory Rules:
           googleFlowPrompts: updatedPrompts,
         };
 
+        validateUgcMarketingOutput(newUgcOutput, snapshot);
         setUgcOutput(newUgcOutput);
         saveStateToProject({ ugcOutput: newUgcOutput });
         toast.success(`${sceneMeta} berhasil di-regenerate!`);
@@ -1737,7 +1769,9 @@ Mandatory Rules:
   const handleGenerateUGCCharacterFlow = async (customRevision?: string) => {
     setUgcLoading(true);
     try {
-      const activeContext = getCampaignContext();
+      const capturedProjectId = activeProjectIdRef.current;
+      const snapshot = extractVideoStrategySnapshot(project, { ...project?.adsInputState, ugcProductCoverImage }, 'human_led');
+      const activeContext = formatVideoMarketingBrief(snapshot.marketingBrief!);
 
       // Determine explicit character identity strictly based on active user source (mutually exclusive)
       let resolvedGender = ugcGender;
@@ -1783,7 +1817,7 @@ ${characterModeContext}
 Fokus Topik / Pesan Kunci UGC: ${ugcTopicFocus || "Highlight utama manfaat produk dan pemicu masalah emosional audiens"}
 ${ugcDigitalProductTitle ? `[UTAMA] JUDUL EBOOK / PRODUK DIGITAL SPESIFIK: "${ugcDigitalProductTitle}"` : "[OPSIONAL] Produk Digital / Ebook: Sebutkan produk utama dari campaign context."}
 ${ugcCharacterSource === "upload" && ugcModelImage ? `[UTAMA] USER MENGUNGGAH FOTO MODEL REFERENSI KARAKTER. Seluruh deskripsi karakter (wajah, pakaian, gaya, dan prompt Google Flow) HARUS selaras dengan model referensi ini.` : ugcCharacterSource === "library" && selectedChar ? `[UTAMA] KARAKTER TERPILIH DARI LIBRARY: "${selectedChar.name}". Wajah: ${selectedChar.faceAndAppearance || selectedChar.appearance || ""}, Pakaian: ${selectedChar.clothing || ""}, Gaya Bicara: ${selectedChar.speakingStyle || ""}.` : "[OPSIONAL] Karakter AI: Buat profil visual karakter AI yang fotorealistik."}
-${ugcProductCoverImage ? `[UTAMA] USER MENGUNGGAH COVER PRODUK / EBOOK. Dalam Scene 2 & prompt Google Flow, karakter WAJIB memamerkan sampul produk ini pada layar smartphone/tablet atau mockup buku.` : "[OPSIONAL] Cover Image: Buat deskripsi visual penawaran produk."}
+${ugcProductCoverImage ? `[UTAMA] USER MENGUNGGAH COVER PRODUK / EBOOK. Dalam Scene 2 & prompt Google Flow, karakter WAJIB memamerkan sampul produk ini pada layar smartphone/tablet atau mockup buku. Lampirkan cover secara manual di Google Flow.` : "Cover belum tersedia. Gunakan visual situasi audiens atau ilustrasi yang jelas tanpa meniru layar atau isi produk asli."}
 
 === CATATAN PENGARAHAN PER SCENE (OPSIONAL) ===
 - Catatan Scene 1 (Hook): ${scene1Note || "Ikuti pola Hook standar yang menghentikan scroll dalam 8 detik pertama."}
@@ -1926,6 +1960,7 @@ Important rules:
 `;
 
       const response = await generateAIContent(promptContext, systemInstruction);
+      if (activeProjectIdRef.current !== capturedProjectId) return;
       const parsed = safeParseJSON(response.text, null);
 
       if (parsed && parsed.characterProfile && parsed.script) {
@@ -1956,6 +1991,8 @@ Important rules:
           modelImage: ugcCharacterSource === "upload" ? ugcModelImage : undefined
         };
 
+        if (!finalOutput.script.scene3) throw new Error('Paket UGC baru kehilangan scene CTA.');
+        validateUgcMarketingOutput(finalOutput, snapshot);
         setUgcOutput(finalOutput);
         setActiveSubTab("output");
         toast.success("Paket Produksi Video Ads dengan Karakter & Google Flow Prompts berhasil dibuat!");
@@ -2011,6 +2048,19 @@ Important rules:
     if (rendered) {
       if (!currentFingerprint) {
         toast.error("Belum ada hasil produksi yang dapat ditandai selesai dirender.");
+        return;
+      }
+      const marketingSnapshot = extractVideoStrategySnapshot(project, {
+        ...project?.adsInputState, ugcProductCoverImage, nonUgcConfigs,
+      }, mode);
+      try {
+        if (mode === 'human_led' && ugcOutput) validateUgcMarketingOutput(ugcOutput, marketingSnapshot);
+        if (mode !== 'human_led' && nonUgcOutputs[mode]) {
+          const pack = nonUgcOutputs[mode];
+          validateVideoMarketingOutput({ snapshot: marketingSnapshot, script: pack.script, extraText: [pack.summary?.ctaText || ''] });
+        }
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Paket video gagal pemeriksaan marketing.');
         return;
       }
       const nextStatuses = { ...videoProductionStatuses, [mode]: "video_rendered" as VideoProductionStatus };
@@ -2202,7 +2252,10 @@ Important rules:
             throw new Error("__STALE_REQUEST__");
           }
           const parsed = safeParseJSON(response.text, null);
-          return parseAndNormalizeNonUgcPack(parsed, mode, cfg, modeSnapshot);
+          const pack = parseAndNormalizeNonUgcPack(parsed, mode, cfg, modeSnapshot);
+          validateVideoMarketingOutput({ snapshot: modeSnapshot, script: pack.script,
+            extraText: [pack.summary.ctaText], hasProductAsset: modeSnapshot.assetAvailability.hasUploadedProductAssets });
+          return pack;
         },
         persist: async (pack) => {
           const latest = latestVideoStateRef.current;
@@ -2314,7 +2367,7 @@ Important rules:
           }
           const parsed = safeParseJSON(response.text, null);
           const currentLatestPack = latestVideoStateRef.current.nonUgcOutputs[mode] || prevPack;
-          return parseAndNormalizeNonUgcSingleScene({
+          const pack = parseAndNormalizeNonUgcSingleScene({
             raw: parsed,
             mode,
             sceneKey,
@@ -2322,6 +2375,8 @@ Important rules:
             previousPack: currentLatestPack,
             snapshot: modeSnapshot,
           });
+          validateVideoMarketingOutput({ snapshot: modeSnapshot, script: pack.script, extraText: [pack.summary.ctaText] });
+          return pack;
         },
         persist: async (updatedPack) => {
           const latest = latestVideoStateRef.current;

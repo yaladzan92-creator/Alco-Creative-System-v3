@@ -219,7 +219,7 @@ function buildCharacterDescriptor(ugcOutput: any) {
   return { name: name || "the creator", descriptor, possessive, pronoun, appearance, clothing, speakingStyle, gender: isMale ? "male" : "female", ageRange };
 }
 
-function formatNarrativeGoogleFlowPrompt(
+export function formatNarrativeGoogleFlowPrompt(
   sceneKey: SceneKey,
   scene: SceneData | undefined,
   ugcOutput: any,

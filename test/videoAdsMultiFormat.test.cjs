@@ -10,6 +10,7 @@ const {
   CREATIVE_STRATEGIES,
   inspectVideoAssetAvailability,
   extractVideoStrategySnapshot,
+  validateVideoMarketingOutput,
   buildVideoStrategyFingerprint,
   isRecommendationStale,
   buildVideoRecommendationPrompt,
@@ -48,6 +49,81 @@ const { acceptProductionReport, reportFingerprint } = require("../src/lib/produc
 function readSource(relPath) {
   return fs.readFileSync(path.join(__dirname, "..", relPath), "utf8");
 }
+
+const vmilEducation = {
+  initialProductData: { productName: 'Panduan Belajar Siswa', productFormat: 'ebook', targetMarket: 'Guru kelas',
+    audiencePainPoint: 'Siswa kesulitan memahami materi bacaan' },
+  audienceData: { input: { desires: 'Latihan yang mudah dipahami siswa', fears: 'Materi terlalu rumit' } },
+  validationData: { selectedOption: { proof_points: ['Testimoni pembeli: materi mudah dipahami'] } },
+};
+
+const vmilScript = {
+  scene1: { audioScript: 'Siswa kesulitan memahami materi bacaan di kelas?' },
+  scene2: { audioScript: 'Panduan belajar membantu guru menyiapkan latihan bacaan.' },
+  scene3: { audioScript: 'Pelajari panduan belajar untuk menyiapkan latihan siswa.' },
+};
+
+test('VMIL provenance distinguishes education research, approved deliverables, and missing mechanism', () => {
+  const project = createBaseUmkmProject(vmilEducation);
+  const snapshot = extractVideoStrategySnapshot(project, undefined, 'human_led');
+  const brief = snapshot.marketingBrief;
+  assert.equal(brief.deliverables.provenance, 'VERIFIED');
+  assert.equal(brief.mechanism.provenance, 'MISSING');
+  assert.equal(snapshot.productFacts.hasConcreteMechanism, false);
+  assert.equal(brief.desires[0].source, 'audienceData.input.desires');
+  assert.equal(brief.objections.provenance, 'INFERRED');
+  assert.deepEqual(brief.evidence, []);
+  assert.match(buildVideoRecommendationPrompt(snapshot).prompt, /Rencana pesan dari brief/);
+});
+
+test('VMIL scopes digital template screenshots and does not repurpose them as proof or UGC assets', () => {
+  const project = createBaseUmkmProject({ adsInputState: { nonUgcConfigs: { product_led: { productAssets: [
+    { kind: 'screenshot', label: 'Lembar Kas', imageDataUrl: 'data:image/png;base64,YQ==' },
+  ] } } } });
+  const productLed = extractVideoStrategySnapshot(project, undefined, 'product_led').marketingBrief;
+  assert.equal(productLed.assets.demonstration[0].source, 'adsInputState.nonUgcConfigs.product_led.productAssets[0]');
+  assert.equal(productLed.assets.proof.provenance, 'MISSING');
+  for (const mode of ['human_led', 'motion_led', 'story_led']) {
+    assert.deepEqual(extractVideoStrategySnapshot(project, undefined, mode).marketingBrief.assets.demonstration, []);
+  }
+});
+
+test('VMIL grounds specific mechanisms and records the exact verified evidence field', () => {
+  const project = { initialProductData: { productName: 'Dispenser Takaran', productMechanism: 'Putar dial untuk memilih volume lalu tekan tuas.' },
+    validationData: { output: { verified_testimonials: ['Testimoni pembeli: tuas mudah ditekan'] } } };
+  const snapshot = extractVideoStrategySnapshot(project, undefined, 'product_led');
+  assert.equal(snapshot.marketingBrief.mechanism.provenance, 'VERIFIED');
+  assert.equal(snapshot.marketingBrief.mechanism.source, 'initialProductData.productMechanism');
+  assert.equal(snapshot.marketingBrief.evidence[0].source, 'validationData.output.verified_testimonials');
+});
+
+test('VMIL allows relevant creative and rejects unsupported claims, CTA, visuals and audio mismatch', () => {
+  const snapshot = extractVideoStrategySnapshot(vmilEducation, undefined, 'human_led');
+  assert.doesNotThrow(() => validateVideoMarketingOutput({ snapshot, script: vmilScript }));
+  const reject = (scene, patch, reason) => assert.throws(() => validateVideoMarketingOutput({ snapshot,
+    script: { ...vmilScript, [scene]: { ...vmilScript[scene], ...patch } } }), reason);
+  reject('scene2', { audioScript: 'Pasti berhasil dengan panduan ini.' }, /hasil terjamin/);
+  reject('scene2', { audioScript: 'Testimoni pembeli membuktikan materi ini.' }, /social proof/);
+  reject('scene2', { visualDescription: 'Dashboard menghitung otomatis.' }, /mekanisme/);
+  reject('scene2', { imagePrompt: 'Use the actual product screenshot.' }, /aset/);
+  reject('scene2', { googleFlowPrompt: 'Spoken script: "Kalimat lain."' }, /dialog naskah/);
+  reject('scene2', { imagePrompt: 'A printed book.', googleFlowPrompt:
+    `A smartphone screen. Spoken script: "${vmilScript.scene2.audioScript}"` }, /media utama berbeda/i);
+  reject('scene3', { audioScript: 'Beli sekarang dengan harga Rp 99.000.' }, /nominal harga/);
+  reject('scene3', { audioScript: 'Beli sekarang.' }, /CTA transaksi/);
+});
+
+test('VMIL quality checks a regenerated scene in the full narrative without changing the other beats', () => {
+  const snapshot = extractVideoStrategySnapshot(vmilEducation, undefined, 'human_led');
+  const revised = { ...vmilScript, scene2: { audioScript: 'Guru dapat memakai latihan bacaan dalam panduan belajar.' } };
+  assert.doesNotThrow(() => validateVideoMarketingOutput({ snapshot, script: revised }));
+  assert.strictEqual(revised.scene1, vmilScript.scene1);
+  assert.strictEqual(revised.scene3, vmilScript.scene3);
+  assert.throws(() => validateVideoMarketingOutput({ snapshot, script: {
+    ...vmilScript,
+    scene2: { audioScript: 'Campur tepung telur gula lalu panggang adonan.' },
+  } }), /Hook dan solusi/);
+});
 
 function createBaseUmkmProject(overrides = {}) {
   return {
