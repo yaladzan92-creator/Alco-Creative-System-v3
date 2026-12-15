@@ -631,7 +631,8 @@ CRITICAL HONESTY & ALIGNMENT RULES:
 3. Do NOT fabricate customer testimonials, fake earnings claims, or fake performance metrics.
 4. Do NOT choose "social_proof" unless verified proof exists in validationData ("hasVerifiedSocialProof": true).
 5. Respect offer status: if offerStatus is "draft_not_approved" or "none", do NOT invent prices, bonuses, or claim confirmed APF assets exist unless assetAvailability.hasConfirmedApfAssets is true. Add an explicit warning in "warnings" if assets or approved offer are missing.
-6. All explanatory text, rationales, hooks, CTAs, and scene focuses MUST be written in clear Bahasa Indonesia.
+6. Strategi komunikasi: gunakan tujuan komunikasi ('communicationGoal') untuk menentukan pendekatan awareness, consideration, atau conversion tanpa menambah field funnel baru, dan sarankan SATU identitas musik yang konsisten untuk seluruh video 24 detik.
+7. All explanatory text, rationales, hooks, CTAs, and scene focuses MUST be written in clear Bahasa Indonesia.
 
 Return ONLY valid JSON matching this EXACT schema:
 {
@@ -645,9 +646,9 @@ Return ONLY valid JSON matching this EXACT schema:
   "strategicConfig": {
     "messageFocus": "Fokus pesan utama iklan",
     "marketingAngle": "Sudut pandang iklan utama",
-    "hook": "Ide hook 3 detik pertama yang relevan dengan pain point",
-    "communicationGoal": "Tujuan komunikasi (edukasi / bukti produk / urgensi penawaran / dll)",
-    "cta": "CTA yang selaras dengan offer"
+    "hook": "Ide hook 0-3 detik pertama yang langsung relevan dengan pain point spesifik (tanpa basa-basi/clickbait)",
+    "communicationGoal": "Tujuan komunikasi (awareness / consideration / conversion sesuai kesiapan offer)",
+    "cta": "Satu CTA utama yang jelas dan selaras dengan kesiapan offer"
   },
   "talentConfig": {
     "talentNeeded": true,
@@ -658,11 +659,11 @@ Return ONLY valid JSON matching this EXACT schema:
     "characterStyleNote": "Gaya pembawaan & penampilan sesuai audiens (atau catatan non-talent)"
   },
   "productionConfig": {
-    "visualStyle": "Arahan gaya visual",
-    "cameraDirection": "Arahan kamera / gerak visual",
-    "pacing": "Ritme editing / transisi",
+    "visualStyle": "Arahan gaya visual & palet konsisten sesuai brand",
+    "cameraDirection": "Arahan kamera / gerak visual realistis per 8 detik",
+    "pacing": "Ritme editing / transisi 3 scene x 8 detik (24s total)",
     "audioStyle": "voiceover_id | music_sfx_only",
-    "musicVibe": "Nuansa musik & audio",
+    "musicVibe": "Satu identitas musik yang konsisten (intensitas dapat berkembang per scene)",
     "voiceoverNeeded": true,
     "assetNeeded": true,
     "assetChecklist": ["Daftar aset nyata yang disarankan disiapkan user"],
@@ -675,7 +676,7 @@ Return ONLY valid JSON matching this EXACT schema:
   "warnings": ["Peringatan jujur jika offer belum approved atau aset visual produk belum diunggah"]
 }`;
 
-  const prompt = `Analisis konteks bisnis aktual berikut dan berikan rekomendasi video ads terbaik dalam format JSON valid:
+  const prompt = `Analisis konteks bisnis aktual berikut (termasuk brand identity, bukti validasi, kesiapan offer, dan ketersediaan aset) dan berikan rekomendasi video ads terbaik dalam format JSON valid:
 
 ${JSON.stringify(snapshot, null, 2)}`.trim();
 
@@ -941,57 +942,100 @@ export function applyVideoRecommendationToConfig(params: {
   };
 }
 
+const NON_UGC_SENIOR_ROLE_TITLE =
+  "Senior Direct Response Advertising Creative Director and Video Production Director, specializing in Indonesian digital products";
+
+const NON_UGC_STRATEGY_SCENE_MAPPING: Record<CreativeStrategyId, string> = {
+  problem_solution:
+    "Problem Solution -> Scene 1 (Hook): Masalah spesifik & mendesak yang dialami audiens pada 0-3 detik pertama | Scene 2 (Solution): Mekanisme solusi konkret produk (bagaimana membantu, isi yang diperoleh, pembedanya) | Scene 3 (CTA): Manfaat nyata & satu tindakan utama.",
+  product_proof:
+    "Product Proof -> Scene 1 (Hook): Kebutuhan nyata audiens | Scene 2 (Solution): Demonstrasi struktur/isi produk nyata yang menjawab keraguan (atau concept mockup jujur bila aset aktual belum tersedia) | Scene 3 (CTA): Penegasan nilai produk & CTA.",
+  education:
+    "Education -> Scene 1 (Hook): Insight menarik yang relevan dengan kesalahan/miskonsepsi audiens | Scene 2 (Solution): Penjelasan praktis mekanisme kerja & isi produk | Scene 3 (CTA): Ajak menerapkan solusi melalui produk.",
+  benefit_comparison:
+    "Benefit Comparison -> Scene 1 (Hook): Kontras kondisi lama yang menyulitkan vs kebutuhan audiens | Scene 2 (Solution): Perbandingan manfaat faktual tanpa mengarang klaim | Scene 3 (CTA): Ringkasan nilai pembeda & CTA.",
+  transformation:
+    "Transformation -> Scene 1 (Hook): Situasi awal & friksi keseharian yang konkret | Scene 2 (Solution): Proses perubahan dengan produk sebagai titik balik rasional | Scene 3 (CTA): Aspirasi realistis (tanpa menjanjikan hasil terjamin) & CTA.",
+  objection_handling:
+    "Objection Handling -> Scene 1 (Hook): Keraguan utama calon pembeli sebelum memutuskan | Scene 2 (Solution): Jawaban faktual berbasis isi dan mekanisme produk aktual | Scene 3 (CTA): Penguatan keyakinan & CTA jelas.",
+  direct_offer:
+    "Direct Offer -> Scene 1 (Hook): Nilai utama produk yang langsung menjawab kebutuhan audiens | Scene 2 (Solution): Rincian isi penawaran dan manfaat konkret (hanya gunakan harga/bonus jika benar-benar tersedia di offer) | Scene 3 (CTA): Satu tindakan utama yang jelas.",
+  social_proof:
+    "Social Proof -> Scene 1 (Hook): Bukti/validasi terverifikasi yang relevan dengan masalah audiens | Scene 2 (Solution): Relevansi bukti tersebut dengan mekanisme produk | Scene 3 (CTA): Penawaran grounded & CTA. (Catatan: jika tidak ada bukti validasi terverifikasi, DILARANG mengarang testimoni dan wajib bertumpu pada fakta mekanisme produk).",
+};
+
 const NON_UGC_PROMPT_PROFILES: Record<
   NonUgcProductionMode,
   {
     roleTitle: string;
+    specialtyLabel: string;
     visualRules: string[];
+    marketingRules: string[];
     flowFormulaGuidance: string;
     forbidden: string[];
   }
 > = {
   product_led: {
-    roleTitle: "Digital Product Showcase & Demo Video Director",
+    roleTitle: NON_UGC_SENIOR_ROLE_TITLE,
+    specialtyLabel: "Product Led — Digital Product Showcase & Evidence-Driven Demo",
     visualRules: [
-      "Fokus visual langsung pada produk digital nyata (cover produk, halaman isi, workbook, template, dashboard, atau mockup di tablet/laptop/meja kerja bersih).",
-      "JANGAN memaksa Google Flow merender teks paragraf kecil yang tidak terbaca di layar/halaman; gunakan komposisi sudut kamera bersih dan letakkan teks penjelas sebagai editing overlay.",
+      "Fokus visual langsung pada produk digital (cover produk, halaman isi, workbook, template, dashboard, atau concept mockup di tablet/laptop/meja kerja bersih) dengan satu fokus visual utama per scene.",
+      "JANGAN memaksa Google Flow merender teks paragraf kecil yang tidak terbaca di layar/halaman; gunakan komposisi sudut kamera bersih dan sisakan ruang aman untuk overlay teks di editingNotes.",
       "Talent bersifat opsional (hands-only atau tanpa manusia); jangan memaksakan selfie monologue di depan kamera.",
     ],
+    marketingRules: [
+      "Fokus pada bukti dan demonstrasi produk: hubungkan setiap fitur atau isi produk yang ditampilkan dengan manfaat praktis bagi audiens.",
+      "Jangan menyamarkan mockup AI sebagai produk asli: jika aset screenshot/cover aktual tidak tersedia, nyatakan secara jujur di visualDescription/editingNotes bahwa visual tersebut hanyalah ilustrasi atau concept mockup.",
+    ],
     flowFormulaGuidance:
-      'Start with "A 9:16 vertical [camera shot] shot showcasing [clean product mockup / cover / screen focal point]..." and end with "8 seconds." Keep visual readable and avoid dense tiny UI text generation.',
+      'Start with "A 9:16 vertical [camera shot] shot showcasing [specific concrete product mockup / cover / screen focal point with repeated identity descriptors]..." and end with "Duration: 8 seconds." Keep visual readable with 1 clear focal point and avoid dense tiny UI text generation.',
     forbidden: [
       "NO forced talking-head UGC monologue or direct eye contact lip-sync",
       "NO fabricated testimonials, fake sales screenshots, or unconfirmed APF features",
       "NO asking Google Flow to render paragraphs of dense unreadable text inside images/video",
+      "NO disguising illustrative AI mockups as verified real deliverables when actual assets are absent",
     ],
   },
   motion_led: {
-    roleTitle: "Kinetic Motion Graphics & Editorial Infographic Video Director",
+    roleTitle: NON_UGC_SENIOR_ROLE_TITLE,
+    specialtyLabel: "Motion Led — Kinetic Concept & Product Mechanism Visualization",
     visualRules: [
       "Fokus pada desain gerak grafis, perbandingan konsep, ilustrasi alur mekanisme, ikon bersih, dan ruang aman tipografi vertikal 9:16.",
+      "Satu fokus visual dan satu informasi utama per scene dengan gerakan realistis untuk durasi 8 detik.",
       "Pisahkan teks overlay Indonesia yang akurat pada field 'overlayText' dan 'editingNotes' sebagai instruksi pasca-produksi / editing overlay, agar prompt Google Flow menghasilkan latar gerak bersih tanpa teks acak rusak.",
       "Audio bisa berupa Voiceover singkat Bahasa Indonesia atau murni musik + sound effects sesuai pengaturan audioMode.",
     ],
+    marketingRules: [
+      "Visualisasikan mekanisme dan manfaat produk secara langsung agar audiens paham cara kerja & nilainya.",
+      "Hindari visual abstrak atau dekoratif yang tidak memiliki makna pemasaran.",
+    ],
     flowFormulaGuidance:
-      'Start with "A 9:16 vertical motion graphic animation of [abstract/geometric/editorial visual metaphor or clean workspace motion cards]..." and end with "8 seconds." Reserve clean negative space for Indonesian overlay text added in editing.',
+      'Start with "A 9:16 vertical motion graphic animation of [concrete mechanism/comparison visual with consistent brand palette & repeated visual descriptors]..." and end with "Duration: 8 seconds." Reserve clean negative space for Indonesian overlay text added in editing.',
     forbidden: [
       "NO selfie UGC creator talking into camera",
       "NO illegible garbled AI-generated paragraphs inside the video frame",
       "NO unrealistic income guarantees or fabricated stats",
+      "NO meaningless abstract shapes detached from the product mechanism and marketing message",
     ],
   },
   story_led: {
-    roleTitle: "Cinematic Visual Storytelling Ad Director",
+    roleTitle: NON_UGC_SENIOR_ROLE_TITLE,
+    specialtyLabel: "Story Led — Causal Problem-to-Turning-Point Visual Narrative",
     visualRules: [
-      "Fokus pada narasi visual situasional: friksi keseharian pelanggan (Scene 1) -> titik balik menemukan sistem/solusi (Scene 2) -> suasana lega & terarah (Scene 3).",
-      "Jika ada karakter opsional, karakter beraktivitas secara natural dalam adegan sinematik (bukan monologue lip-sync ke kamera ala UGC).",
+      "Fokus pada narasi visual situasional dengan hubungan sebab-akibat yang utuh: friksi keseharian pelanggan (Scene 1) -> titik balik menemukan mekanisme produk/solusi (Scene 2) -> langkah tenang & terarah setelah menerapkan solusi (Scene 3).",
+      "Jika ada karakter opsional, karakter beraktivitas secara natural dalam adegan sinematik (bukan monologue lip-sync ke kamera ala UGC), dengan descriptor identitas fisik, pakaian, lingkungan, dan pencahayaan yang diulang konsisten.",
       "JANGAN mengarang kisah testimoni pelanggan fiktif bernama orang nyata atau klaim hasil finansial yang tidak terbukti.",
     ],
+    marketingRules: [
+      "Bangun cerita dengan hubungan sebab-akibat yang logis: produk WAJIB berperan nyata dalam turning point pada Scene 2.",
+      "Jangan melompat dari masalah langsung ke kebahagiaan tanpa proses penggunaan produk yang masuk akal, dan jangan menyiratkan transformasi yang dijamin pasti berhasil.",
+    ],
     flowFormulaGuidance:
-      'Start with "A 9:16 vertical cinematic [shot type] shot of [authentic situational scene & mood]..." and end with "8 seconds." Emphasize natural movement, atmospheric lighting, and emotional storytelling without direct-to-camera lip-sync.',
+      'Start with "A 9:16 vertical cinematic [shot type] shot of [authentic situational scene with explicit repeated subject, wardrobe, environment, and lighting descriptors]..." and end with "Duration: 8 seconds." Emphasize natural movement and causal storytelling without direct-to-camera lip-sync.',
     forbidden: [
       "NO direct-to-camera UGC lip-sync monologue",
       "NO fake customer testimonial stories or fabricated before/after revenue claims",
+      "NO magical problem-to-happiness jump without showing the product mechanism turning point or implying guaranteed results",
     ],
   },
 };
@@ -1009,7 +1053,15 @@ export function buildNonUgcPromptPayload(params: {
 
   const profile = NON_UGC_PROMPT_PROFILES[mode];
   const strategyMeta = CREATIVE_STRATEGIES[config.creativeStrategy] || CREATIVE_STRATEGIES.problem_solution;
+  const strategySceneRule = NON_UGC_STRATEGY_SCENE_MAPPING[config.creativeStrategy] || NON_UGC_STRATEGY_SCENE_MAPPING.problem_solution;
   const assetsSummary = config.productAssets.map((a) => `${a.kind}: ${a.label}${a.notes ? ` (${a.notes})` : ""}`);
+  const hasAnyActualAssets =
+    assetsSummary.length > 0 || snapshot.assetAvailability.hasUploadedProductAssets || snapshot.assetAvailability.hasConfirmedApfAssets;
+  const apfSummaryText = snapshot.assetAvailability.hasConfirmedApfAssets
+    ? snapshot.assetAvailability.confirmedApfItems
+        .map((i) => `${i.title} (${i.role})${i.productSummary ? `: ${i.productSummary}` : ""}`)
+        .join("; ")
+    : "Tidak ada paket APF terkonfirmasi";
 
   const modeNarrationStyle =
     mode === "story_led"
@@ -1020,36 +1072,88 @@ export function buildNonUgcPromptPayload(params: {
 
   const voInstruction =
     config.audioMode === "voiceover_id"
-      ? `Sertakan naskah Voiceover Bahasa Indonesia ('spokenScript') yang natural dan realistis untuk 8 detik (target 12-20 kata, batas estimasi wajar ~22 kata / 190 karakter per scene; jumlah kata hanyalah estimasi pacing, bukan jaminan durasi ucapan aktual). Gunakan gaya audio: ${modeNarrationStyle}. Dalam 'googleFlowPrompt', masukkan kutipan persis 'spokenScript' berbahasa Indonesia dalam tanda kutip ("..."), instruksikan ${modeNarrationStyle}, sinkronkan alur voiceover dengan beat visual, sertakan Music direction ('${config.musicVibe}') dan sound effects (SFX) yang relevan, dan jangan memaksa karakter melakukan lip-sync.`
-      : `Mode audio adalah Musik + SFX tanpa Voiceover: WAJIB isi 'spokenScript' dengan string kosong '' dan JANGAN membuat dialog lisan, narator, atau instruksi lip-sync. Pertahankan teks overlay Bahasa Indonesia pada 'overlayText' dan 'editingNotes'. Dalam 'googleFlowPrompt', instruksikan background music ('${config.musicVibe}') dan sound effects (SFX) yang relevan, serta nyatakan secara eksplisit no narrator, no spoken dialogue, no lip-sync.`;
+      ? `Sertakan naskah Voiceover Bahasa Indonesia ('spokenScript') yang natural dan realistis untuk 8 detik (target 12-20 kata, batas estimasi wajar ~22 kata / 190 karakter per scene; jumlah kata hanyalah estimasi pacing, bukan jaminan durasi ucapan aktual). Gunakan gaya audio: ${modeNarrationStyle}. Jaga KONSISTENSI PROFIL NARATOR di seluruh 3 scene (Bahasa Indonesia, karakter suara, rentang usia suara yang relevan, timbre, aksen, dan tempo dasar konsisten; intonasi boleh berkembang mengikuti alur scene). Dalam 'googleFlowPrompt', masukkan kutipan persis 'spokenScript' berbahasa Indonesia dalam tanda kutip ("..."), instruksikan ${modeNarrationStyle}, sinkronkan alur voiceover dengan beat visual, sertakan Music direction ('${config.musicVibe}') dan sound effects (SFX) yang spesifik terhadap aksi visual, dan jangan memaksa karakter melakukan lip-sync.`
+      : `Mode audio adalah Musik + SFX tanpa Voiceover: WAJIB isi 'spokenScript' dengan string kosong '' dan JANGAN membuat dialog lisan, narator, atau instruksi lip-sync. Pertahankan teks overlay Bahasa Indonesia pada 'overlayText' dan 'editingNotes'. Dalam 'googleFlowPrompt', instruksikan background music ('${config.musicVibe}') dan sound effects (SFX) yang spesifik terhadap aksi visual, serta nyatakan secara eksplisit no narrator, no spoken dialogue, no lip-sync.`;
 
   const googleFlowAudioExample =
     config.audioMode === "voiceover_id"
       ? mode === "story_led"
-        ? 'A 9:16 vertical cinematic ... Camera direction: ... Audio: Off-screen Indonesian narration with natural Indonesian pronunciation, synchronized with the visual beats (no forced character lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
+        ? 'A 9:16 vertical cinematic ... Camera direction: ... Audio: Off-screen Indonesian narration with natural Indonesian pronunciation, consistent vocal character and steady pace, synchronized with the visual beats (no forced character lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
         : mode === "product_led"
-        ? 'A 9:16 vertical ... Camera direction: ... Audio: Indonesian product narration with natural Indonesian pronunciation, synchronized with the product visual beats (no talking-head lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
-        : 'A 9:16 vertical motion graphic ... Camera direction: ... Audio: Indonesian voiceover with natural Indonesian pronunciation, synchronized with the motion graphic beats (no talking-head lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
+        ? 'A 9:16 vertical ... Camera direction: ... Audio: Indonesian product narration with natural Indonesian pronunciation, consistent vocal character and steady pace, synchronized with the product visual beats (no talking-head lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
+        : 'A 9:16 vertical motion graphic ... Camera direction: ... Audio: Indonesian voiceover with natural Indonesian pronunciation, consistent vocal character and steady pace, synchronized with the motion graphic beats (no talking-head lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
       : 'A 9:16 vertical ... Camera direction: ... Audio: Instrumental background music and sound effects only, no narrator, no spoken dialogue, no lip-sync. Music direction: ... SFX direction: ... Duration: 8 seconds.';
 
-  const systemInstruction = `You are a ${profile.roleTitle} specializing in 9:16 Meta Ads for digital products.
+  const assetHonestyInstruction = hasAnyActualAssets
+    ? `Aset referensi tersedia (${assetsSummary.length > 0 ? assetsSummary.join(", ") : "Cover/APF tersedia"}). Tetap jangan mengklaim fitur atau isi produk yang tidak tercantum dalam data produk aktual.`
+    : `ASET VISUAL PRODUK AKTUAL BELUM TERSEDIA / BELUM DIUNGGAH KE GOOGLE FLOW. DILARANG mengklaim Google Flow menerima foto/mockup produk asli yang belum diunggah. Untuk Product Led/visual produk, jelaskan di visualDescription dan editingNotes bahwa visual bersifat ilustrasi / concept mockup.`;
+
+  const socialProofGuardInstruction =
+    config.creativeStrategy === "social_proof" && !snapshot.hasVerifiedSocialProof
+      ? "PERINGATAN VALIDASI KETAT: hasVerifiedSocialProof = false. DILARANG mengarang testimoni, nama pembeli fiktif, review palsu, atau angka penjualan. Bertumpulah hanya pada bukti mekanisme & fakta produk aktual."
+      : snapshot.hasVerifiedSocialProof
+      ? `Bukti validasi terverifikasi tersedia: "${snapshot.validation}". Gunakan hanya poin bukti faktual ini.`
+      : "Belum ada bukti testimoni pelanggan terverifikasi; gunakan argumen logis dan fakta produk aktual tanpa mengarang social proof.";
+
+  const systemInstruction = `You are a ${profile.roleTitle}.
+Production Mode Specialty: ${profile.specialtyLabel}.
+Prioritize marketing persuasion, message clarity, and conversion logic BEFORE aesthetic polish.
+
 Generate a canonical 3-Scene Video Production Pack (Scene 1: Hook 8s, Scene 2: Solution 8s, Scene 3: CTA 8s; total 24s; 9:16 vertical) specifically tailored for production mode "${mode}" and creative strategy "${strategyMeta.label}".
 
-MODE-SPECIFIC VISUAL & PRODUCTION RULES (${mode.toUpperCase()}):
+1. MARKETING NARRATIVE & STRATEGIC ALIGNMENT:
+- Use ACTUAL project strategy only (target audience, pain point, positioning, product mechanism & differentiation, marketing angle, offer readiness, verified evidence, communication goal, brand identity). NEVER fabricate facts, prices, bonuses, discounts, urgency, or testimonials not supported by actual data.
+- Funnel Calibration from Existing Fields (DO NOT add new funnel fields): Analyze 'communicationGoal' ("${config.communicationGoal}") and 'offerStatus' ("${snapshot.offerStatus}") to calibrate whether communication leans toward Awareness (problem/insight framing), Consideration (mechanism, proof & differentiation), or Conversion (direct clear CTA grounded in confirmed offer).
+- Hook Quality (0-3 detik pertama Scene 1): Lead immediately with relevant visual friction, contrast, product demonstration, or sharp curiosity tied to the real pain point. Synchronize visual action with 'spokenScript' / 'overlayText'. Zero generic greetings, small talk, or hype clickbait.
+- Solution & Product Mechanism (Scene 2): Never merely mention the product name. Concretely communicate HOW the product helps, WHAT real deliverables/values the audience gets, WHY it is relevant, and WHAT differentiates it from alternatives—using actual product facts only.
+- CTA Quality (Scene 3): One clear primary action matched to 'communicationGoal', 'offerStatus', and the value communicated in Scenes 1-2. Mention prices/bonuses/discounts ONLY if actually present in offer data. Never promise guaranteed results.
+- Strategy-to-Scene Mapping (preserve scene1=Hook, scene2=Solution, scene3=CTA):
+  ${strategySceneRule}
+- Evidence Guard: ${socialProofGuardInstruction}
+
+2. MODE-SPECIFIC VISUAL & MARKETING RULES (${mode.toUpperCase()}):
 ${profile.visualRules.map((r, i) => `${i + 1}. ${r}`).join("\n")}
+${profile.marketingRules.map((r, i) => `${profile.visualRules.length + i + 1}. ${r}`).join("\n")}
+- Asset Honesty: ${assetHonestyInstruction}
+
+3. VISUAL & AUDIO CONTINUITY ACROSS THE 24-SECOND VIDEO:
+- Plan internally BEFORE writing scenes (output inside existing JSON fields only—do NOT add new schema fields):
+  (a) Visual Continuity Plan: Consistent character identity (if optional character is used), product appearance, brand color palette (${snapshot.brandVisualDirection || "selaras dengan gaya visual produk"}), environment, progressive lighting mood, cinematography style, and visual treatment across all 3 scenes.
+  (b) Every 'imagePrompt' and 'googleFlowPrompt' MUST work standalone: explicitly repeat concrete visual descriptors (e.g., exact appearance, wardrobe, product cover/device color, room setting, lighting) across scenes instead of bare phrases like "same woman", "same product", or "same room" without full concrete description. Only change wardrobe, location, time, or lighting if the narrative progression logically requires it.
+  (c) Audio Continuity Plan:
+      - Maintain ONE coherent musical identity ('${config.musicVibe || "Clean modern instrumental progression"}') across all 3 scenes, adapting only intensity/arrangement from Hook -> Solution -> CTA (NEVER invent 3 unrelated music genres).
+      - In 'editingNotes' (especially Scene 3 or 'summary.editingGuidance'), recommend using ONE continuous background music bed during final video editing/assembly, and NEVER promise identical voice timbre or seamless music generation from separate Google Flow renders.
+      - Specify scene-specific SFX matched to each scene's concrete visual action (avoid identical generic SFX across all 3 scenes) and keep music/SFX subtle underneath Indonesian narration.
+
+4. PROMPT PRECISION & LANGUAGE CONTRACT:
+- Each 'googleFlowPrompt' MUST contain 1 clear visual focus and realistic physical/camera motion for 8 seconds, preserve overlay safe-zone space when text is needed, avoid contradictory instructions, and explicitly include:
+  (1) Main subject & concrete visual action + repeated continuity descriptors,
+  (2) Environment & lighting,
+  (3) Camera direction,
+  (4) Audio instruction,
+  (5) Exact Indonesian spokenScript in double quotes (ONLY when audioMode = voiceover_id),
+  (6) Music direction,
+  (7) SFX direction,
+  (8) Duration: 8 seconds.
+- Preserve exact language boundary:
+  * "visualDescription", "spokenScript", "audioDirection", "overlayText", "subtitleText", "editingNotes", and "assetChecklist" MUST be in Bahasa Indonesia.
+  * "imagePrompt" MUST be in detailed English with --ar 9:16.
+  * "googleFlowPrompt" MUST be in detailed English (including camera, audio, music, SFX instructions) EXCEPT the exact Indonesian 'spokenScript' inside double quotes when voiceover is active. ${profile.flowFormulaGuidance}
+- ${voInstruction}
 
 STRICT FORBIDDEN ITEMS:
 ${profile.forbidden.map((r) => `- ${r}`).join("\n")}
 
-CANONICAL LANGUAGE & FORMAT RULES:
-1. Exactly 3 scenes: scene1 (Hook, 8s duration), scene2 (Solution, 8s duration), scene3 (CTA, 8s duration).
-2. "visualDescription", "spokenScript", "audioDirection", "overlayText", "subtitleText", "editingNotes", and "assetChecklist" MUST be in Bahasa Indonesia.
-3. "imagePrompt" MUST be in detailed English, specifying vertical 9:16 aspect ratio (--ar 9:16).
-4. "googleFlowPrompt" MUST be in detailed English (except the exact Indonesian spokenScript inside double quotes when voiceover is active), single cohesive narrative string. ${profile.flowFormulaGuidance} Include explicit Camera direction, Audio instruction, Music direction, SFX direction, and Duration: 8 seconds.
-5. ${voInstruction}
-6. Never fabricate testimonials, fake numbers, or unconfirmed product features. If offerStatus is not "approved", keep CTA grounded and avoid inventing unverified prices/bonuses.
-
-Return ONLY valid JSON matching this EXACT schema:
+5. INTERNAL SELF-REVIEW BEFORE RETURNING JSON (do this silently inside this same response, no extra API call):
+Verify before outputting JSON:
+- Hook immediately relevant & free of generic small talk/clickbait?
+- Product mechanism & differentiation clear using only actual product facts?
+- All claims & offer details grounded in real project facts?
+- CTA uses one clear primary action matching communicationGoal & offerStatus?
+- All 3 scenes connect as one cohesive 24s film with standalone repeated visual descriptors and unified music/voice profile?
+- Every visual action & voiceover pacing is realistic for 8 seconds (~12-20 words, max ~22 words / 190 chars)?
+- Zero contradictions between audioMode, duration (8s), ratio (9:16), or visual cues?
+Fix any weakness before returning ONLY valid JSON matching this EXACT schema:
 {
   "mode": "${mode}",
   "creativeStrategy": "${config.creativeStrategy}",
@@ -1061,23 +1165,23 @@ Return ONLY valid JSON matching this EXACT schema:
     "communicationGoal": "string",
     "ctaText": "string",
     "assetRequirements": ["string"],
-    "editingGuidance": "Ringkasan panduan editing overlay & pacing dalam Bahasa Indonesia"
+    "editingGuidance": "Ringkasan panduan editing overlay, pacing 24 detik, dan saran satu continuous music bed saat penggabungan video (Bahasa Indonesia)"
   },
   "script": {
     "scene1": {
       "title": "Scene 1: Hook (8 Detik)",
       "objective": "Hook",
-      "visualDescription": "Deskripsi adegan visual Bahasa Indonesia",
-      "cameraDirection": "Camera & motion cue",
-      "imagePrompt": "Vertical 9:16 high-craft reference image prompt in English (--ar 9:16)",
+      "visualDescription": "Deskripsi adegan visual Bahasa Indonesia (1 fokus jelas)",
+      "cameraDirection": "Camera & realistic 8s motion cue in English",
+      "imagePrompt": "Vertical 9:16 high-craft reference image prompt in English with full standalone visual descriptors (--ar 9:16)",
       "googleFlowPrompt": "${googleFlowAudioExample.replace(/"/g, '\\"')}",
       "spokenScript": "Naskah VO Bahasa Indonesia (12-20 kata) atau '' jika tanpa VO",
-      "audioDirection": "Arahan musik/SFX/intonasi VO Bahasa Indonesia",
-      "musicDirection": "Background music style & progression",
-      "sfxDirection": "Relevant sound effects synced to visual transitions",
+      "audioDirection": "Arahan karakter suara/intonasi VO Bahasa Indonesia (atau catatan instrumen & SFX bila tanpa VO)",
+      "musicDirection": "Unified background music style & Hook scene intensity",
+      "sfxDirection": "Scene 1 specific sound effects synced to visual action",
       "overlayText": "Teks overlay editing singkat akurat Bahasa Indonesia (max 7 kata)",
-      "subtitleText": "Subtitle mobile Bahasa Indonesia",
-      "editingNotes": "Instruksi penempatan teks/aset saat editing",
+      "subtitleText": "Subtitle mobile Bahasa Indonesia sesuai spokenScript",
+      "editingNotes": "Instruksi penempatan teks/aset saat editing + catatan kontinuitas musik bed",
       "assetChecklist": ["Aset yang dibutuhkan di scene 1"]
     },
     "scene2": {
@@ -1089,8 +1193,8 @@ Return ONLY valid JSON matching this EXACT schema:
       "googleFlowPrompt": "${googleFlowAudioExample.replace(/"/g, '\\"')}",
       "spokenScript": "...",
       "audioDirection": "...",
-      "musicDirection": "...",
-      "sfxDirection": "...",
+      "musicDirection": "Same musical identity evolving smoothly for Solution clarity",
+      "sfxDirection": "Scene 2 specific sound effects synced to visual demo/mechanism",
       "overlayText": "...",
       "subtitleText": "...",
       "editingNotes": "...",
@@ -1105,8 +1209,8 @@ Return ONLY valid JSON matching this EXACT schema:
       "googleFlowPrompt": "${googleFlowAudioExample.replace(/"/g, '\\"')}",
       "spokenScript": "...",
       "audioDirection": "...",
-      "musicDirection": "...",
-      "sfxDirection": "...",
+      "musicDirection": "Same musical identity resolving cleanly for CTA",
+      "sfxDirection": "Scene 3 specific sound effects synced to CTA emphasis",
       "overlayText": "...",
       "subtitleText": "...",
       "editingNotes": "...",
@@ -1118,26 +1222,38 @@ Return ONLY valid JSON matching this EXACT schema:
   const prompt = `
 ${campaignContext}
 
+=== KONTEKS STRATEGIS & BRAND AKTUAL (GUNAKAN HANYA FAKTA YANG TERSEDIA) ===
+Nama Brand: ${snapshot.brandName || "Tidak ditentukan"}
+Arahan Visual & Warna Brand: ${snapshot.brandVisualDirection || "Gunakan palet visual bersih & profesional sesuai produk"}
+Gaya Komunikasi Brand: ${snapshot.brandCommunicationStyle.length > 0 ? snapshot.brandCommunicationStyle.join(", ") : "Jelas, membumi, persuasif tanpa berlebihan"}
+Target Audiens: ${snapshot.audience}
+Pain Point Utama: ${snapshot.painPoint}
+Positioning & Diferensiasi: ${snapshot.positioning}
+Nilai / Janji Offer Aktual: ${snapshot.offerPromise || "Tidak ditentukan — jangan mengarang klaim"}
+Validasi / Bukti Produk: ${snapshot.validation} (Social Proof Terverifikasi: ${snapshot.hasVerifiedSocialProof ? "YA" : "TIDAK"})
+Format Produk: ${snapshot.productFormat} (${snapshot.productCategory})
+
 === KONFIGURASI PRODUKSI NON-UGC (${mode.toUpperCase()}) ===
 Strategi Kreatif: ${strategyMeta.label} (${strategyMeta.description})
+Mapping Strategi ke Scene: ${strategySceneRule}
 Nama Produk: ${config.productTitle || snapshot.productName}
-Status Offer: ${snapshot.offerStatus} ${snapshot.offerPrice ? `(${snapshot.offerPrice})` : ""}
-Fokus Pesan: ${config.messageFocus}
+Status Offer: ${snapshot.offerStatus} ${snapshot.offerPrice ? `(Harga aktual: ${snapshot.offerPrice})` : "(Harga/promo belum terkonfirmasi — JANGAN mengarang nominal harga/diskon/bonus)"}
+Fokus Pesan & Mekanisme: ${config.messageFocus}
 Angle Iklan: ${config.marketingAngle}
 Ide Hook: ${config.hookIdea}
-Tujuan Komunikasi: ${config.communicationGoal}
+Tujuan Komunikasi (penentu funnel awareness/consideration/conversion): ${config.communicationGoal}
 CTA Utama: ${config.ctaText}
 Gaya Visual: ${config.visualStyle}
 Arahan Kamera/Gerak: ${config.cameraDirection}
 Pacing: ${config.pacing}
 Mode Audio: ${config.audioMode === "voiceover_id" ? "Voiceover Bahasa Indonesia + Musik" : "Tanpa Voiceover (Musik + SFX + Teks Overlay)"}
-Nuansa Musik: ${config.musicVibe}
+Identitas Musik (konsisten di 3 scene): ${config.musicVibe}
 Kehadiran Talent: ${config.talentPresence}${config.talentDescription ? ` — ${config.talentDescription}` : ""}
-Aset Produk Terunggah User: ${assetsSummary.length > 0 ? assetsSummary.join("; ") : "Belum ada upload khusus"}
-Aset APF Terkonfirmasi: ${snapshot.assetAvailability.hasConfirmedApfAssets ? snapshot.assetAvailability.confirmedApfItems.map((i) => i.title).join(", ") : "Tidak ada paket APF terkonfirmasi"}
-Catatan Scene 1 (Hook): ${config.scene1Note || "Sesuai hook strategis"}
-Catatan Scene 2 (Solution): ${config.scene2Note || "Sesuai mekanisme solusi produk"}
-Catatan Scene 3 (CTA): ${config.scene3Note || "Sesuai CTA dan tujuan komunikasi"}
+Aset Produk Terunggah User: ${assetsSummary.length > 0 ? assetsSummary.join("; ") : "Belum ada upload khusus (visual tidak boleh mengklaim aset produk asli telah diberikan ke Google Flow)"}
+Aset APF Terkonfirmasi: ${apfSummaryText}
+Catatan Scene 1 (Hook): ${config.scene1Note || "Sesuai hook strategis 0-3 detik pertama"}
+Catatan Scene 2 (Solution): ${config.scene2Note || "Sesuai mekanisme solusi dan pembeda produk"}
+Catatan Scene 3 (CTA): ${config.scene3Note || "Sesuai satu tindakan utama dan kesiapan offer"}
 `.trim();
 
   return { prompt, systemInstruction };
@@ -1293,11 +1409,11 @@ function stripValidNoSpeechNegations(text: string): string {
 
 const NON_UGC_MODE_NARRATION_INSTRUCTION: Record<NonUgcProductionMode, string> = {
   story_led:
-    "Off-screen Indonesian narration with natural Indonesian pronunciation, synchronized with the situational visual beats (no forced character lip-sync)",
+    "Off-screen Indonesian narration with natural Indonesian pronunciation, consistent vocal character and steady base tempo, synchronized with the situational visual beats (no forced character lip-sync, music kept subtle beneath voice)",
   product_led:
-    "Indonesian product narration with natural Indonesian pronunciation, synchronized with the product visual beats (no talking-head lip-sync)",
+    "Indonesian product narration with natural Indonesian pronunciation, consistent vocal character and steady base tempo, synchronized with the product visual beats (no talking-head lip-sync, music kept subtle beneath voice)",
   motion_led:
-    "Indonesian voiceover with natural Indonesian pronunciation, synchronized with the motion graphic beats (no talking-head lip-sync)",
+    "Indonesian voiceover with natural Indonesian pronunciation, consistent vocal character and steady base tempo, synchronized with the motion graphic beats (no talking-head lip-sync, music kept subtle beneath voice)",
 };
 
 const NON_UGC_DEFAULT_SFX: Record<NonUgcProductionMode, string> = {
@@ -1420,17 +1536,19 @@ export function formatNonUgcGoogleFlowPrompt(params: FormatNonUgcGoogleFlowParam
     toScalarString(cameraDirectionFallback, "").trim() ||
     "Vertical 9:16 dynamic shot";
 
-  // Idempotency check if prompt already has complete structured Camera + Audio + Music + SFX + Duration
+  // Idempotency check if prompt already has complete, non-duplicated Camera + Audio + Music + SFX + Duration
+  const countMatches = (re: RegExp) => (rawFlow.match(re) || []).length;
   const hasCanonicalStructure =
     rawFlow.startsWith("A 9:16 vertical ") &&
-    /Camera direction:/i.test(rawFlow) &&
-    /Audio:/i.test(rawFlow) &&
-    /Music direction:/i.test(rawFlow) &&
-    /SFX direction:/i.test(rawFlow) &&
+    countMatches(/Camera direction:/gi) === 1 &&
+    countMatches(/Audio:/gi) === 1 &&
+    countMatches(/Music direction:/gi) === 1 &&
+    countMatches(/SFX direction:/gi) === 1 &&
+    countMatches(/Duration:\s*8 seconds\./gi) === 1 &&
     /Duration:\s*8 seconds\.$/i.test(rawFlow) &&
     (audioMode === "music_sfx_only"
-      ? !/Spoken script:/i.test(rawFlow)
-      : !actualSpoken || rawFlow.includes(`"${actualSpoken}"`));
+      ? !/Spoken script/i.test(rawFlow) && /\bno\s+narrator\b/i.test(rawFlow) && !/\bIndonesian narration\b|\bIndonesian voiceover\b/i.test(rawFlow)
+      : (!actualSpoken || rawFlow.includes(`"${actualSpoken}"`)) && countMatches(/Spoken script/gi) <= 1);
 
   if (hasCanonicalStructure) {
     return rawFlow;

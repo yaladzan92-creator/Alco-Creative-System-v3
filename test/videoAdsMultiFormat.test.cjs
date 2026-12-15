@@ -1684,6 +1684,729 @@ test("V28: All 4 production modes and both audio modes maintain exact audio scri
   assert.match(ugcPack.video_ads[0].scenes[0].googleFlowPrompt, /speaking in Indonesian synchronizing to: "Capek rekap kas manual tiap malam\?"/);
 });
 
+// ============================================================
+// MQ01 - MQ10: Non-UGC Marketing Quality, Continuity & Prompt Precision
+// Benchmark Digital Product Fixture: Ebook Panduan Tidur Bayi
+// ============================================================
+
+function createBabySleepEbookProject(overrides = {}) {
+  return {
+    id: "proj-ebook-tidur-bayi",
+    name: "Ebook Panduan Tidur Bayi",
+    productStatus: "no_product",
+    initialProductData: {
+      brandName: "LullabyKecil",
+      productName: "Ebook Panduan Tidur Nyenyak Bayi 0-12 Bulan",
+      productFormat: "ebook-pdf",
+      productTopic: "Pola Tidur Bayi & Rutinitas Malam Orang Tua Baru",
+      targetMarket: "Ibu dan orang tua baru dengan bayi usia 0-12 bulan di perkotaan",
+      audiencePainPoint: "Bayi sering terbangun tiap jam di malam hari dan orang tua kelelahan menidurkan berjam-jam",
+      mainPromise: "Bantu bangun rutinitas tidur malam bayi yang lebih tenang dan terstruktur tanpa drama tangisan berkepanjangan",
+    },
+    nicheData: {
+      selectedOption: { title: "Parenting Praktis & Kebiasaan Tidur Sehat Bayi 0-12 Bulan" },
+    },
+    audienceData: {
+      selectedOption: { title: "Orang Tua Baru (Ibu 25-36 Tahun) dengan Bayi 0-12 Bulan" },
+    },
+    painPointData: {
+      selectedOption: { title: "Tidur malam terputus berkali-kali karena bayi susah lepas gendongan dan belum punya sinyal tidur teratur" },
+    },
+    validationData: {
+      selectedOption: {
+        title: "Banyak ibu baru mencari panduan praktis jadwal tidur bayi 0-12 bulan yang bisa langsung dipraktikkan di rumah",
+        verified: false,
+      },
+    },
+    positioningData: {
+      selectedOption: {
+        title: "Panduan praktis langkah demi langkah berbasis ritme alami bayi 0-12 bulan dengan checklist rutinitas malam siap pakai",
+      },
+    },
+    offerData: {
+      expressDraft: true,
+      draft: {
+        main_offer: "Ebook Panduan Tidur Nyenyak Bayi 0-12 Bulan + Checklist Rutinitas Malam",
+        promise: "Panduan terstruktur mengenali jendela kantuk bayi dan menata rutinitas tidur malam yang konsisten",
+      },
+    },
+    marketingAngles: {
+      selectedOption: { title: "Bukan Bayinya yang Rewel, Melainkan Sinyal Kantuknya Sering Terlewat" },
+    },
+    copyDirection: {
+      selectedOption: {
+        title: "Tunjukkan friksi malam hari lalu jelaskan mekanisme jendela kantuk & checklist 15 menit sebelum tidur",
+        ctas: ["Pelajari Isi Ebook Tidur Bayi"],
+      },
+    },
+    brandFoundationData: {
+      brandName: "LullabyKecil",
+      communicationStyle: ["Empatik", "Tenang", "Praktis"],
+      visualDirection: "Warm sage green, soft cream, gentle nursery twilight palette",
+    },
+    adsInputState: {},
+    ...overrides,
+  };
+}
+
+function buildBabySleepMockedAiResponse(mode, strategy, withVoiceover = true) {
+  const spoken1 = withVoiceover
+    ? "Bayi sudah menguap tapi tetap menangis saat diletakkan di kasur malam hari?"
+    : "";
+  const spoken2 = withVoiceover
+    ? "Ebook ini memandu jendela kantuk dan checklist rutinitas lima belas menit setiap malam."
+    : "";
+  const spoken3 = withVoiceover
+    ? "Unduh panduan lengkapnya dan mulai terapkan langkah tenang malam ini di rumah."
+    : "";
+
+  const narrationCue =
+    mode === "story_led"
+      ? "Off-screen Indonesian narration with natural Indonesian pronunciation, warm empathetic young-mother vocal character and steady calm tempo, synchronized with the situational visual beats (no forced character lip-sync, music kept subtle beneath voice)"
+      : mode === "product_led"
+      ? "Indonesian product narration with natural Indonesian pronunciation, warm calm parent-mentor vocal character and steady base tempo, synchronized with the product visual beats (no talking-head lip-sync, music kept subtle beneath voice)"
+      : "Indonesian voiceover with natural Indonesian pronunciation, warm clear vocal character and steady base tempo, synchronized with the motion graphic beats (no talking-head lip-sync, music kept subtle beneath voice)";
+
+  const noVoCue =
+    "Instrumental background music and sound effects only, no narrator, no spoken dialogue, no lip-sync (visual preserves clean safe-zone for Indonesian overlay text)";
+
+  const musicS1 = "Warm soft piano & gentle acoustic lullaby bed in warm calm tempo, gentle hook opening";
+  const musicS2 = "Warm soft piano & gentle acoustic lullaby bed evolving smoothly with clearer steady chord support";
+  const musicS3 = "Warm soft piano & gentle acoustic lullaby bed resolving warmly into a calm reassuring cadence";
+
+  const makeFlow = (sceneVisual, cam, spoken, music, sfx) => {
+    const audioBlock = withVoiceover
+      ? `Audio: ${narrationCue}. Spoken script (Indonesian): "${spoken}".`
+      : `Audio: ${noVoCue}.`;
+    return `${sceneVisual} Camera direction: ${cam}. ${audioBlock} Music direction: ${music}. SFX direction: ${sfx}. Duration: 8 seconds.`;
+  };
+
+  const baseVisuals =
+    mode === "product_led"
+      ? [
+          "A 9:16 vertical close-up illustrative concept mockup shot of a sage-green and cream tablet resting on a tidy warm wooden nursery side table displaying a clean baby sleep routine checklist page, soft warm lamp light, clean upper safe-zone negative space",
+          "A 9:16 vertical smooth tilt shot over a sage-green and cream digital ebook concept mockup resting on the tidy warm wooden nursery side table as a parent hand gently swipes to the 15-minute bedtime schedule diagram, soft warm lamp light",
+          "A 9:16 vertical framed close-up of the sage-green and cream ebook cover concept mockup beside a folded cream muslin cloth on the tidy warm wooden nursery side table under warm evening lamp light, clean centered safe-zone space",
+        ]
+      : mode === "motion_led"
+      ? [
+          "A 9:16 vertical kinetic editorial motion graphic animation on a warm soft cream background with sage-green card accent showing a simple clock arc highlighting missed baby sleepy cues, clean minimalist typography safe-zone",
+          "A 9:16 vertical kinetic motion graphic diagram on the warm soft cream background with sage-green geometric progress bars illustrating three calm bedtime steps—dim lights, gentle cue, crib transition",
+          "A 9:16 vertical crisp editorial motion graphic card on the warm soft cream background framed with a sage-green ebook cover icon and clear bottom safe-zone callout frame",
+        ]
+      : [
+          "A 9:16 vertical cinematic situational shot of an Indonesian mother in a cream cotton cardigan standing near a warm wooden baby crib in a softly lit sage-and-cream nursery gently rocking a tired infant during late evening, natural warm bedside glow",
+          "A 9:16 vertical cinematic medium shot in the softly lit sage-and-cream nursery showing the Indonesian mother in the cream cotton cardigan sitting by the bedside lamp reading a sage-green tablet sleep checklist while adjusting the room lamp warmer",
+          "A 9:16 vertical cinematic warm close-up in the softly lit sage-and-cream nursery showing the Indonesian mother in the cream cotton cardigan calmly placing her resting baby in the warm wooden crib under steady amber bedside light",
+        ];
+
+  return {
+    mode,
+    creativeStrategy: strategy,
+    productTitle: "Ebook Panduan Tidur Nyenyak Bayi 0-12 Bulan",
+    summary: {
+      messageFocus: "Mengenali jendela kantuk bayi 0-12 bulan lewat checklist rutinitas 15 menit",
+      marketingAngle: "Bukan Bayinya yang Rewel, Melainkan Sinyal Kantuknya Sering Terlewat",
+      hookIdea: "Bayi sudah menguap tapi tetap menangis saat diletakkan di kasur malam hari?",
+      communicationGoal: "Consideration & edukasi terarah menuju pengenalan isi ebook secara jujur",
+      ctaText: "Pelajari Isi Ebook Tidur Bayi",
+      assetRequirements: [
+        "Mockup cover Ebook Panduan Tidur Nyenyak Bayi 0-12 Bulan (saat ini visual menggunakan concept mockup)",
+        "Cuplikan 1 halaman checklist rutinitas 15 menit",
+      ],
+      editingGuidance:
+        "Pasang overlay Bahasa Indonesia pada area safe-zone atas/bawah, dan gunakan SATU continuous background music bed warm soft piano saat penggabungan klip di editor karena render terpisah di Google Flow tidak menjamin kesinambungan musik identik.",
+    },
+    script: {
+      scene1: {
+        title: "Scene 1: Hook (8 Detik)",
+        objective: "Hook",
+        durationSeconds: 8,
+        visualDescription:
+          mode === "product_led"
+            ? "Concept mockup ilustrasi cover & halaman checklist jadwal tidur bayi pada tablet di meja kayu kamar bernuansa sage-krem (bukan foto aset asli yang diunggah)."
+            : "Visual pembuka yang langsung memotret kebingungan orang tua saat bayi menangis walau sudah mengantuk di malam hari.",
+        cameraDirection: "Gentle 3-second vertical push-in holding clean safe-zone",
+        imagePrompt: `${baseVisuals[0]}, high-craft commercial photography aesthetic --ar 9:16`,
+        googleFlowPrompt: makeFlow(
+          baseVisuals[0],
+          "Gentle 3-second vertical push-in holding clean safe-zone",
+          spoken1,
+          musicS1,
+          "Soft evening room ambience and gentle paper or UI tap SFX"
+        ),
+        spokenScript: spoken1,
+        audioDirection: withVoiceover
+          ? "Suara narator perempuan muda empatik dan tenang, tempo stabil"
+          : "Instrumen piano lembut hangat dengan SFX ruangan malam halus (Tanpa Voiceover)",
+        musicDirection: musicS1,
+        sfxDirection: "Soft evening room ambience and gentle paper or UI tap SFX",
+        overlayText: "Menguap Tapi Tetap Rewel?",
+        subtitleText: spoken1,
+        editingNotes:
+          "Tempatkan overlay teks di area atas safe-zone; bila mode product_led, beri keterangan kecil bahwa tampilan tablet adalah ilustrasi concept mockup.",
+        assetChecklist: ["Judul cover ebook", "Teks overlay hook"],
+      },
+      scene2: {
+        title: "Scene 2: Solution (8 Detik)",
+        objective: "Solution",
+        durationSeconds: 8,
+        visualDescription:
+          "Menjelaskan mekanisme inti ebook: mengenali jendela kantuk bayi 0-12 bulan dan urutan checklist 15 menit sebelum tidur.",
+        cameraDirection: "Slow smooth vertical pan over checklist flow for 4 seconds",
+        imagePrompt: `${baseVisuals[1]}, clean detail focus --ar 9:16`,
+        googleFlowPrompt: makeFlow(
+          baseVisuals[1],
+          "Slow smooth vertical pan over checklist flow for 4 seconds",
+          spoken2,
+          musicS2,
+          "Crisp soft page-turn chime synced to bedtime checklist step highlight"
+        ),
+        spokenScript: spoken2,
+        audioDirection: withVoiceover
+          ? "Narator sama konsisten, intonasi menjelaskan langkah praktis dengan tenang"
+          : "Piano hangat berkembang rapi dengan SFX transisi lembut (Tanpa Voiceover)",
+        musicDirection: musicS2,
+        sfxDirection: "Crisp soft page-turn chime synced to bedtime checklist step highlight",
+        overlayText: "Cek Jendela Kantuk & Rutinitas 15 Menit",
+        subtitleText: spoken2,
+        editingNotes:
+          "Pastikan satu fokus visual terbaca jelas; hindari teks terlalu kecil di luar safe-zone.",
+        assetChecklist: ["Poin isi checklist 15 menit"],
+      },
+      scene3: {
+        title: "Scene 3: CTA (8 Detik)",
+        objective: "CTA",
+        durationSeconds: 8,
+        visualDescription:
+          "Penegasan manfaat praktis ebook panduan tidur bayi dan ajakan satu tindakan jelas untuk mempelajari isi panduan.",
+        cameraDirection: "Steady warm frame holding clear center focus",
+        imagePrompt: `${baseVisuals[2]}, serene evening lighting --ar 9:16`,
+        googleFlowPrompt: makeFlow(
+          baseVisuals[2],
+          "Steady warm frame holding clear center focus",
+          spoken3,
+          musicS3,
+          "Warm soft chime accent closing calmly on CTA cue"
+        ),
+        spokenScript: spoken3,
+        audioDirection: withVoiceover
+          ? "Narator sama konsisten, penekanan hangat meyakinkan pada satu CTA"
+          : "Resolusi musik piano hangat dan chime lembut penutup (Tanpa Voiceover)",
+        musicDirection: musicS3,
+        sfxDirection: "Warm soft chime accent closing calmly on CTA cue",
+        overlayText: "Pelajari Isi Ebook Tidur Bayi",
+        subtitleText: spoken3,
+        editingNotes:
+          "Gunakan satu continuous background music bed lintas 3 scene saat final editing karena klip terpisah Google Flow dapat memiliki variasi timbre audio.",
+        assetChecklist: ["CTA utama & tombol arahan"],
+      },
+    },
+  };
+}
+
+test("MQ01: Marketing context & product facts injected accurately from baby sleep ebook project", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+
+  assert.equal(snapshot.brandName, "LullabyKecil");
+  assert.match(snapshot.audience, /Bayi 0-12 Bulan/i);
+  assert.match(snapshot.painPoint, /tidur malam terputus/i);
+  assert.match(snapshot.positioning, /ritme alami bayi/i);
+  assert.equal(snapshot.offerStatus, "draft_not_approved");
+  assert.equal(snapshot.hasVerifiedSocialProof, false);
+  assert.match(snapshot.brandVisualDirection, /Warm sage green/i);
+
+  const configs = normalizeNonUgcConfigs({}, snapshot);
+  for (const mode of ["product_led", "motion_led", "story_led"]) {
+    const cfg = {
+      ...configs[mode],
+      communicationGoal: "Consideration & edukasi terarah menuju pengenalan isi ebook secara jujur",
+      musicVibe: "Warm soft piano & gentle acoustic lullaby bed",
+    };
+    const payload = buildNonUgcPromptPayload({
+      mode,
+      config: cfg,
+      snapshot,
+      campaignContext: "Konteks Kampanye: Ebook Panduan Tidur Bayi LullabyKecil",
+    });
+
+    assert.match(payload.prompt, /Nama Brand: LullabyKecil/);
+    assert.match(payload.prompt, /Warm sage green, soft cream/);
+    assert.match(payload.prompt, /Empatik, Tenang, Praktis/);
+    assert.match(payload.prompt, /Bayi 0-12 Bulan/i);
+    assert.match(payload.prompt, /ritme alami bayi/i);
+    assert.match(payload.prompt, /Status Offer: draft_not_approved/);
+    assert.match(payload.systemInstruction, /Senior Direct Response Advertising Creative Director and Video Production Director/);
+    assert.match(payload.systemInstruction, /Awareness.*Consideration.*Conversion/i);
+    assert.match(payload.systemInstruction, /0-3 detik pertama/);
+    assert.match(payload.systemInstruction, /NEVER merely mention the product name/i);
+  }
+});
+
+test("MQ02: All 8 creative strategies map to Hook/Solution/CTA plus mode-specific marketing rules", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const configs = normalizeNonUgcConfigs({}, snapshot);
+
+  const expectedStrategyHints = {
+    problem_solution: /Problem Solution -> Scene 1 \(Hook\).*Scene 2 \(Solution\).*Scene 3 \(CTA\)/,
+    product_proof: /Product Proof -> Scene 1 \(Hook\).*Scene 2 \(Solution\).*Scene 3 \(CTA\)/,
+    education: /Education -> Scene 1 \(Hook\).*Scene 2 \(Solution\).*Scene 3 \(CTA\)/,
+    benefit_comparison: /Benefit Comparison -> Scene 1 \(Hook\).*Scene 2 \(Solution\).*Scene 3 \(CTA\)/,
+    transformation: /Transformation -> Scene 1 \(Hook\).*Scene 2 \(Solution\).*Scene 3 \(CTA\)/,
+    objection_handling: /Objection Handling -> Scene 1 \(Hook\).*Scene 2 \(Solution\).*Scene 3 \(CTA\)/,
+    direct_offer: /Direct Offer -> Scene 1 \(Hook\).*Scene 2 \(Solution\).*Scene 3 \(CTA\)/,
+    social_proof: /Social Proof -> Scene 1 \(Hook\).*Scene 2 \(Solution\).*Scene 3 \(CTA\)/,
+  };
+
+  for (const strategy of Object.keys(expectedStrategyHints)) {
+    const cfg = { ...configs.product_led, creativeStrategy: strategy };
+    const payload = buildNonUgcPromptPayload({
+      mode: "product_led",
+      config: cfg,
+      snapshot,
+      campaignContext: "Konteks: Ebook Tidur Bayi",
+    });
+    assert.match(payload.systemInstruction, expectedStrategyHints[strategy]);
+    assert.match(payload.prompt, expectedStrategyHints[strategy]);
+  }
+
+  const productPayload = buildNonUgcPromptPayload({
+    mode: "product_led",
+    config: configs.product_led,
+    snapshot,
+    campaignContext: "Konteks: Ebook Tidur Bayi",
+  });
+  assert.match(productPayload.systemInstruction, /jangan menyamarkan mockup AI sebagai produk asli/i);
+
+  const motionPayload = buildNonUgcPromptPayload({
+    mode: "motion_led",
+    config: configs.motion_led,
+    snapshot,
+    campaignContext: "Konteks: Ebook Tidur Bayi",
+  });
+  assert.match(motionPayload.systemInstruction, /Satu fokus visual dan satu informasi utama per scene/i);
+  assert.match(motionPayload.systemInstruction, /Hindari visual abstrak atau dekoratif yang tidak memiliki makna pemasaran/i);
+
+  const storyPayload = buildNonUgcPromptPayload({
+    mode: "story_led",
+    config: configs.story_led,
+    snapshot,
+    campaignContext: "Konteks: Ebook Tidur Bayi",
+  });
+  assert.match(storyPayload.systemInstruction, /hubungan sebab-akibat yang logis/i);
+  assert.match(storyPayload.systemInstruction, /turning point pada Scene 2/i);
+});
+
+test("MQ03: Anti-fabrication & unverified evidence/offer/asset honesty guards work strictly", () => {
+  const unverifiedProject = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(unverifiedProject);
+  const configs = normalizeNonUgcConfigs({}, snapshot);
+
+  const socialProofPayload = buildNonUgcPromptPayload({
+    mode: "product_led",
+    config: { ...configs.product_led, creativeStrategy: "social_proof" },
+    snapshot,
+    campaignContext: "Konteks: Ebook Tidur Bayi",
+  });
+  assert.match(socialProofPayload.systemInstruction, /hasVerifiedSocialProof = false/);
+  assert.match(socialProofPayload.systemInstruction, /DILARANG mengarang testimoni/);
+  assert.match(socialProofPayload.systemInstruction, /ASET VISUAL PRODUK AKTUAL BELUM TERSEDIA/);
+  assert.match(socialProofPayload.systemInstruction, /concept mockup/);
+  assert.match(socialProofPayload.prompt, /Harga\/promo belum terkonfirmasi — JANGAN mengarang nominal harga\/diskon\/bonus/);
+
+  // Recommendation validator blocks hallucinated social_proof when proof is unverified
+  const rec = validateVideoRecommendation(
+    {
+      recommendedMode: "product_led",
+      modeRationale: "Cocok menampilkan contoh checklist ebook.",
+      alternativeModes: [
+        { mode: "story_led", reason: "Menggambarkan rutinitas malam." },
+        { mode: "motion_led", reason: "Memvisualisasikan jendela kantuk." },
+      ],
+      creativeStrategy: "social_proof",
+      strategicConfig: {
+        messageFocus: "Checklist tidur bayi",
+        marketingAngle: "Sinyal kantuk",
+        hook: "Bayi rewel malam?",
+        communicationGoal: "Consideration",
+        cta: "Pelajari isi ebook",
+      },
+      talentConfig: {
+        talentNeeded: false,
+        roleLabel: "Tanpa Talent",
+        gender: "none",
+        ageRange: "none",
+        targetDemographic: "Tidak memerlukan talent",
+        characterStyleNote: "Fokus halaman ebook",
+      },
+      productionConfig: {
+        visualStyle: "Warm sage cream",
+        cameraDirection: "Slow top-down slide",
+        pacing: "Stabil 8 detik per scene",
+        audioStyle: "voiceover_id",
+        musicVibe: "Warm soft piano",
+        voiceoverNeeded: true,
+        assetNeeded: true,
+        assetChecklist: ["Mockup cover"],
+        sceneFocus: { scene1: "Hook", scene2: "Solution", scene3: "CTA" },
+      },
+      warnings: [],
+    },
+    snapshot
+  );
+  assert.equal(rec.creativeStrategy, "product_proof");
+  assert.ok(rec.warnings.some((w) => /Social Proof dialihkan/i.test(w)));
+
+  // Mocked AI pack preserves honest concept mockup disclosure without invented pricing
+  const mockedAi = buildBabySleepMockedAiResponse("product_led", "education", true);
+  const pack = parseAndNormalizeNonUgcPack(mockedAi, "product_led", {
+    ...configs.product_led,
+    audioMode: "voiceover_id",
+  });
+  const fullText = buildNonUgcFullPackText(pack, configs.product_led);
+  assert.match(fullText, /concept mockup/i);
+  assert.doesNotMatch(fullText, /Rp\s*\d|diskon\s*50%|terjual\s*10\.000/i);
+});
+
+test("MQ04: Visual continuity rules enforce standalone repeated descriptors & palette consistency", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const configs = normalizeNonUgcConfigs({}, snapshot);
+
+  const payload = buildNonUgcPromptPayload({
+    mode: "story_led",
+    config: configs.story_led,
+    snapshot,
+    campaignContext: "Konteks: Ebook Tidur Bayi",
+  });
+
+  assert.match(payload.systemInstruction, /Visual Continuity Plan/);
+  assert.match(payload.systemInstruction, /MUST work standalone: explicitly repeat concrete visual descriptors/);
+  assert.match(payload.systemInstruction, /instead of bare phrases like "same woman", "same product", or "same room"/);
+  assert.match(payload.systemInstruction, /Warm sage green, soft cream/);
+
+  const mockedAi = buildBabySleepMockedAiResponse("story_led", "transformation", true);
+  const pack = parseAndNormalizeNonUgcPack(mockedAi, "story_led", {
+    ...configs.story_led,
+    audioMode: "voiceover_id",
+  });
+  for (const key of ["scene1", "scene2", "scene3"]) {
+    assert.match(pack.script[key].imagePrompt, /Indonesian mother in a cream cotton cardigan|Indonesian mother in the cream cotton cardigan/);
+    assert.match(pack.script[key].imagePrompt, /sage-and-cream nursery/);
+    assert.match(pack.script[key].googleFlowPrompt, /Indonesian mother in (?:a|the) cream cotton cardigan/);
+    assert.doesNotMatch(pack.script[key].googleFlowPrompt, /\b(?:same woman|same product|same room)\b/i);
+  }
+});
+
+test("MQ05: Audio continuity rules unify narrator profile, single music identity, and editing bed notice", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const configs = normalizeNonUgcConfigs({}, snapshot);
+
+  const payload = buildNonUgcPromptPayload({
+    mode: "product_led",
+    config: { ...configs.product_led, audioMode: "voiceover_id", musicVibe: "Warm soft piano & gentle acoustic lullaby bed" },
+    snapshot,
+    campaignContext: "Konteks: Ebook Tidur Bayi",
+  });
+
+  assert.match(payload.systemInstruction, /Audio Continuity Plan/);
+  assert.match(payload.systemInstruction, /KONSISTENSI PROFIL NARATOR di seluruh 3 scene/);
+  assert.match(payload.systemInstruction, /ONE coherent musical identity/);
+  assert.match(payload.systemInstruction, /ONE continuous background music bed during final video editing\/assembly/);
+  assert.match(payload.systemInstruction, /NEVER promise identical voice timbre or seamless music generation from separate Google Flow renders/);
+  assert.match(payload.systemInstruction, /scene-specific SFX matched to each scene's concrete visual action/);
+
+  const cues = resolveNonUgcSceneAudioCues({
+    mode: "story_led",
+    audioMode: "voiceover_id",
+    musicVibe: "Warm soft piano & gentle acoustic lullaby bed",
+  });
+  assert.match(cues.audioInstruction, /consistent vocal character and steady base tempo/);
+  assert.match(cues.audioInstruction, /music kept subtle beneath voice/);
+
+  const mockedAi = buildBabySleepMockedAiResponse("story_led", "problem_solution", true);
+  const pack = parseAndNormalizeNonUgcPack(mockedAi, "story_led", {
+    ...configs.story_led,
+    audioMode: "voiceover_id",
+    musicVibe: "Warm soft piano & gentle acoustic lullaby bed",
+  });
+  assert.match(pack.summary.editingGuidance, /continuous background music bed/i);
+  assert.match(pack.summary.editingGuidance, /tidak menjamin kesinambungan musik identik/i);
+  assert.notEqual(pack.script.scene1.sfxDirection, pack.script.scene2.sfxDirection);
+  assert.notEqual(pack.script.scene2.sfxDirection, pack.script.scene3.sfxDirection);
+});
+
+test("MQ06: Google Flow prompt precision, 8-element canonical check & strict idempotency", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const configs = normalizeNonUgcConfigs({}, snapshot);
+
+  for (const mode of ["product_led", "motion_led", "story_led"]) {
+    for (const audioMode of ["voiceover_id", "music_sfx_only"]) {
+      const mocked = buildBabySleepMockedAiResponse(mode, "education", audioMode === "voiceover_id");
+      const cfg = {
+        ...configs[mode],
+        audioMode,
+        musicVibe: "Warm soft piano & gentle acoustic lullaby bed",
+      };
+      const pack = parseAndNormalizeNonUgcPack(mocked, mode, cfg);
+
+      for (const key of ["scene1", "scene2", "scene3"]) {
+        const prompt = pack.script[key].googleFlowPrompt;
+        assert.ok(prompt.startsWith("A 9:16 vertical "));
+        assert.equal((prompt.match(/Camera direction:/gi) || []).length, 1);
+        assert.equal((prompt.match(/Audio:/gi) || []).length, 1);
+        assert.equal((prompt.match(/Music direction:/gi) || []).length, 1);
+        assert.equal((prompt.match(/SFX direction:/gi) || []).length, 1);
+        assert.equal((prompt.match(/Duration:\s*8 seconds\./gi) || []).length, 1);
+        assert.match(prompt, /Duration:\s*8 seconds\.$/);
+
+        if (audioMode === "voiceover_id") {
+          assert.equal((prompt.match(/Spoken script \(Indonesian\):/gi) || []).length, 1);
+          assert.ok(prompt.includes(`"${pack.script[key].spokenScript}"`));
+        } else {
+          assert.doesNotMatch(prompt, /Spoken script/i);
+          assert.match(prompt, /no narrator, no spoken dialogue, no lip-sync/i);
+        }
+
+        // Strict idempotency check
+        const formattedAgain = formatNonUgcGoogleFlowPrompt({
+          mode,
+          audioMode,
+          musicVibe: cfg.musicVibe,
+          scene: pack.script[key],
+          cameraDirectionFallback: cfg.cameraDirection,
+        });
+        assert.equal(formattedAgain, prompt);
+      }
+    }
+  }
+
+  // Dirty duplicated headers get stripped and normalized once cleanly
+  const duplicatedDirty = formatNonUgcGoogleFlowPrompt({
+    mode: "product_led",
+    audioMode: "voiceover_id",
+    musicVibe: "Warm soft piano bed",
+    scene: {
+      cameraDirection: "Gentle 3-second vertical push-in",
+      spokenScript: "Ebook ini memandu jendela kantuk dan checklist rutinitas malam.",
+      sfxDirection: "Soft page-turn chime",
+      googleFlowPrompt:
+        "A 9:16 vertical close-up illustrative mockup of a sage-green tablet on a wooden side table. Camera direction: Old cam. Camera direction: Another cam. Audio: Old audio. Duration: 8 seconds.",
+    },
+  });
+  assert.equal((duplicatedDirty.match(/Camera direction:/gi) || []).length, 1);
+  assert.equal((duplicatedDirty.match(/Audio:/gi) || []).length, 1);
+  assert.equal((duplicatedDirty.match(/Duration:\s*8 seconds\./gi) || []).length, 1);
+  assert.equal(
+    formatNonUgcGoogleFlowPrompt({
+      mode: "product_led",
+      audioMode: "voiceover_id",
+      musicVibe: "Warm soft piano bed",
+      scene: {
+        cameraDirection: "Gentle 3-second vertical push-in",
+        spokenScript: "Ebook ini memandu jendela kantuk dan checklist rutinitas malam.",
+        sfxDirection: "Soft page-turn chime",
+        googleFlowPrompt: duplicatedDirty,
+      },
+    }),
+    duplicatedDirty
+  );
+});
+
+test("MQ07: Exact Indonesian spokenScript preservation across script, prompts, full pack & Campaign Pack", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const configs = normalizeNonUgcConfigs({}, snapshot);
+
+  for (const mode of ["product_led", "motion_led", "story_led"]) {
+    const mocked = buildBabySleepMockedAiResponse(mode, "problem_solution", true);
+    const cfg = {
+      ...configs[mode],
+      audioMode: "voiceover_id",
+      musicVibe: "Warm soft piano & gentle acoustic lullaby bed",
+    };
+    const pack = parseAndNormalizeNonUgcPack(mocked, mode, cfg);
+
+    const exactScripts = [
+      "Bayi sudah menguap tapi tetap menangis saat diletakkan di kasur malam hari?",
+      "Ebook ini memandu jendela kantuk dan checklist rutinitas lima belas menit setiap malam.",
+      "Unduh panduan lengkapnya dan mulai terapkan langkah tenang malam ini di rumah.",
+    ];
+
+    const sceneKeys = ["scene1", "scene2", "scene3"];
+    sceneKeys.forEach((key, idx) => {
+      const expectedLine = exactScripts[idx];
+      assert.equal(pack.script[key].spokenScript, expectedLine);
+      assert.ok(buildNonUgcSceneScriptText(pack.script[key], pack, cfg).includes(expectedLine));
+      assert.ok(buildNonUgcSceneVideoPrompt(pack.script[key], pack, cfg).includes(`"${expectedLine}"`));
+    });
+
+    const allVideoPrompts = buildNonUgcAllVideoPromptsText(pack, cfg);
+    const fullPackText = buildNonUgcFullPackText(pack, cfg);
+    for (const line of exactScripts) {
+      assert.ok(allVideoPrompts.includes(`"${line}"`));
+      assert.ok(fullPackText.includes(line));
+    }
+
+    const campaignProject = createBabySleepEbookProject({
+      adsInputState: {
+        selectedVideoPackMode: mode,
+        nonUgcConfigs: { ...configs, [mode]: cfg },
+        nonUgcOutputs: { [mode]: pack },
+      },
+    });
+    const campaignPack = buildMetaAdsCampaignPack(campaignProject);
+    assert.equal(campaignPack.video_ads.length, 1);
+    assert.equal(campaignPack.video_ads[0].production_mode, mode);
+    campaignPack.video_ads[0].scenes.forEach((s, idx) => {
+      assert.equal(s.spokenScript, exactScripts[idx]);
+      assert.ok(s.googleFlowPrompt.includes(`"${exactScripts[idx]}"`));
+    });
+  }
+});
+
+test("MQ08: Music + SFX Only integrity across all 3 Non-UGC modes for baby sleep ebook", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const configs = normalizeNonUgcConfigs({}, snapshot);
+
+  for (const mode of ["product_led", "motion_led", "story_led"]) {
+    const mocked = buildBabySleepMockedAiResponse(mode, "benefit_comparison", false);
+    const cfg = {
+      ...configs[mode],
+      audioMode: "music_sfx_only",
+      musicVibe: "Warm soft piano & gentle acoustic lullaby bed",
+    };
+    const pack = parseAndNormalizeNonUgcPack(mocked, mode, cfg);
+
+    for (const key of ["scene1", "scene2", "scene3"]) {
+      assert.equal(pack.script[key].spokenScript, "");
+      const scriptText = buildNonUgcSceneScriptText(pack.script[key], pack, cfg);
+      const flowText = buildNonUgcSceneVideoPrompt(pack.script[key], pack, cfg);
+      assert.match(scriptText, /Tanpa narasi/);
+      assert.match(scriptText, /Arahan Musik:/);
+      assert.match(scriptText, /Arahan SFX:/);
+      assert.doesNotMatch(flowText, /Spoken script/i);
+      assert.doesNotMatch(flowText, /\bIndonesian narration\b|\bIndonesian voiceover\b/i);
+      assert.match(flowText, /no narrator, no spoken dialogue, no lip-sync/i);
+    }
+
+    // Contradictory narration header gets cleaned when formatted as music_sfx_only
+    const cleaned = formatNonUgcGoogleFlowPrompt({
+      mode,
+      audioMode: "music_sfx_only",
+      musicVibe: cfg.musicVibe,
+      scene: {
+        cameraDirection: "Slow vertical pan",
+        spokenScript: "",
+        googleFlowPrompt:
+          "A 9:16 vertical sage-and-cream nursery frame. Camera direction: Slow pan. Audio: Indonesian narration with natural pronunciation. Music direction: Old beat. SFX direction: Soft chime. Duration: 8 seconds.",
+      },
+    });
+    assert.doesNotMatch(cleaned, /Indonesian narration/i);
+    assert.match(cleaned, /no narrator, no spoken dialogue, no lip-sync/i);
+  }
+});
+
+test("MQ09: UGC protected baseline and Human Led flow remain intact", () => {
+  const ugcSource = readSource("src/components/workflow/UGCCharacterFlow.tsx");
+  for (const requiredSymbol of [
+    "function buildSceneScriptText",
+    "function buildCharacterDescriptor",
+    "function formatNarrativeGoogleFlowPrompt",
+    "function buildFallbackGoogleFlowPrompt",
+    "function getCharacterImagePrompt",
+    "function getSceneImagePrompt",
+    "function getAllImagePromptsText",
+    "speaking in Indonesian synchronizing to:",
+  ]) {
+    assert.ok(ugcSource.includes(requiredSymbol), `Missing UGC baseline symbol: ${requiredSymbol}`);
+  }
+
+  const project2Scene = createBabySleepEbookProject({
+    adsInputState: {
+      selectedVideoPackMode: "human_led",
+      ugcOutput: {
+        formatMode: "2_scene",
+        digitalProductTitle: "Ebook Panduan Tidur Nyenyak Bayi 0-12 Bulan",
+        characterProfile: { id: "c-ibu", name: "Nadia", gender: "female", ageRange: "26-35", speakingStyle: "Hangat, empatik, tenang" },
+        googleFlowPrompts: {
+          scene1Prompt: 'A 9:16 vertical close-up shot of Nadia in a warm sage nursery. The creator delivers a realistic monologue directly to the camera with natural mouth movements speaking in Indonesian synchronizing to: "Bayi sudah mengantuk tapi masih rewel malam?". Natural warm lamp lighting, UGC style, 8 seconds.',
+          scene2Prompt: 'A 9:16 vertical medium shot of Nadia showing the ebook checklist on a tablet. The creator delivers a realistic monologue directly to the camera with natural mouth movements speaking in Indonesian synchronizing to: "Coba ikuti checklist rutinitas malam lima belas menit ini.". Natural warm lamp lighting, UGC style, 8 seconds.',
+        },
+        script: {
+          scene1: { title: "Scene 1: Hook (8 Detik)", visualDescription: "V1", audioScript: "Bayi sudah mengantuk tapi masih rewel malam?", onScreenText: "Bayi Rewel Malam?" },
+          scene2: { title: "Scene 2: Solution (8 Detik)", visualDescription: "V2", audioScript: "Coba ikuti checklist rutinitas malam lima belas menit ini.", onScreenText: "Checklist 15 Menit" },
+        },
+      },
+    },
+  });
+  const campaignPack = buildMetaAdsCampaignPack(project2Scene);
+  assert.equal(campaignPack.video_ads[0].production_mode, "human_led");
+  assert.equal(campaignPack.video_ads[0].scenes.length, 2);
+  assert.equal(campaignPack.video_ads[0].scenes[0].spokenScript, "Bayi sudah mengantuk tapi masih rewel malam?");
+});
+
+test("MQ10: Legacy/existing project normalization, backup roundtrip & Campaign Pack compatibility preserved", async () => {
+  const configs = createDefaultNonUgcConfig("product_led");
+  const productPack = parseAndNormalizeNonUgcPack(
+    buildBabySleepMockedAiResponse("product_led", "product_proof", true),
+    "product_led",
+    { ...configs, audioMode: "voiceover_id" }
+  );
+  const outputFingerprint = computeModeOutputFingerprint("product_led", {
+    adsInputState: {
+      nonUgcOutputs: {
+        product_led: productPack,
+      },
+    },
+  });
+  const legacyProject = createBabySleepEbookProject({
+    adsInputState: {
+      activeVideoMode: "product_led",
+      selectedVideoPackMode: "product_led",
+      nonUgcConfigs: normalizeNonUgcConfigs({ product_led: configs }),
+      nonUgcOutputs: {
+        product_led: productPack,
+      },
+      videoProductionStatuses: {
+        product_led: "video_rendered",
+      },
+      videoRenderMetadata: {
+        product_led: {
+          rendered: true,
+          renderedAt: "2026-01-01T00:00:00.000Z",
+          outputFingerprint,
+        },
+      },
+    },
+  });
+
+  const normalized = normalizeProject(legacyProject);
+  assert.ok(normalized);
+  assert.equal(resolveInitialVideoMode(normalized.adsInputState), "product_led");
+  assert.equal(resolveSelectedVideoPackMode(normalized.adsInputState), "product_led");
+
+  const status = resolveModeProductionStatus("product_led", normalized);
+  assert.equal(status, "video_rendered");
+
+  const backupObj = await makeProjectBackup(normalized, "dev-video-test");
+  const parsed = await parseProjectBackup(JSON.stringify(backupObj));
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].adsInputState.selectedVideoPackMode, "product_led");
+
+  const resolvedPack = resolveCampaignPackVideoAds(normalized);
+  assert.equal(resolvedPack.selectedMode, "product_led");
+  assert.equal(resolvedPack.hasOutput, true);
+  assert.equal(resolvedPack.items.length, 1);
+  assert.equal(resolvedPack.items[0].scenes.length, 3);
+});
+
+
 
 
 
