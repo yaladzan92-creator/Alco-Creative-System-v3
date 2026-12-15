@@ -181,6 +181,8 @@ export interface NonUgcSceneOutput {
   googleFlowPrompt: string;
   spokenScript: string;
   audioDirection: string;
+  musicDirection?: string;
+  sfxDirection?: string;
   overlayText: string;
   subtitleText: string;
   editingNotes: string;
@@ -221,6 +223,7 @@ export interface NonUgcProductionPack {
 export interface VideoRenderMetadataItem {
   outputFingerprint: string;
   confirmedAt: string;
+  reviewedAt?: string;
 }
 
 export interface VideoRecommendationOutput {
@@ -1007,10 +1010,27 @@ export function buildNonUgcPromptPayload(params: {
   const profile = NON_UGC_PROMPT_PROFILES[mode];
   const strategyMeta = CREATIVE_STRATEGIES[config.creativeStrategy] || CREATIVE_STRATEGIES.problem_solution;
   const assetsSummary = config.productAssets.map((a) => `${a.kind}: ${a.label}${a.notes ? ` (${a.notes})` : ""}`);
+
+  const modeNarrationStyle =
+    mode === "story_led"
+      ? "off-screen Indonesian narration with natural Indonesian pronunciation (tanpa memaksa karakter di layar melakukan lip-sync)"
+      : mode === "product_led"
+      ? "Indonesian product narration with natural Indonesian pronunciation (tanpa memaksa talking-head lip-sync)"
+      : "Indonesian voiceover with natural Indonesian pronunciation yang tersinkron dengan visual grafis (tanpa narator talking-head lip-sync)";
+
   const voInstruction =
     config.audioMode === "voiceover_id"
-      ? "Sertakan naskah Voiceover Bahasa Indonesia yang natural dan realistis untuk diucapkan dalam 8 detik (panduan estimasi ~12-20 kata, batas estimasi wajar ~22 kata per scene; jumlah kata hanyalah estimasi pacing, bukan jaminan durasi ucapan aktual)."
-      : "Mode audio adalah Musik + SFX tanpa Voiceover (isi 'spokenScript' dengan string kosong ''). Tonjolkan 'overlayText' dan 'audioDirection' (musik/SFX).";
+      ? `Sertakan naskah Voiceover Bahasa Indonesia ('spokenScript') yang natural dan realistis untuk 8 detik (target 12-20 kata, batas estimasi wajar ~22 kata / 190 karakter per scene; jumlah kata hanyalah estimasi pacing, bukan jaminan durasi ucapan aktual). Gunakan gaya audio: ${modeNarrationStyle}. Dalam 'googleFlowPrompt', masukkan kutipan persis 'spokenScript' berbahasa Indonesia dalam tanda kutip ("..."), instruksikan ${modeNarrationStyle}, sinkronkan alur voiceover dengan beat visual, sertakan Music direction ('${config.musicVibe}') dan sound effects (SFX) yang relevan, dan jangan memaksa karakter melakukan lip-sync.`
+      : `Mode audio adalah Musik + SFX tanpa Voiceover: WAJIB isi 'spokenScript' dengan string kosong '' dan JANGAN membuat dialog lisan, narator, atau instruksi lip-sync. Pertahankan teks overlay Bahasa Indonesia pada 'overlayText' dan 'editingNotes'. Dalam 'googleFlowPrompt', instruksikan background music ('${config.musicVibe}') dan sound effects (SFX) yang relevan, serta nyatakan secara eksplisit no narrator, no spoken dialogue, no lip-sync.`;
+
+  const googleFlowAudioExample =
+    config.audioMode === "voiceover_id"
+      ? mode === "story_led"
+        ? 'A 9:16 vertical cinematic ... Camera direction: ... Audio: Off-screen Indonesian narration with natural Indonesian pronunciation, synchronized with the visual beats (no forced character lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
+        : mode === "product_led"
+        ? 'A 9:16 vertical ... Camera direction: ... Audio: Indonesian product narration with natural Indonesian pronunciation, synchronized with the product visual beats (no talking-head lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
+        : 'A 9:16 vertical motion graphic ... Camera direction: ... Audio: Indonesian voiceover with natural Indonesian pronunciation, synchronized with the motion graphic beats (no talking-head lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
+      : 'A 9:16 vertical ... Camera direction: ... Audio: Instrumental background music and sound effects only, no narrator, no spoken dialogue, no lip-sync. Music direction: ... SFX direction: ... Duration: 8 seconds.';
 
   const systemInstruction = `You are a ${profile.roleTitle} specializing in 9:16 Meta Ads for digital products.
 Generate a canonical 3-Scene Video Production Pack (Scene 1: Hook 8s, Scene 2: Solution 8s, Scene 3: CTA 8s; total 24s; 9:16 vertical) specifically tailored for production mode "${mode}" and creative strategy "${strategyMeta.label}".
@@ -1025,7 +1045,7 @@ CANONICAL LANGUAGE & FORMAT RULES:
 1. Exactly 3 scenes: scene1 (Hook, 8s duration), scene2 (Solution, 8s duration), scene3 (CTA, 8s duration).
 2. "visualDescription", "spokenScript", "audioDirection", "overlayText", "subtitleText", "editingNotes", and "assetChecklist" MUST be in Bahasa Indonesia.
 3. "imagePrompt" MUST be in detailed English, specifying vertical 9:16 aspect ratio (--ar 9:16).
-4. "googleFlowPrompt" MUST be in detailed English, single cohesive narrative string. ${profile.flowFormulaGuidance}
+4. "googleFlowPrompt" MUST be in detailed English (except the exact Indonesian spokenScript inside double quotes when voiceover is active), single cohesive narrative string. ${profile.flowFormulaGuidance} Include explicit Camera direction, Audio instruction, Music direction, SFX direction, and Duration: 8 seconds.
 5. ${voInstruction}
 6. Never fabricate testimonials, fake numbers, or unconfirmed product features. If offerStatus is not "approved", keep CTA grounded and avoid inventing unverified prices/bonuses.
 
@@ -1048,11 +1068,13 @@ Return ONLY valid JSON matching this EXACT schema:
       "title": "Scene 1: Hook (8 Detik)",
       "objective": "Hook",
       "visualDescription": "Deskripsi adegan visual Bahasa Indonesia",
-      "cameraDirection": "Camera & motion cue (English or mixed technical)",
+      "cameraDirection": "Camera & motion cue",
       "imagePrompt": "Vertical 9:16 high-craft reference image prompt in English (--ar 9:16)",
-      "googleFlowPrompt": "A 9:16 vertical ... 8 seconds.",
-      "spokenScript": "Naskah VO Bahasa Indonesia atau '' jika tanpa VO",
+      "googleFlowPrompt": "${googleFlowAudioExample.replace(/"/g, '\\"')}",
+      "spokenScript": "Naskah VO Bahasa Indonesia (12-20 kata) atau '' jika tanpa VO",
       "audioDirection": "Arahan musik/SFX/intonasi VO Bahasa Indonesia",
+      "musicDirection": "Background music style & progression",
+      "sfxDirection": "Relevant sound effects synced to visual transitions",
       "overlayText": "Teks overlay editing singkat akurat Bahasa Indonesia (max 7 kata)",
       "subtitleText": "Subtitle mobile Bahasa Indonesia",
       "editingNotes": "Instruksi penempatan teks/aset saat editing",
@@ -1064,9 +1086,11 @@ Return ONLY valid JSON matching this EXACT schema:
       "visualDescription": "...",
       "cameraDirection": "...",
       "imagePrompt": "... (--ar 9:16)",
-      "googleFlowPrompt": "A 9:16 vertical ... 8 seconds.",
+      "googleFlowPrompt": "${googleFlowAudioExample.replace(/"/g, '\\"')}",
       "spokenScript": "...",
       "audioDirection": "...",
+      "musicDirection": "...",
+      "sfxDirection": "...",
       "overlayText": "...",
       "subtitleText": "...",
       "editingNotes": "...",
@@ -1078,9 +1102,11 @@ Return ONLY valid JSON matching this EXACT schema:
       "visualDescription": "...",
       "cameraDirection": "...",
       "imagePrompt": "... (--ar 9:16)",
-      "googleFlowPrompt": "A 9:16 vertical ... 8 seconds.",
+      "googleFlowPrompt": "${googleFlowAudioExample.replace(/"/g, '\\"')}",
       "spokenScript": "...",
       "audioDirection": "...",
+      "musicDirection": "...",
+      "sfxDirection": "...",
       "overlayText": "...",
       "subtitleText": "...",
       "editingNotes": "...",
@@ -1252,9 +1278,211 @@ function tokenizeComparable(text: string): string[] {
 }
 
 function stripValidNoSpeechNegations(text: string): string {
+  const noSpeechTerm =
+    "(?:(?:forced\\s+|character\\s+|talking[- ]head\\s+)?(?:spoken\\s+dialogue|voiceover|voice[- ]?over|vo|narasi|narator|narrator|monologue|dialog|dialogue|ucapan|bicara|berbicara|speech|talking|narration|lip[- ]?sync))";
   return text
-    .replace(/\b(?:tanpa|no|without|non[- ]?)\s*(?:voiceover|voice[- ]?over|vo|narasi|narator|dialog|ucapan|bicara|speech|talking|narration|lip[- ]?sync)\b/gi, " ")
+    .replace(
+      new RegExp(
+        `\\b(?:tanpa|no|without|non[- ]?)\\s*${noSpeechTerm}(?:\\s*(?:,|\\/|or|and|atau|dan)\\s*(?:(?:tanpa|no|without)\\s+)?${noSpeechTerm})*\\b`,
+        "gi"
+      ),
+      " "
+    )
     .replace(/\b(?:music|musik|sfx|audio|instrument(?:al)?)\s*(?:only|saja|murni)\b/gi, " ");
+}
+
+const NON_UGC_MODE_NARRATION_INSTRUCTION: Record<NonUgcProductionMode, string> = {
+  story_led:
+    "Off-screen Indonesian narration with natural Indonesian pronunciation, synchronized with the situational visual beats (no forced character lip-sync)",
+  product_led:
+    "Indonesian product narration with natural Indonesian pronunciation, synchronized with the product visual beats (no talking-head lip-sync)",
+  motion_led:
+    "Indonesian voiceover with natural Indonesian pronunciation, synchronized with the motion graphic beats (no talking-head lip-sync)",
+};
+
+const NON_UGC_DEFAULT_SFX: Record<NonUgcProductionMode, string> = {
+  product_led: "Subtle UI tap, page-turn, and clean transition SFX synced to visual beats",
+  motion_led: "Crisp kinetic whoosh, card pop, and clean transition SFX synced to motion",
+  story_led: "Subtle natural room ambience and soft movement foley SFX",
+};
+
+function extractClauseFromAudioDirection(rawAudioDirection: string, kind: "music" | "sfx"): string {
+  if (!rawAudioDirection.trim()) return "";
+  const parts = rawAudioDirection
+    .split(/\s*(?:\+|;|\n|\|)\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const musicRe = /\b(?:music|musik|beat|acoustic|akustik|piano|ambient|instrumental|chord|lo-?fi|electronic|synth|upbeat|tempo|melody|melodi|progress)\b/i;
+  const sfxRe = /\b(?:sfx|sound\s*effect|efek\s*suara|efek|whoosh|click|klik|chime|pop|swoosh|typing|ketik|foley|transition|transisi|notif|bell|snap|ambience|ambien)\b/i;
+  const voOnlyRe = /^(?:vo|voiceover|narasi|narator)\b/i;
+
+  for (const part of parts) {
+    if (kind === "music" && musicRe.test(part) && !sfxRe.test(part)) return part;
+    if (kind === "sfx" && sfxRe.test(part)) return part;
+  }
+  if (kind === "music") {
+    const fallbackPart = parts.find((p) => musicRe.test(p) || (!voOnlyRe.test(p) && !sfxRe.test(p)));
+    return fallbackPart || "";
+  }
+  return "";
+}
+
+export function resolveNonUgcSceneAudioCues(params: {
+  mode: NonUgcProductionMode;
+  audioMode: NonUgcAudioMode;
+  audioDirection?: string;
+  musicDirection?: string;
+  sfxDirection?: string;
+  musicVibe?: string;
+}): {
+  audioInstruction: string;
+  musicDirection: string;
+  sfxDirection: string;
+  audioDirectionSummary: string;
+} {
+  const { mode, audioMode } = params;
+  const rawAudioDir = toScalarString(params.audioDirection, "").trim();
+  const explicitMusic = toScalarString(params.musicDirection, "").trim();
+  const explicitSfx = toScalarString(params.sfxDirection, "").trim();
+  const fallbackMusicVibe = toScalarString(params.musicVibe, "").trim();
+
+  const resolvedMusic =
+    explicitMusic ||
+    extractClauseFromAudioDirection(rawAudioDir, "music") ||
+    fallbackMusicVibe ||
+    (audioMode === "music_sfx_only"
+      ? "Modern instrumental background music matching pacing"
+      : "Subtle clean background music bed supporting narration");
+
+  const resolvedSfx =
+    explicitSfx ||
+    extractClauseFromAudioDirection(rawAudioDir, "sfx") ||
+    NON_UGC_DEFAULT_SFX[mode];
+
+  if (audioMode === "voiceover_id") {
+    const audioInstruction = NON_UGC_MODE_NARRATION_INSTRUCTION[mode];
+    const audioDirectionSummary = rawAudioDir || `VO Bahasa Indonesia (${mode === "story_led" ? "off-screen narration" : mode === "product_led" ? "product narration" : "voiceover"}) + ${resolvedMusic}`;
+    return {
+      audioInstruction,
+      musicDirection: resolvedMusic,
+      sfxDirection: resolvedSfx,
+      audioDirectionSummary,
+    };
+  }
+
+  const audioInstruction =
+    "Instrumental background music and sound effects only, no narrator, no spoken dialogue, no lip-sync (visual preserves clean safe-zone for Indonesian overlay text)";
+  const audioDirectionSummary =
+    rawAudioDir || `${resolvedMusic} + ${resolvedSfx} (Tanpa Voiceover)`;
+
+  return {
+    audioInstruction,
+    musicDirection: resolvedMusic,
+    sfxDirection: resolvedSfx,
+    audioDirectionSummary,
+  };
+}
+
+export interface FormatNonUgcGoogleFlowParams {
+  mode: NonUgcProductionMode;
+  scene: Partial<NonUgcSceneOutput> & {
+    sceneKey?: "scene1" | "scene2" | "scene3";
+    googleFlowPrompt?: string;
+    visualDescription?: string;
+    cameraDirection?: string;
+    spokenScript?: string;
+    audioDirection?: string;
+    musicDirection?: string;
+    sfxDirection?: string;
+    overlayText?: string;
+    durationSeconds?: number;
+  };
+  audioMode: NonUgcAudioMode;
+  musicVibe?: string;
+  cameraDirectionFallback?: string;
+}
+
+export function formatNonUgcGoogleFlowPrompt(params: FormatNonUgcGoogleFlowParams): string {
+  const { mode, scene, audioMode, musicVibe, cameraDirectionFallback } = params;
+  const actualSpoken = toScalarString(scene.spokenScript, "").replace(/^"+|"+$/g, "").trim();
+  const rawFlow = toScalarString(scene.googleFlowPrompt, "").trim();
+  const cues = resolveNonUgcSceneAudioCues({
+    mode,
+    audioMode,
+    audioDirection: scene.audioDirection,
+    musicDirection: scene.musicDirection,
+    sfxDirection: scene.sfxDirection,
+    musicVibe,
+  });
+  const cameraDir =
+    toScalarString(scene.cameraDirection, "").trim() ||
+    toScalarString(cameraDirectionFallback, "").trim() ||
+    "Vertical 9:16 dynamic shot";
+
+  // Idempotency check if prompt already has complete structured Camera + Audio + Music + SFX + Duration
+  const hasCanonicalStructure =
+    rawFlow.startsWith("A 9:16 vertical ") &&
+    /Camera direction:/i.test(rawFlow) &&
+    /Audio:/i.test(rawFlow) &&
+    /Music direction:/i.test(rawFlow) &&
+    /SFX direction:/i.test(rawFlow) &&
+    /Duration:\s*8 seconds\.$/i.test(rawFlow) &&
+    (audioMode === "music_sfx_only"
+      ? !/Spoken script:/i.test(rawFlow)
+      : !actualSpoken || rawFlow.includes(`"${actualSpoken}"`));
+
+  if (hasCanonicalStructure) {
+    return rawFlow;
+  }
+
+  let visualBase = rawFlow;
+  if (!visualBase) {
+    const modeVisualFallback =
+      mode === "product_led"
+        ? "A 9:16 vertical close-up product showcase displaying clean digital product pages on a tidy desk, soft studio lighting"
+        : mode === "motion_led"
+        ? "A 9:16 vertical kinetic editorial motion graphic animation with clean high-contrast visual cards and safe negative space"
+        : "A 9:16 vertical cinematic situational storytelling shot with warm natural indoor lighting and authentic workspace movement";
+    visualBase = modeVisualFallback;
+  } else {
+    // Remove only a plain trailing ", 8 seconds." so internal timing cues like "Transition after 4 seconds." stay intact
+    visualBase = visualBase.replace(/,\s*8\s*(?:seconds?|secs?|s)\.?$/i, ".").trim();
+    if (!/[.!?]$/.test(visualBase)) {
+      visualBase = `${visualBase}.`;
+    }
+  }
+
+  const audioSegments: string[] = [
+    `Camera direction: ${cameraDir.replace(/\.+$/, "")}.`,
+    `Audio: ${cues.audioInstruction.replace(/\.+$/, "")}.`,
+  ];
+
+  if (audioMode === "voiceover_id" && actualSpoken) {
+    audioSegments.push(`Spoken script (Indonesian): "${actualSpoken}".`);
+  }
+
+  audioSegments.push(`Music direction: ${cues.musicDirection.replace(/\.+$/, "")}.`);
+  audioSegments.push(`SFX direction: ${cues.sfxDirection.replace(/\.+$/, "")}.`);
+  audioSegments.push("Duration: 8 seconds.");
+
+  return `${visualBase} ${audioSegments.join(" ")}`.replace(/\s+/g, " ").trim();
+}
+
+export function buildNonUgcSceneVideoPrompt(
+  scene: NonUgcSceneOutput,
+  pack: Pick<NonUgcProductionPack, "mode" | "audioMode" | "musicVibe">,
+  fallbackConfig?: Pick<NonUgcModeConfig, "audioMode" | "musicVibe" | "cameraDirection">
+): string {
+  const effectiveAudioMode = pack.audioMode || fallbackConfig?.audioMode || "voiceover_id";
+  const effectiveMusicVibe = pack.musicVibe || fallbackConfig?.musicVibe;
+  return formatNonUgcGoogleFlowPrompt({
+    mode: pack.mode,
+    scene,
+    audioMode: effectiveAudioMode,
+    musicVibe: effectiveMusicVibe,
+    cameraDirectionFallback: fallbackConfig?.cameraDirection,
+  });
 }
 
 function validateAndFormatEnglishFlowPrompt(rawPrompt: string, sceneKey: string): string {
@@ -1353,6 +1581,8 @@ export function parseAndNormalizeNonUgcPack(
     const rawImagePrompt = toScalarString(rawScene.imagePrompt, "").trim();
     const rawSpoken = toScalarString(rawScene.spokenScript ?? rawScene.audioScript, "").trim();
     const rawAudioDirection = toScalarString(rawScene.audioDirection, "").trim();
+    const rawMusicDirection = toScalarString(rawScene.musicDirection, "").trim();
+    const rawSfxDirection = toScalarString(rawScene.sfxDirection, "").trim();
     const rawSubtitle = toScalarString(rawScene.subtitleText, "").trim();
     const overlayText = toScalarString(rawScene.overlayText, "").trim();
     const cameraDirection = toScalarString(rawScene.cameraDirection, config.cameraDirection).trim();
@@ -1379,6 +1609,8 @@ export function parseAndNormalizeNonUgcPack(
     for (const [fieldLabel, fieldVal] of [
       ["arahan kamera", cameraDirection],
       ["arahan audio", rawAudioDirection],
+      ["arahan musik", rawMusicDirection],
+      ["arahan SFX", rawSfxDirection],
       ["deskripsi visual", visualDescription],
       ["catatan editing", rawEditingNotes],
     ] as const) {
@@ -1397,7 +1629,6 @@ export function parseAndNormalizeNonUgcPack(
     // 3. Validate audio mode, natural/realistic dialogue estimate, subtitle alignment & no-VO contradiction
     let finalSpokenScript = "";
     let finalSubtitleText = "";
-    let finalAudioDirection = rawAudioDirection;
 
     if (config.audioMode === "voiceover_id") {
       if (!rawSpoken || /^(?:\.{2,}|-+|\[.*\])$/.test(rawSpoken)) {
@@ -1414,7 +1645,7 @@ export function parseAndNormalizeNonUgcPack(
       }
       if (
         /\b(?:tanpa\s+voiceover|tanpa\s+vo|tanpa\s+narasi|no\s+voiceover|no\s+vo|without\s+voiceover|music\s+only|musik\s+saja)\b/i.test(
-          rawAudioDirection
+          `${rawAudioDirection} ${rawMusicDirection}`
         )
       ) {
         throw new Error(`Arahan audio ${def.key} bertentangan dengan mode Voiceover Bahasa Indonesia.`);
@@ -1434,9 +1665,6 @@ export function parseAndNormalizeNonUgcPack(
 
       finalSpokenScript = rawSpoken;
       finalSubtitleText = rawSubtitle || rawSpoken;
-      if (!finalAudioDirection) {
-        finalAudioDirection = `VO Bahasa Indonesia + ${config.musicVibe}`;
-      }
     } else {
       // music_sfx_only
       if (rawSpoken) {
@@ -1444,9 +1672,9 @@ export function parseAndNormalizeNonUgcPack(
           `Mode tanpa voiceover tidak boleh berisi naskah dialog/spokenScript pada ${def.key}.`
         );
       }
-      const cleanedAudioDir = stripValidNoSpeechNegations(rawAudioDirection);
+      const cleanedAudioDir = stripValidNoSpeechNegations(`${rawAudioDirection} ${rawMusicDirection} ${rawSfxDirection}`);
       if (
-        /\b(?:voiceover|voice[- ]?over|vo|narasi|narator|monologue|dialog|ucapan|bicara|berbicara|speaking|spoken|lip[- ]?sync)\b/i.test(
+        /\b(?:voiceover|voice[- ]?over|vo|narasi|narator|narrator|monologue|dialog|dialogue|ucapan|bicara|berbicara|speaking|spoken|lip[- ]?sync)\b/i.test(
           cleanedAudioDir
         )
       ) {
@@ -1481,10 +1709,35 @@ export function parseAndNormalizeNonUgcPack(
 
       finalSpokenScript = "";
       finalSubtitleText = rawSubtitle;
-      if (!finalAudioDirection) {
-        finalAudioDirection = `${config.musicVibe} + subtle transition SFX (Tanpa Voiceover)`;
-      }
     }
+
+    const resolvedAudioCues = resolveNonUgcSceneAudioCues({
+      mode,
+      audioMode: config.audioMode,
+      audioDirection: rawAudioDirection,
+      musicDirection: rawMusicDirection,
+      sfxDirection: rawSfxDirection,
+      musicVibe: config.musicVibe,
+    });
+
+    const formattedGoogleFlowPrompt = formatNonUgcGoogleFlowPrompt({
+      mode,
+      scene: {
+        sceneKey: def.key,
+        visualDescription,
+        cameraDirection,
+        googleFlowPrompt: validatedFlowPrompt,
+        spokenScript: finalSpokenScript,
+        audioDirection: resolvedAudioCues.audioDirectionSummary,
+        musicDirection: resolvedAudioCues.musicDirection,
+        sfxDirection: resolvedAudioCues.sfxDirection,
+        overlayText,
+        durationSeconds: 8,
+      },
+      audioMode: config.audioMode,
+      musicVibe: config.musicVibe,
+      cameraDirectionFallback: config.cameraDirection,
+    });
 
     normalizedScenes[def.key] = {
       sceneKey: def.key,
@@ -1495,9 +1748,11 @@ export function parseAndNormalizeNonUgcPack(
       visualDescription,
       cameraDirection,
       imagePrompt: validatedImagePrompt,
-      googleFlowPrompt: validatedFlowPrompt,
+      googleFlowPrompt: formattedGoogleFlowPrompt,
       spokenScript: finalSpokenScript,
-      audioDirection: finalAudioDirection,
+      audioDirection: resolvedAudioCues.audioDirectionSummary,
+      musicDirection: resolvedAudioCues.musicDirection,
+      sfxDirection: resolvedAudioCues.sfxDirection,
       overlayText: overlayText || (def.key === "scene1" ? config.hookIdea : def.key === "scene2" ? config.messageFocus : config.ctaText),
       subtitleText: finalSubtitleText,
       editingNotes: toScalarString(rawScene.editingNotes, "Tambahkan teks overlay kontras di safe-zone tengah layar.").trim(),
@@ -1552,6 +1807,8 @@ export function buildNonUgcSceneScriptText(scene: NonUgcSceneOutput): string {
     `Teks Overlay (Editing): "${scene.overlayText}"`,
     scene.subtitleText ? `Subtitle: "${scene.subtitleText}"` : "",
     `Arahan Audio: ${scene.audioDirection}`,
+    scene.musicDirection ? `Arahan Musik: ${scene.musicDirection}` : "",
+    scene.sfxDirection ? `Arahan SFX: ${scene.sfxDirection}` : "",
     `Catatan Editing: ${scene.editingNotes}`,
   ]
     .filter(Boolean)
@@ -1565,14 +1822,27 @@ export function buildNonUgcAllImagePromptsText(pack: NonUgcProductionPack): stri
     .join("\n\n");
 }
 
-export function buildNonUgcAllVideoPromptsText(pack: NonUgcProductionPack): string {
+export function buildNonUgcAllVideoPromptsText(
+  pack: NonUgcProductionPack,
+  fallbackConfig?: Pick<NonUgcModeConfig, "audioMode" | "musicVibe" | "cameraDirection">
+): string {
   const scenes = [pack.script.scene1, pack.script.scene2, pack.script.scene3];
   return scenes
-    .map((scene, idx) => `=== GOOGLE FLOW VIDEO PROMPT SCENE ${idx + 1} (${scene.objective}) ===\n${scene.googleFlowPrompt}`)
+    .map(
+      (scene, idx) =>
+        `=== GOOGLE FLOW VIDEO PROMPT SCENE ${idx + 1} (${scene.objective}) ===\n${buildNonUgcSceneVideoPrompt(
+          scene,
+          pack,
+          fallbackConfig
+        )}`
+    )
     .join("\n\n");
 }
 
-export function buildNonUgcFullPackText(pack: NonUgcProductionPack): string {
+export function buildNonUgcFullPackText(
+  pack: NonUgcProductionPack,
+  fallbackConfig?: Pick<NonUgcModeConfig, "audioMode" | "musicVibe" | "cameraDirection">
+): string {
   const modeLabel = VIDEO_PRODUCTION_MODES[pack.mode].label;
   const strategyLabel = CREATIVE_STRATEGIES[pack.creativeStrategy]?.label || pack.creativeStrategy;
   const scenes = [pack.script.scene1, pack.script.scene2, pack.script.scene3];
@@ -1587,7 +1857,7 @@ export function buildNonUgcFullPackText(pack: NonUgcProductionPack): string {
       `--- ${scene.title} ---`,
       buildNonUgcSceneScriptText(scene),
       `Prompt Image: ${scene.imagePrompt}`,
-      `Prompt Video Google Flow: ${scene.googleFlowPrompt}`,
+      `Prompt Video Google Flow: ${buildNonUgcSceneVideoPrompt(scene, pack, fallbackConfig)}`,
       "",
     ]),
   ]
@@ -1840,6 +2110,7 @@ export function resolveCampaignPackVideoAds(project: any): CampaignVideoPackReso
     };
   }
 
+  const modeCfg = ads?.nonUgcConfigs?.[selectedMode];
   const scenesList = [nonUgcPack.script.scene1, nonUgcPack.script.scene2, nonUgcPack.script.scene3].map((sc) => ({
     sceneKey: sc.sceneKey,
     title: sc.title,
@@ -1849,10 +2120,8 @@ export function resolveCampaignPackVideoAds(project: any): CampaignVideoPackReso
     spokenScript: sc.spokenScript,
     overlayText: sc.overlayText,
     imagePrompt: sc.imagePrompt,
-    googleFlowPrompt: sc.googleFlowPrompt,
+    googleFlowPrompt: buildNonUgcSceneVideoPrompt(sc, nonUgcPack, modeCfg),
   }));
-
-  const modeCfg = ads?.nonUgcConfigs?.[selectedMode];
   const personaLabel =
     selectedMode === "motion_led"
       ? "Tanpa Talent (Motion Graphic & Tipografi)"

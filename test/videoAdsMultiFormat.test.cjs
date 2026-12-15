@@ -20,9 +20,12 @@ const {
   buildNonUgcPromptPayload,
   parseAndNormalizeNonUgcPack,
   buildNonUgcSceneScriptText,
+  buildNonUgcSceneVideoPrompt,
   buildNonUgcAllImagePromptsText,
   buildNonUgcAllVideoPromptsText,
   buildNonUgcFullPackText,
+  formatNonUgcGoogleFlowPrompt,
+  resolveNonUgcSceneAudioCues,
   resolveInitialVideoMode,
   resolveSelectedVideoPackMode,
   resolveModeProductionStatus,
@@ -1158,4 +1161,371 @@ test("V20: Non-UGC validator accepts valid internal action timings <= 8s, reject
     /batas estimasi wajar ~22 kata/
   );
 });
+
+// =========================================================================
+// V21: Non-UGC Voiceover Integration across Story Led, Product Led, Motion Led
+// =========================================================================
+test("V21: voiceover_id embeds spokenScript, mode-specific Indonesian narration, natural pronunciation, music, SFX, visual sync, and no forced lip-sync", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+
+  const cases = [
+    {
+      mode: "story_led",
+      strategy: "transformation",
+      expectedAudioPhrase: /Off-screen Indonesian narration with natural Indonesian pronunciation/i,
+      expectedPayloadPhrase: /off-screen Indonesian narration with natural Indonesian pronunciation/i,
+      noLipSyncPhrase: /no forced character lip-sync/i,
+    },
+    {
+      mode: "product_led",
+      strategy: "product_proof",
+      expectedAudioPhrase: /Indonesian product narration with natural Indonesian pronunciation/i,
+      expectedPayloadPhrase: /Indonesian product narration with natural Indonesian pronunciation/i,
+      noLipSyncPhrase: /no talking-head lip-sync/i,
+    },
+    {
+      mode: "motion_led",
+      strategy: "education",
+      expectedAudioPhrase: /Indonesian voiceover with natural Indonesian pronunciation/i,
+      expectedPayloadPhrase: /Indonesian voiceover with natural Indonesian pronunciation/i,
+      noLipSyncPhrase: /no talking-head lip-sync/i,
+    },
+  ];
+
+  for (const item of cases) {
+    const cfg = { ...configs[item.mode], audioMode: "voiceover_id" };
+    const { systemInstruction } = buildNonUgcPromptPayload({
+      mode: item.mode,
+      config: cfg,
+      snapshot,
+      campaignContext: "Konteks kampanye Sistem Kas UMKM.",
+    });
+
+    assert.match(systemInstruction, item.expectedPayloadPhrase);
+    assert.match(systemInstruction, /target 12-20 kata/i);
+    assert.match(systemInstruction, /22 kata \/ 190 karakter/);
+    assert.match(systemInstruction, /Music direction/i);
+    assert.match(systemInstruction, /sound effects \(SFX\)/i);
+
+    const raw = buildValidNonUgcAiResponse(item.mode, item.strategy, true);
+    raw.script.scene1.musicDirection = "Warm minimalist ambient pulse";
+    raw.script.scene1.sfxDirection = "Soft desk tap and gentle slide chime";
+    const pack = parseAndNormalizeNonUgcPack(raw, item.mode, cfg);
+
+    assert.equal(pack.audioMode, "voiceover_id");
+    assert.equal(pack.sceneCount, 3);
+    assert.equal(pack.totalDurationSeconds, 24);
+
+    for (const sc of [pack.script.scene1, pack.script.scene2, pack.script.scene3]) {
+      assert.equal(sc.durationSeconds, 8);
+      assert.ok(sc.spokenScript.length > 0);
+      assert.match(sc.googleFlowPrompt, item.expectedAudioPhrase);
+      assert.match(sc.googleFlowPrompt, item.noLipSyncPhrase);
+      assert.match(sc.googleFlowPrompt, /synchronized with/i);
+      assert.ok(sc.googleFlowPrompt.includes(`"${sc.spokenScript}"`));
+      assert.match(sc.googleFlowPrompt, /Camera direction:/i);
+      assert.match(sc.googleFlowPrompt, /Music direction:/i);
+      assert.match(sc.googleFlowPrompt, /SFX direction:/i);
+      assert.match(sc.googleFlowPrompt, /Duration:\s*8 seconds\.$/i);
+    }
+  }
+});
+
+// =========================================================================
+// V22: Non-UGC music_sfx_only Integration across Motion Led and Story Led
+// =========================================================================
+test("V22: music_sfx_only instructs background music & SFX, preserves Indonesian overlay, and forbids narrator/lip-sync", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+
+  for (const [mode, strategy] of [
+    ["motion_led", "benefit_comparison"],
+    ["story_led", "problem_solution"],
+  ]) {
+    const cfg = {
+      ...configs[mode],
+      audioMode: "music_sfx_only",
+      musicVibe: "Crisp modern upbeat corporate-tech beat",
+    };
+
+    const { systemInstruction } = buildNonUgcPromptPayload({
+      mode,
+      config: cfg,
+      snapshot,
+      campaignContext: "Konteks kampanye tanpa voiceover.",
+    });
+    assert.match(systemInstruction, /WAJIB isi 'spokenScript' dengan string kosong ''/);
+    assert.match(systemInstruction, /no narrator, no spoken dialogue, no lip-sync/i);
+
+    const raw = buildValidNonUgcAiResponse(mode, strategy, false);
+    // Verify valid explicit no-speech English negations inside AI raw googleFlowPrompt are accepted cleanly
+    raw.script.scene1.googleFlowPrompt =
+      "A 9:16 vertical clean editorial sequence with smooth kinetic cards, instrumental background music and UI whoosh SFX, no narrator, no spoken dialogue, and no lip-sync, 8 seconds.";
+    const pack = parseAndNormalizeNonUgcPack(raw, mode, cfg);
+
+    assert.equal(pack.audioMode, "music_sfx_only");
+    for (const sc of [pack.script.scene1, pack.script.scene2, pack.script.scene3]) {
+      assert.equal(sc.spokenScript, "");
+      assert.ok(sc.overlayText.length > 0);
+      assert.match(sc.googleFlowPrompt, /Instrumental background music and sound effects only/i);
+      assert.match(sc.googleFlowPrompt, /no narrator, no spoken dialogue, no lip-sync/i);
+      assert.doesNotMatch(sc.googleFlowPrompt, /Spoken script:/i);
+      assert.match(sc.googleFlowPrompt, /Music direction:/i);
+      assert.match(sc.googleFlowPrompt, /SFX direction:/i);
+      assert.match(sc.googleFlowPrompt, /Duration:\s*8 seconds\.$/i);
+    }
+  }
+});
+
+// =========================================================================
+// V23: Copy Video Completeness & Non-Fabricating Active-Config Fallback
+// =========================================================================
+test("V23: Copy Video includes visual, camera, audio, spokenScript, music, SFX, duration and falls back safely without inventing dialog", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(undefined, snapshot);
+
+  // Case A: Legacy visual-only prompt & missing audioDirection/musicDirection/sfxDirection -> falls back to active config
+  const legacyVoScene = {
+    sceneKey: "scene1",
+    title: "Scene 1: Hook (8 Detik)",
+    objective: "Hook",
+    durationSeconds: 8,
+    time: "8s duration",
+    visualDescription: "Tampilan mockup tablet di meja kerja.",
+    cameraDirection: "Slow vertical push-in 9:16",
+    imagePrompt: "Vertical 9:16 photo of a sleek tablet --ar 9:16",
+    googleFlowPrompt: "A 9:16 vertical close-up shot of a sleek tablet on an oak desk, 8 seconds.",
+    spokenScript: "Saldo sering selisih tiap akhir bulan?",
+    audioDirection: "",
+    overlayText: "Saldo Sering Selisih?",
+    subtitleText: "Saldo sering selisih tiap akhir bulan?",
+    editingNotes: "Taruh teks di atas.",
+    assetChecklist: ["Mockup tablet"],
+  };
+  const legacyPackShell = {
+    mode: "product_led",
+    audioMode: undefined,
+    musicVibe: "",
+  };
+  const activeCfg = {
+    ...configs.product_led,
+    audioMode: "voiceover_id",
+    musicVibe: "Clean uplifting synth ambient",
+  };
+
+  const copiedVo = buildNonUgcSceneVideoPrompt(legacyVoScene, legacyPackShell, activeCfg);
+  assert.match(copiedVo, /^A 9:16 vertical close-up shot of a sleek tablet/);
+  assert.match(copiedVo, /Camera direction: Slow vertical push-in 9:16\./);
+  assert.match(copiedVo, /Audio: Indonesian product narration with natural Indonesian pronunciation/);
+  assert.match(copiedVo, /Spoken script \(Indonesian\): "Saldo sering selisih tiap akhir bulan\?"\./);
+  assert.match(copiedVo, /Music direction: Clean uplifting synth ambient\./);
+  assert.match(copiedVo, /SFX direction: .*SFX/i);
+  assert.match(copiedVo, /Duration: 8 seconds\.$/);
+
+  // Case B: Empty spokenScript fallback in voiceover_id mode MUST NOT fabricate Indonesian dialog
+  const missingSpokenFallback = formatNonUgcGoogleFlowPrompt({
+    mode: "story_led",
+    scene: {
+      googleFlowPrompt: "A 9:16 vertical cinematic shot of a small business owner at a tidy desk, 8 seconds.",
+      cameraDirection: "Gentle handheld medium shot",
+      spokenScript: "",
+      audioDirection: "",
+    },
+    audioMode: "voiceover_id",
+    musicVibe: "Warm acoustic progression",
+  });
+  assert.doesNotMatch(missingSpokenFallback, /Spoken script/i);
+  assert.doesNotMatch(missingSpokenFallback, /Solusi serba praktis/);
+  assert.match(missingSpokenFallback, /Off-screen Indonesian narration/);
+  assert.match(missingSpokenFallback, /Music direction: Warm acoustic progression\./);
+
+  // Case C: NonUgcVideoStudio Copy Video & Copy All Video Prompts wiring verified
+  const nonUgcSrc = readSource("src/components/workflow/NonUgcVideoStudio.tsx");
+  assert.match(nonUgcSrc, /const sceneVideoPrompt = buildNonUgcSceneVideoPrompt\(scene, output, config\)/);
+  assert.match(nonUgcSrc, /buildNonUgcAllVideoPromptsText\(output, config\)/);
+  assert.match(nonUgcSrc, /buildNonUgcFullPackText\(output, config\)/);
+
+  // Case D: resolveNonUgcSceneAudioCues extracts clauses cleanly without mutating user audioMode
+  const cues = resolveNonUgcSceneAudioCues({
+    mode: "motion_led",
+    audioMode: "music_sfx_only",
+    audioDirection: "Upbeat electronic groove + crisp whoosh transition SFX",
+  });
+  assert.equal(cues.musicDirection, "Upbeat electronic groove");
+  assert.equal(cues.sfxDirection, "crisp whoosh transition SFX");
+});
+
+// =========================================================================
+// V24: Per-Mode Audio Persistence & Invalid Response Preserves Prior Output
+// =========================================================================
+test("V24: Switching video modes preserves per-mode audioMode/musicVibe and invalid AI response does not overwrite output", () => {
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const configs = normalizeNonUgcConfigs(
+    {
+      product_led: { audioMode: "voiceover_id", musicVibe: "Ambient Product Clean" },
+      motion_led: { audioMode: "music_sfx_only", musicVibe: "Kinetic Synth Beat" },
+      story_led: { audioMode: "voiceover_id", musicVibe: "Warm Acoustic Piano" },
+    },
+    snapshot
+  );
+
+  // Switching between modes retains each mode's independent audio configuration
+  assert.equal(configs.product_led.audioMode, "voiceover_id");
+  assert.equal(configs.motion_led.audioMode, "music_sfx_only");
+  assert.equal(configs.story_led.audioMode, "voiceover_id");
+  assert.equal(configs.motion_led.musicVibe, "Kinetic Synth Beat");
+
+  // Generating valid output for product_led, then testing invalid AI response keeps prior valid output untouched
+  const validPack = parseAndNormalizeNonUgcPack(
+    buildValidNonUgcAiResponse("product_led", "product_proof", true),
+    "product_led",
+    configs.product_led
+  );
+  const previousOutputs = { product_led: validPack };
+
+  const invalidAiJson = buildValidNonUgcAiResponse("product_led", "product_proof", true);
+  invalidAiJson.script.scene1.spokenScript = "";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(invalidAiJson, "product_led", configs.product_led),
+    /Voiceover pada scene1 tidak boleh kosong/
+  );
+  assert.equal(previousOutputs.product_led.script.scene1.spokenScript, validPack.script.scene1.spokenScript);
+
+  // Verify AdsContentStep mode switcher does not wipe nonUgcConfigs
+  const adsSrc = readSource("src/components/workflow/AdsContentStep.tsx");
+  assert.match(adsSrc, /const handleSelectVideoMode = \(mode: VideoProductionMode\) => \{[\s\S]*saveStateToProject\(\{ adsInputState: \{ activeVideoMode: mode \} \}\);/);
+});
+
+// =========================================================================
+// V25: Video Ads Studio UI/UX Redesign Hierarchy & Progressive Disclosure
+// =========================================================================
+test("V25: Video Ads Studio exposes Strategy & AI Recommendation, Unified 4-Mode Hub, Progressive Disclosure, and 2-View Production Workspace", () => {
+  const adsSrc = readSource("src/components/workflow/AdsContentStep.tsx");
+  const nonUgcSrc = readSource("src/components/workflow/NonUgcVideoStudio.tsx");
+  const ugcSrc = readSource("src/components/workflow/UGCCharacterFlow.tsx");
+  const panelsSrc = readSource("src/components/workflow/VideoStudioPanels.tsx");
+
+  // Section A: Strategy & AI Recommendation fields + CTAs
+  assert.match(adsSrc, /Strategy & AI Recommendation/);
+  assert.match(adsSrc, /Target Audience/);
+  assert.match(adsSrc, /Production Requirements/);
+  assert.match(adsSrc, /Creative Strategy/);
+  assert.match(adsSrc, /Alternative Modes/);
+  assert.match(adsSrc, /Use AI Recommendation/);
+  assert.match(adsSrc, /Customize Manually/);
+
+  // Section B: Unified Production Mode Switcher (4 modes in 1 workspace)
+  assert.match(adsSrc, /Production Mode/);
+  for (const mode of Object.keys(VIDEO_PRODUCTION_MODES)) {
+    assert.ok(adsSrc.includes(mode), `AdsContentStep missing mode ${mode}`);
+  }
+  // Campaign Pack selector moved to Result/Review panel (not duplicated above studio)
+  assert.doesNotMatch(adsSrc, /Sumber Video Ads untuk Campaign Pack/);
+  assert.match(nonUgcSrc, /<ProductionQualityReviewAndPackPanel/);
+  assert.match(ugcSrc, /<ProductionQualityReviewAndPackPanel/);
+
+  // Section C: Progressive Disclosure (Default vs Advanced)
+  assert.match(nonUgcSrc, /data-testid="non-ugc-default-config"/);
+  assert.match(nonUgcSrc, /data-testid="non-ugc-advanced-config"/);
+  assert.match(nonUgcSrc, /Advanced Configuration/);
+  assert.match(nonUgcSrc, />\s*Pacing\s*</);
+  assert.match(ugcSrc, /data-testid="ugc-default-config"/);
+  assert.match(ugcSrc, /data-testid="ugc-advanced-config"/);
+  assert.match(ugcSrc, /Advanced Configuration/);
+
+  // Section D: 2-View Production Workspace (Scene Workspace + All Scenes Overview)
+  assert.match(nonUgcSrc, /data-testid="non-ugc-scene-workspace"/);
+  assert.match(nonUgcSrc, /data-testid="non-ugc-all-scenes-overview"/);
+  assert.match(nonUgcSrc, /Scene Workspace/);
+  assert.match(nonUgcSrc, /All Scenes Overview/);
+  assert.match(nonUgcSrc, /Previous Scene/);
+  assert.match(nonUgcSrc, /Next Scene/);
+  assert.match(nonUgcSrc, /Copy Script/);
+  assert.match(nonUgcSrc, /Copy Image Prompt/);
+  assert.match(nonUgcSrc, /Copy Video Prompt/);
+  assert.match(nonUgcSrc, /Copy All/);
+
+  assert.match(ugcSrc, /data-testid="ugc-scene-workspace"/);
+  assert.match(ugcSrc, /data-testid="ugc-all-scenes-overview"/);
+  assert.match(ugcSrc, /Scene Workspace/);
+  assert.match(ugcSrc, /All Scenes Overview/);
+  assert.match(ugcSrc, /Previous Scene/);
+  assert.match(ugcSrc, /Next Scene/);
+  assert.match(ugcSrc, /Copy Script/);
+  assert.match(ugcSrc, /Copy Image Prompt/);
+  assert.match(ugcSrc, /Copy Video Prompt/);
+  assert.match(ugcSrc, /Copy All/);
+
+  // Section E: 7-step Google Flow Execution Workflow integrated in both Non-UGC & UGC
+  assert.match(nonUgcSrc, /<GoogleFlowExecutionWorkflow/);
+  assert.match(ugcSrc, /<GoogleFlowExecutionWorkflow/);
+  assert.match(panelsSrc, /data-testid="google-flow-execution-workflow"/);
+  assert.match(panelsSrc, /Siapkan image reference/);
+  assert.match(panelsSrc, /Copy image prompt/);
+  assert.match(panelsSrc, /Buat image reference/);
+  assert.match(panelsSrc, /Copy video prompt/);
+  assert.match(panelsSrc, /Buka Google Flow/);
+  assert.match(panelsSrc, /Generate video/);
+  assert.match(panelsSrc, /Periksa hasil/);
+});
+
+// =========================================================================
+// V26: Quality Review Separation, Review Fingerprint Safety & Campaign Pack
+// =========================================================================
+test("V26: Quality Review separates 4 statuses, binds Video Reviewed to active output fingerprint, and separates Active Mode vs Campaign Pack Source", () => {
+  const panelsSrc = readSource("src/components/workflow/VideoStudioPanels.tsx");
+  const adsSrc = readSource("src/components/workflow/AdsContentStep.tsx");
+  const typesSrc = readSource("src/lib/videoAdsStudio.ts");
+
+  // Quality Review statuses & Campaign Pack status labels
+  assert.match(panelsSrc, /data-testid="video-quality-review-panel"/);
+  assert.match(panelsSrc, /data-testid="campaign-pack-selection-panel"/);
+  assert.match(panelsSrc, /Script Ready/);
+  assert.match(panelsSrc, /Prompt Ready/);
+  assert.match(panelsSrc, /Video Rendered/);
+  assert.match(panelsSrc, /Video Reviewed/);
+  assert.match(panelsSrc, /Selected for Campaign Pack/);
+  assert.match(panelsSrc, /Not Selected/);
+  assert.match(panelsSrc, /Active Production Mode/);
+  assert.match(panelsSrc, /Campaign Pack Source/);
+  assert.match(panelsSrc, /Tandai Video Rendered/);
+  assert.match(panelsSrc, /Tandai Video Reviewed/);
+
+  // Backward-compatible optional reviewedAt on VideoRenderMetadataItem
+  assert.match(typesSrc, /reviewedAt\?: string;/);
+
+  // AdsContentStep enforces render-first + fingerprint match before setting reviewedAt
+  assert.match(adsSrc, /const handleToggleVideoReviewed = \(mode: VideoProductionMode, reviewed: boolean\) =>/);
+  assert.match(adsSrc, /if \(status !== "video_rendered" \|\| !currentFingerprint\)/);
+  assert.match(adsSrc, /outputFingerprint: currentFingerprint,/);
+  assert.match(adsSrc, /videoModeReviewedMap[\s\S]*videoModeStatuses\.product_led === "video_rendered" && Boolean\(videoRenderMetadata\?\.product_led\?\.reviewedAt\)/);
+
+  // Runtime check: changing output fingerprint invalidates video_rendered (and therefore reviewed eligibility)
+  const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
+  const cfg = normalizeNonUgcConfigs(undefined, snapshot).product_led;
+  const packA = parseAndNormalizeNonUgcPack(buildValidNonUgcAiResponse("product_led", "product_proof", true), "product_led", cfg);
+  const packB = parseAndNormalizeNonUgcPack(buildValidNonUgcAiResponse("product_led", "problem_solution", true), "product_led", cfg);
+  const fpA = computeModeOutputFingerprint("product_led", { adsInputState: { nonUgcOutputs: { product_led: packA } } });
+  const fpB = computeModeOutputFingerprint("product_led", { adsInputState: { nonUgcOutputs: { product_led: packB } } });
+  assert.ok(fpA);
+  assert.ok(fpB);
+  assert.notEqual(fpA, fpB);
+
+  const staleState = {
+    adsInputState: {
+      nonUgcOutputs: { product_led: packB },
+      videoRenderMetadata: {
+        product_led: {
+          confirmedAt: "2026-03-01T00:00:00.000Z",
+          reviewedAt: "2026-03-01T00:05:00.000Z",
+          outputFingerprint: fpA,
+        },
+      },
+    },
+  };
+  assert.equal(resolveModeProductionStatus("product_led", staleState), "prompt_generated");
+});
+
+
 

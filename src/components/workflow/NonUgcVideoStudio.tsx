@@ -2,14 +2,15 @@ import React from "react";
 import {
   AlertCircle,
   Check,
-  CheckCircle2,
   ChevronDown,
-  Clapperboard,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   FileText,
   Film,
   Image as ImageIcon,
   Layers,
+  LayoutGrid,
   Loader2,
   Package,
   Sliders,
@@ -25,10 +26,16 @@ import { Card } from "@/components/ui/card";
 import { cn, safeCopyToClipboard } from "@/lib/utils";
 import GoogleFlowGuidePanel, { copyPromptWithGuide } from "./GoogleFlowGuidePanel";
 import {
+  GoogleFlowExecutionWorkflow,
+  ProductionQualityReviewAndPackPanel,
+  type ProductionSceneViewMode,
+} from "./VideoStudioPanels";
+import {
   buildNonUgcAllImagePromptsText,
   buildNonUgcAllVideoPromptsText,
   buildNonUgcFullPackText,
   buildNonUgcSceneScriptText,
+  buildNonUgcSceneVideoPrompt,
   CREATIVE_STRATEGIES,
   CREATIVE_STRATEGY_ORDER,
   VIDEO_PRODUCTION_MODES,
@@ -37,7 +44,9 @@ import {
   type NonUgcModeConfig,
   type NonUgcProductionMode,
   type NonUgcProductionPack,
+  type NonUgcSceneOutput,
   type VideoProductAssetItem,
+  type VideoProductionMode,
   type VideoProductionStatus,
   type VideoStrategySnapshot,
 } from "@/lib/videoAdsStudio";
@@ -53,7 +62,13 @@ interface NonUgcVideoStudioProps {
   onGenerate: () => Promise<void>;
   strategySnapshot: VideoStrategySnapshot;
   productionStatus: VideoProductionStatus;
+  isVideoReviewed?: boolean;
   onToggleRendered: (rendered: boolean) => void;
+  onToggleReviewed?: (reviewed: boolean) => void;
+  selectedVideoPackMode?: VideoProductionMode;
+  onSelectVideoPackMode?: (mode: VideoProductionMode) => void;
+  modeStatuses?: Partial<Record<VideoProductionMode, VideoProductionStatus>>;
+  modeReviewedMap?: Partial<Record<VideoProductionMode, boolean>>;
   isSelectedForCampaignPack: boolean;
   onSelectForCampaignPack: () => void;
   coverImage?: string;
@@ -72,7 +87,13 @@ export default function NonUgcVideoStudio({
   onGenerate,
   strategySnapshot,
   productionStatus,
+  isVideoReviewed = false,
   onToggleRendered,
+  onToggleReviewed,
+  selectedVideoPackMode,
+  onSelectVideoPackMode,
+  modeStatuses,
+  modeReviewedMap,
   isSelectedForCampaignPack,
   onSelectForCampaignPack,
   coverImage,
@@ -80,8 +101,14 @@ export default function NonUgcVideoStudio({
   onDismissError,
 }: NonUgcVideoStudioProps) {
   const [showAdvanced, setShowAdvanced] = React.useState(false);
+  const [workspaceView, setWorkspaceView] = React.useState<ProductionSceneViewMode>("workspace");
+  const [activeSceneIdx, setActiveSceneIdx] = React.useState<number>(0);
   const [flowGuideTarget, setFlowGuideTarget] = React.useState<{ location: string; label: string } | null>(null);
   const modeMeta = VIDEO_PRODUCTION_MODES[mode];
+
+  React.useEffect(() => {
+    setActiveSceneIdx(0);
+  }, [mode, output?.generatedAt]);
 
   const handleCopyTextOnly = async (text: string, msg: string) => {
     const ok = await safeCopyToClipboard(text);
@@ -138,6 +165,12 @@ export default function NonUgcVideoStudio({
   const ModeIcon = mode === "product_led" ? Package : mode === "motion_led" ? Layers : Film;
   const assetsInfo = strategySnapshot.assetAvailability;
 
+  const scenes: NonUgcSceneOutput[] = output
+    ? [output.script.scene1, output.script.scene2, output.script.scene3]
+    : [];
+  const safeSceneIdx = Math.min(activeSceneIdx, Math.max(0, scenes.length - 1));
+  const activeScene = scenes[safeSceneIdx];
+
   return (
     <div className="space-y-6 animate-in fade-in duration-300 text-left">
       {error && (
@@ -149,7 +182,7 @@ export default function NonUgcVideoStudio({
           <div className="flex items-start gap-2.5 min-w-0">
             <AlertCircle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
             <div className="space-y-0.5 min-w-0">
-              <p className="text-xs font-black uppercase tracking-wider text-rose-600 dark:text-rose-400">
+              <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
                 Output AI Ditolak Validasi (Hasil Produksi Sebelumnya Dipertahankan)
               </p>
               <p className="text-xs text-foreground leading-relaxed break-words">{error}</p>
@@ -167,16 +200,18 @@ export default function NonUgcVideoStudio({
           )}
         </div>
       )}
-      {/* FORM TAB */}
+
+      {/* SECTION C: PRODUCTION CONFIGURATION (DEFAULT VS PROGRESSIVE ADVANCED) */}
       {activeSubTab === "form" && (
-        <Card className="p-6 md:p-8 border border-indigo-500/30 rounded-[2rem] bg-card shadow-xl space-y-6">
+        <Card className="p-5 md:p-7 border border-border rounded-2xl bg-card space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
             <div className="space-y-1">
-              <div className="inline-flex items-center gap-1.5 bg-indigo-500/10 text-indigo-500 border border-indigo-500/20 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest">
-                <Clapperboard className="w-3.5 h-3.5" /> GOOGLE FLOW NON-UGC PACK • 9:16 (3 × 8 DETIK)
+              <div className="flex items-center gap-2 text-xs text-primary font-medium">
+                <ModeIcon className="w-4 h-4" />
+                <span>Production Configuration · Google Flow 9:16 (3 × 8s)</span>
               </div>
-              <h3 className="text-xl font-heading font-black uppercase tracking-tight text-foreground flex items-center gap-2">
-                <ModeIcon className="w-5 h-5 text-indigo-500 shrink-0" /> {modeMeta.label}
+              <h3 className="text-lg font-heading font-bold tracking-tight text-foreground">
+                {modeMeta.label}
               </h3>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 {modeMeta.description}
@@ -189,339 +224,391 @@ export default function NonUgcVideoStudio({
                 onClick={() => setActiveSubTab("output")}
                 variant="outline"
                 size="sm"
-                className="border-indigo-500/30 text-indigo-500 hover:bg-indigo-500/10 text-xs font-bold uppercase tracking-wider shrink-0 cursor-pointer"
+                className="border-border text-foreground hover:bg-secondary/50 text-xs font-medium shrink-0 cursor-pointer whitespace-nowrap"
               >
-                Lihat Hasil Pack
+                Buka Production Workspace
               </Button>
             )}
           </div>
 
-          {/* 1. Strategi Kreatif */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <label className="text-xs uppercase font-black tracking-wider text-foreground flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-500" />
-                1. Strategi Kreatif Video
-              </label>
-              <span className="text-[10px] text-muted-foreground">
-                Dipisahkan dari mode produksi agar bebas dikombinasikan
+          {/* DEFAULT CONFIGURATION */}
+          <div className="space-y-5" data-testid="non-ugc-default-config">
+            <div className="flex items-center justify-between border-b border-border/60 pb-2">
+              <h4 className="text-xs font-semibold text-foreground">
+                Default Configuration
+              </h4>
+              <span className="text-xs text-muted-foreground">
+                Pengaturan inti yang siap pakai untuk semua level pengguna
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {CREATIVE_STRATEGY_ORDER.map((stratId) => {
-                const meta = CREATIVE_STRATEGIES[stratId];
-                const isSelected = config.creativeStrategy === stratId;
-                const isSocialProofBlocked =
-                  stratId === "social_proof" && !strategySnapshot.hasVerifiedSocialProof;
-                return (
-                  <button
-                    key={stratId}
-                    type="button"
-                    disabled={isSocialProofBlocked}
-                    onClick={() =>
-                      onChangeConfig((prev) => ({ ...prev, creativeStrategy: stratId as CreativeStrategyId }))
-                    }
-                    className={cn(
-                      "p-3 rounded-2xl border text-left transition-all flex flex-col justify-between gap-1.5",
-                      isSocialProofBlocked
-                        ? "bg-secondary/15 border-border/40 text-muted-foreground/50 cursor-not-allowed"
-                        : isSelected
-                        ? "bg-indigo-500/10 border-indigo-500 text-foreground ring-2 ring-indigo-500/30 cursor-pointer"
-                        : "bg-secondary/25 border-border/70 hover:bg-secondary/50 text-foreground cursor-pointer"
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="text-xs font-black tracking-tight">{meta.label}</span>
-                      {isSelected && <Check className="w-3.5 h-3.5 text-indigo-500 shrink-0" />}
-                    </div>
-                    <p className="text-[10px] text-muted-foreground leading-snug line-clamp-2">
-                      {isSocialProofBlocked
-                        ? "Memerlukan bukti/testimoni nyata di Step 4 Validasi."
-                        : meta.description}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 2. Inti Pesan & Offer */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs uppercase font-black tracking-wider text-foreground block">
-                2. Nama / Judul Produk yang Ditampilkan
-              </label>
-              <input
-                type="text"
-                value={config.productTitle}
-                onChange={(e) => onChangeConfig((prev) => ({ ...prev, productTitle: e.target.value }))}
-                placeholder="Nama produk digital aktif..."
-                className="w-full h-11 px-3.5 text-xs bg-background border border-border/80 rounded-xl text-foreground font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs uppercase font-black tracking-wider text-foreground block">
-                3. CTA Utama (Scene 3)
-              </label>
-              <input
-                type="text"
-                value={config.ctaText}
-                onChange={(e) => onChangeConfig((prev) => ({ ...prev, ctaText: e.target.value }))}
-                placeholder="Contoh: Akses Ebook Sekarang"
-                className="w-full h-11 px-3.5 text-xs bg-background border border-border/80 rounded-xl text-foreground font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs uppercase font-black tracking-wider text-foreground block">
-                Fokus Pesan Utama
-              </label>
-              <textarea
-                value={config.messageFocus}
-                onChange={(e) => onChangeConfig((prev) => ({ ...prev, messageFocus: e.target.value }))}
-                className="w-full min-h-[72px] p-3 text-xs bg-background border border-border/80 rounded-xl text-foreground font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="text-xs uppercase font-black tracking-wider text-foreground block">
-                Ide Hook 3 Detik Pertama (Scene 1)
-              </label>
-              <textarea
-                value={config.hookIdea}
-                onChange={(e) => onChangeConfig((prev) => ({ ...prev, hookIdea: e.target.value }))}
-                className="w-full min-h-[72px] p-3 text-xs bg-background border border-border/80 rounded-xl text-foreground font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              />
-            </div>
-          </div>
-
-          {/* 3. Audio & Kehadiran Talent Opsional */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 bg-secondary/20 border border-border/70 rounded-2xl">
+            {/* 1. Creative Strategy */}
             <div className="space-y-2">
-              <label className="text-xs uppercase font-black tracking-wider text-foreground flex items-center gap-1.5">
-                <Volume2 className="w-4 h-4 text-indigo-500" />
-                Pengaturan Audio & Voiceover
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-primary" />
+                  <span>Creative Strategy</span>
+                </label>
+                <span className="text-[11px] text-muted-foreground">
+                  Kombinasi bebas dengan mode produksi pilihan Anda
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {CREATIVE_STRATEGY_ORDER.map((stratId) => {
+                  const meta = CREATIVE_STRATEGIES[stratId];
+                  const isSelected = config.creativeStrategy === stratId;
+                  const isSocialProofBlocked =
+                    stratId === "social_proof" && !strategySnapshot.hasVerifiedSocialProof;
+                  return (
+                    <button
+                      key={stratId}
+                      type="button"
+                      disabled={isSocialProofBlocked}
+                      onClick={() =>
+                        onChangeConfig((prev) => ({
+                          ...prev,
+                          creativeStrategy: stratId as CreativeStrategyId,
+                        }))
+                      }
+                      className={cn(
+                        "p-3 rounded-xl border text-left transition-colors flex flex-col justify-between gap-1.5",
+                        isSocialProofBlocked
+                          ? "bg-secondary/15 border-border/50 text-muted-foreground/50 cursor-not-allowed"
+                          : isSelected
+                          ? "bg-primary/5 border-primary text-foreground ring-1 ring-primary/30 cursor-pointer"
+                          : "bg-background border-border hover:bg-secondary/40 text-foreground cursor-pointer"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-semibold">{meta.label}</span>
+                        {isSelected && <Check className="w-3.5 h-3.5 text-primary shrink-0" />}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug line-clamp-2">
+                        {isSocialProofBlocked
+                          ? "Memerlukan bukti/testimoni nyata di Step 4 Validasi."
+                          : meta.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 2. Product Information & CTA */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-foreground block">
+                  Product Information (Nama / Judul Produk)
+                </label>
+                <input
+                  type="text"
+                  value={config.productTitle}
+                  onChange={(e) => onChangeConfig((prev) => ({ ...prev, productTitle: e.target.value }))}
+                  placeholder="Nama produk digital aktif..."
+                  className="w-full h-10 px-3 text-xs bg-background border border-border rounded-xl text-foreground font-medium focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-foreground block">
+                  CTA (Scene 3)
+                </label>
+                <input
+                  type="text"
+                  value={config.ctaText}
+                  onChange={(e) => onChangeConfig((prev) => ({ ...prev, ctaText: e.target.value }))}
+                  placeholder="Contoh: Akses Ebook Sekarang"
+                  className="w-full h-10 px-3 text-xs bg-background border border-border rounded-xl text-foreground font-medium focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+            </div>
+
+            {/* 3. Main Message & Hook */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-foreground block">
+                  Main Message (Fokus Pesan Utama)
+                </label>
+                <textarea
+                  value={config.messageFocus}
+                  onChange={(e) => onChangeConfig((prev) => ({ ...prev, messageFocus: e.target.value }))}
+                  className="w-full min-h-[72px] p-3 text-xs bg-background border border-border rounded-xl text-foreground font-medium focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-foreground block">
+                  Hook (3 Detik Pertama Scene 1)
+                </label>
+                <textarea
+                  value={config.hookIdea}
+                  onChange={(e) => onChangeConfig((prev) => ({ ...prev, hookIdea: e.target.value }))}
+                  className="w-full min-h-[72px] p-3 text-xs bg-background border border-border rounded-xl text-foreground font-medium focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+            </div>
+
+            {/* 4. Audio Preference */}
+            <div className="p-4 bg-secondary/20 border border-border rounded-xl space-y-2.5">
+              <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                <Volume2 className="w-4 h-4 text-primary" />
+                <span>Audio Preference</span>
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {([
-                  { id: "voiceover_id", label: "Voiceover Indonesia" },
-                  { id: "music_sfx_only", label: "Tanpa VO (Musik + SFX)" },
-                ] as Array<{ id: NonUgcAudioMode; label: string }>).map((opt) => (
+                  {
+                    id: "voiceover_id",
+                    label: "Voiceover Bahasa Indonesia",
+                    desc: "Narasi natural berbahasa Indonesia + musik & SFX",
+                  },
+                  {
+                    id: "music_sfx_only",
+                    label: "Tanpa Voiceover (Musik + SFX)",
+                    desc: "Mengandalkan musik latar, SFX & teks overlay Bahasa Indonesia",
+                  },
+                ] as Array<{ id: NonUgcAudioMode; label: string; desc: string }>).map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     onClick={() => onChangeConfig((prev) => ({ ...prev, audioMode: opt.id }))}
                     className={cn(
-                      "h-10 px-3 rounded-xl border text-[11px] font-bold transition-all cursor-pointer",
+                      "p-3 rounded-xl border text-left transition-colors cursor-pointer",
                       config.audioMode === opt.id
-                        ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
-                        : "bg-background border-border/80 text-foreground hover:bg-secondary/40"
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-background border-border text-foreground hover:bg-secondary/40"
                     )}
                   >
-                    {opt.label}
+                    <div className="text-xs font-semibold">{opt.label}</div>
+                    <div
+                      className={cn(
+                        "text-[11px] mt-0.5",
+                        config.audioMode === opt.id ? "text-primary-foreground/85" : "text-muted-foreground"
+                      )}
+                    >
+                      {opt.desc}
+                    </div>
                   </button>
                 ))}
               </div>
-              <input
-                type="text"
-                value={config.musicVibe}
-                onChange={(e) => onChangeConfig((prev) => ({ ...prev, musicVibe: e.target.value }))}
-                placeholder="Nuansa musik / SFX..."
-                className="w-full h-9 px-3 text-[11px] bg-background border border-border/70 rounded-xl text-foreground"
-              />
             </div>
 
-            <div className="space-y-2">
-              <label className="text-xs uppercase font-black tracking-wider text-foreground block">
-                Kehadiran Talent (Opsional)
-              </label>
-              <div className="grid grid-cols-3 gap-2">
-                {([
-                  { id: "none", label: "Tanpa Talent" },
-                  { id: "hands_only", label: "Tangan / Demo" },
-                  { id: "optional_character", label: "Subjek Situasi" },
-                ] as const).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => onChangeConfig((prev) => ({ ...prev, talentPresence: opt.id }))}
-                    className={cn(
-                      "h-10 px-2 rounded-xl border text-[10.5px] font-bold transition-all cursor-pointer",
-                      config.talentPresence === opt.id
-                        ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
-                        : "bg-background border-border/80 text-foreground hover:bg-secondary/40"
-                    )}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-              {config.talentPresence !== "none" && (
-                <input
-                  type="text"
-                  value={config.talentDescription}
-                  onChange={(e) => onChangeConfig((prev) => ({ ...prev, talentDescription: e.target.value }))}
-                  placeholder="Contoh: Pemilik UMKM bekerja di meja rapi (bukan monologue kamera)"
-                  className="w-full h-9 px-3 text-[11px] bg-background border border-border/70 rounded-xl text-foreground"
-                />
-              )}
-            </div>
-          </div>
-
-          {/* 4. Kesiapan Aset Produk & Upload Screenshot/Halaman */}
-          <div className="p-4 bg-secondary/15 border border-border/70 rounded-2xl space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="space-y-0.5">
-                <span className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                  <ImageIcon className="w-4 h-4 text-emerald-500" />
-                  Kesiapan Aset Visual Produk (Opsional)
-                </span>
-                <p className="text-[11px] text-muted-foreground">
-                  {assetsInfo.hasConfirmedApfAssets
-                    ? `Terkonfirmasi dari APF: ${assetsInfo.confirmedApfItems.map((i) => i.title).join(", ")}`
-                    : "Belum ada konfirmasi file hasil APF — Anda dapat mengunggah cover/screenshot produk langsung di sini sebagai referensi visual."}
-                </p>
-              </div>
-              {coverImage && (
-                <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 text-[10px] font-bold shrink-0">
-                  ✓ Cover Produk Tersedia
-                </span>
-              )}
-            </div>
-
-            {mode === "product_led" && !assetsInfo.hasUploadedProductAssets && !assetsInfo.hasConfirmedApfAssets && (
-              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-2 text-[11px] text-amber-700 dark:text-amber-300">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>
-                  Mode Product Led tetap dapat menghasilkan prompt konsep mockup, namun disarankan mengunggah cover atau 1–2 screenshot halaman produk agar visual akhir di Google Flow dan editing tetap akurat.
-                </span>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-emerald-500/40 bg-background hover:bg-emerald-500/5 text-xs font-bold text-foreground cursor-pointer">
-                <Upload className="w-3.5 h-3.5 text-emerald-500" />
-                <span>Tambah Screenshot / Preview Produk</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={(e) => handleAssetUpload(e, mode === "product_led" ? "screenshot" : "mockup")}
-                  className="hidden"
-                />
-              </label>
-
-              {config.productAssets.map((asset) => (
-                <div
-                  key={asset.id}
-                  className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-card border border-border/80 text-[11px]"
-                >
-                  <img
-                    src={asset.imageDataUrl}
-                    alt={asset.label}
-                    className="w-7 h-7 rounded object-cover border border-border"
-                  />
-                  <span className="font-bold max-w-[140px] truncate">{asset.label}</span>
-                  <button
-                    type="button"
-                    onClick={() => removeAsset(asset.id)}
-                    className="text-rose-500 hover:bg-rose-500/10 rounded p-0.5 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+            {/* 5. Visual Asset Readiness */}
+            <div className="p-4 bg-secondary/15 border border-border rounded-xl space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                    <ImageIcon className="w-4 h-4 text-emerald-500" />
+                    <span>Visual Asset Readiness (Opsional)</span>
+                  </span>
+                  <p className="text-xs text-muted-foreground">
+                    {assetsInfo.hasConfirmedApfAssets
+                      ? `Terkonfirmasi dari APF: ${assetsInfo.confirmedApfItems.map((i) => i.title).join(", ")}`
+                      : "Unggah cover atau screenshot halaman produk sebagai referensi visual agar hasil lebih akurat."}
+                  </p>
                 </div>
-              ))}
+                {coverImage && (
+                  <span className="px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25 text-xs font-medium shrink-0">
+                    Cover Produk Tersedia
+                  </span>
+                )}
+              </div>
+
+              {mode === "product_led" && !assetsInfo.hasUploadedProductAssets && !assetsInfo.hasConfirmedApfAssets && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    Mode Product Led tetap dapat menghasilkan prompt konsep mockup, namun disarankan mengunggah cover atau 1–2 screenshot halaman produk agar visual akhir tetap akurat.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-emerald-500/40 bg-background hover:bg-emerald-500/5 text-xs font-medium text-foreground cursor-pointer">
+                  <Upload className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Tambah Screenshot / Preview Produk</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleAssetUpload(e, mode === "product_led" ? "screenshot" : "mockup")}
+                    className="hidden"
+                  />
+                </label>
+
+                {config.productAssets.map((asset) => (
+                  <div
+                    key={asset.id}
+                    className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-card border border-border text-xs"
+                  >
+                    <img
+                      src={asset.imageDataUrl}
+                      alt={asset.label}
+                      className="w-7 h-7 rounded object-cover border border-border"
+                    />
+                    <span className="font-medium max-w-[140px] truncate">{asset.label}</span>
+                    <button
+                      type="button"
+                      onClick={() => removeAsset(asset.id)}
+                      className="text-rose-500 hover:bg-rose-500/10 rounded p-0.5 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 
-          {/* 5. Pengaturan Lanjutan (Collapsible) */}
-          <div className="space-y-3">
+          {/* ADVANCED CONFIGURATION (COLLAPSIBLE) */}
+          <div className="space-y-3" data-testid="non-ugc-advanced-config">
             <Button
               type="button"
               variant="outline"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full py-3 px-4 rounded-2xl border-indigo-500/30 text-foreground bg-indigo-500/5 hover:bg-indigo-500/10 font-black text-xs uppercase tracking-wider flex items-center justify-between cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-xl border-border text-foreground bg-secondary/20 hover:bg-secondary/40 font-semibold text-xs flex items-center justify-between cursor-pointer"
             >
               <div className="flex items-center gap-2">
-                <Sliders className="w-4 h-4 text-indigo-500" />
-                <span>Pengaturan Visual, Angle & Catatan Per Scene (Opsional)</span>
+                <Sliders className="w-4 h-4 text-primary" />
+                <span>Advanced Configuration (Angle, Gaya Visual, Kamera, Pacing, Talent, Musik & Catatan Scene)</span>
               </div>
               <ChevronDown className={cn("w-4 h-4 transition-transform duration-200", showAdvanced && "rotate-180")} />
             </Button>
 
             {showAdvanced && (
-              <div className="p-4 bg-secondary/15 border border-border/70 rounded-2xl space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="p-4 md:p-5 bg-secondary/15 border border-border rounded-xl space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                   <div className="space-y-1">
-                    <label className="text-[10.5px] font-black uppercase text-muted-foreground block">
-                      Angle Iklan
+                    <label className="text-xs font-medium text-muted-foreground block">
+                      Marketing Angle
                     </label>
                     <input
                       type="text"
                       value={config.marketingAngle}
                       onChange={(e) => onChangeConfig((prev) => ({ ...prev, marketingAngle: e.target.value }))}
-                      className="w-full h-10 px-3 text-xs bg-background border border-border/70 rounded-xl"
+                      className="w-full h-9 px-3 text-xs bg-background border border-border rounded-lg"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10.5px] font-black uppercase text-muted-foreground block">
-                      Gaya Visual
+                    <label className="text-xs font-medium text-muted-foreground block">
+                      Visual Style
                     </label>
                     <input
                       type="text"
                       value={config.visualStyle}
                       onChange={(e) => onChangeConfig((prev) => ({ ...prev, visualStyle: e.target.value }))}
-                      className="w-full h-10 px-3 text-xs bg-background border border-border/70 rounded-xl"
+                      className="w-full h-9 px-3 text-xs bg-background border border-border rounded-lg"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10.5px] font-black uppercase text-muted-foreground block">
-                      Arahan Kamera / Gerak
+                    <label className="text-xs font-medium text-muted-foreground block">
+                      Camera Direction
                     </label>
                     <input
                       type="text"
                       value={config.cameraDirection}
                       onChange={(e) => onChangeConfig((prev) => ({ ...prev, cameraDirection: e.target.value }))}
-                      className="w-full h-10 px-3 text-xs bg-background border border-border/70 rounded-xl"
+                      className="w-full h-9 px-3 text-xs bg-background border border-border rounded-lg"
                     />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-medium text-muted-foreground block">
+                      Pacing
+                    </label>
+                    <input
+                      type="text"
+                      value={config.pacing}
+                      onChange={(e) => onChangeConfig((prev) => ({ ...prev, pacing: e.target.value }))}
+                      placeholder="Contoh: Steady 8s per scene, fokus jelas"
+                      className="w-full h-9 px-3 text-xs bg-background border border-border rounded-lg"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground block">
+                      Music Vibe & Nuansa SFX
+                    </label>
+                    <input
+                      type="text"
+                      value={config.musicVibe}
+                      onChange={(e) => onChangeConfig((prev) => ({ ...prev, musicVibe: e.target.value }))}
+                      placeholder="Nuansa musik / SFX..."
+                      className="w-full h-9 px-3 text-xs bg-background border border-border rounded-lg text-foreground"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-muted-foreground block">
+                      Talent Presence & Talent Description (Opsional)
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {([
+                        { id: "none", label: "Tanpa Talent" },
+                        { id: "hands_only", label: "Hands-Only" },
+                        { id: "optional_character", label: "Subjek Situasi" },
+                      ] as const).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeConfig((prev) => ({ ...prev, talentPresence: opt.id }))}
+                          className={cn(
+                            "h-9 px-2 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                            config.talentPresence === opt.id
+                              ? "bg-primary text-primary-foreground border-primary"
+                              : "bg-background border-border text-foreground hover:bg-secondary/40"
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                    {config.talentPresence !== "none" && (
+                      <input
+                        type="text"
+                        value={config.talentDescription}
+                        onChange={(e) =>
+                          onChangeConfig((prev) => ({ ...prev, talentDescription: e.target.value }))
+                        }
+                        placeholder="Deskripsi talent / situasi (misal: Pemilik UMKM di meja kerja rapi)"
+                        className="w-full h-9 px-3 text-xs bg-background border border-border rounded-lg text-foreground mt-1.5"
+                      />
+                    )}
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <div className="space-y-1">
-                    <label className="text-[10px] font-black uppercase text-rose-500 block">
-                      Catatan Scene 1 (Hook)
+                    <label className="text-xs font-medium text-rose-600 dark:text-rose-400 block">
+                      Scene 1 Notes (Hook)
                     </label>
                     <textarea
                       value={config.scene1Note}
                       onChange={(e) => onChangeConfig((prev) => ({ ...prev, scene1Note: e.target.value }))}
                       placeholder="Arahan spesifik scene 1..."
-                      className="w-full min-h-[60px] p-2.5 text-xs bg-background border border-border/70 rounded-xl"
+                      className="w-full min-h-[64px] p-2.5 text-xs bg-background border border-border rounded-lg"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] font-black uppercase text-emerald-500 block">
-                      Catatan Scene 2 (Solution)
+                    <label className="text-xs font-medium text-emerald-600 dark:text-emerald-400 block">
+                      Scene 2 Notes (Solution)
                     </label>
                     <textarea
                       value={config.scene2Note}
                       onChange={(e) => onChangeConfig((prev) => ({ ...prev, scene2Note: e.target.value }))}
                       placeholder="Arahan spesifik scene 2..."
-                      className="w-full min-h-[60px] p-2.5 text-xs bg-background border border-border/70 rounded-xl"
+                      className="w-full min-h-[64px] p-2.5 text-xs bg-background border border-border rounded-lg"
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-[10px] font-black uppercase text-amber-500 block">
-                      Catatan Scene 3 (CTA)
+                    <label className="text-xs font-medium text-amber-600 dark:text-amber-400 block">
+                      Scene 3 Notes (CTA)
                     </label>
                     <textarea
                       value={config.scene3Note}
                       onChange={(e) => onChangeConfig((prev) => ({ ...prev, scene3Note: e.target.value }))}
                       placeholder="Arahan spesifik scene 3..."
-                      className="w-full min-h-[60px] p-2.5 text-xs bg-background border border-border/70 rounded-xl"
+                      className="w-full min-h-[64px] p-2.5 text-xs bg-background border border-border rounded-lg"
                     />
                   </div>
                 </div>
@@ -533,16 +620,16 @@ export default function NonUgcVideoStudio({
             type="button"
             onClick={onGenerate}
             disabled={loading}
-            className="w-full h-13 bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase tracking-[0.15em] text-xs rounded-2xl shadow-xl cursor-pointer flex items-center justify-center gap-2"
+            className="w-full h-11 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs rounded-xl cursor-pointer flex items-center justify-center gap-2"
           >
             {loading ? (
               <>
-                <Loader2 className="w-4.5 h-4.5 animate-spin" />
-                <span>MENYUSUN PACK 3 SCENE ({modeMeta.shortLabel})...</span>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Menyusun Paket 3 Scene ({modeMeta.shortLabel})...</span>
               </>
             ) : (
               <>
-                <Sparkles className="w-4.5 h-4.5 text-amber-300" />
+                <Sparkles className="w-4 h-4" />
                 <span>Generate Paket Produksi {modeMeta.shortLabel} (3 Scene)</span>
               </>
             )}
@@ -550,235 +637,455 @@ export default function NonUgcVideoStudio({
         </Card>
       )}
 
-      {/* OUTPUT TAB */}
-      {activeSubTab === "output" && (
+      {/* SECTION D, E, F, G: PRODUCTION WORKSPACE + GOOGLE FLOW EXECUTION + QUALITY REVIEW & CAMPAIGN PACK */}
+      {activeSubTab === "output" && output && (
         <div className="space-y-6">
-          {output ? (
-            <div className="p-6 md:p-8 bg-card border border-indigo-500/40 rounded-[2rem] shadow-xl space-y-6">
-              {/* Top Output Header */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-border/60 pb-5">
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 bg-indigo-500/10 text-indigo-500 border border-indigo-500/25 px-3 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> {modeMeta.shortLabel} • 3 SCENE (9:16 • 24 DETIK)
-                    </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-secondary text-foreground border border-border text-[10px] font-bold">
-                      Strategi: {CREATIVE_STRATEGIES[output.creativeStrategy]?.label || output.creativeStrategy}
-                    </span>
+          {/* SECTION D: PRODUCTION WORKSPACE */}
+          <div className="p-5 md:p-7 bg-card border border-border rounded-2xl space-y-6">
+            {/* Top Output Header & View Switcher */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-border pb-4">
+              <div className="space-y-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span className="font-semibold text-primary">{modeMeta.shortLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Strategi: <strong className="text-foreground">{CREATIVE_STRATEGIES[output.creativeStrategy]?.label || output.creativeStrategy}</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">9:16 · 3 Scene · 24s Total</span>
+                </div>
+                <h3 className="text-xl font-heading font-bold text-foreground tracking-tight">
+                  {output.productTitle}
+                </h3>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {output.summary.editingGuidance}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1 bg-secondary/50 p-1 rounded-xl border border-border">
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceView("workspace")}
+                    className={cn(
+                      "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap",
+                      workspaceView === "workspace"
+                        ? "bg-card text-foreground shadow-sm border border-border/60"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    Scene Workspace
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceView("overview")}
+                    className={cn(
+                      "px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 whitespace-nowrap",
+                      workspaceView === "overview"
+                        ? "bg-card text-foreground shadow-sm border border-border/60"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>All Scenes Overview</span>
+                  </button>
+                </div>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setActiveSubTab("form")}
+                  className="h-9 px-3 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap"
+                >
+                  <Sliders className="w-3.5 h-3.5 mr-1.5" />
+                  <span>Konfigurasi</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    handleCopyTextOnly(buildNonUgcFullPackText(output, config), "Seluruh paket produksi disalin!")
+                  }
+                  className="h-9 px-3 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap"
+                >
+                  <Copy className="w-3.5 h-3.5 mr-1.5" />
+                  <span>Copy All</span>
+                </Button>
+              </div>
+            </div>
+
+            {flowGuideTarget?.location === "top" && (
+              <GoogleFlowGuidePanel
+                visible
+                copiedLabel={flowGuideTarget.label}
+                onHide={() => setFlowGuideTarget(null)}
+              />
+            )}
+
+            {/* VIEW 1: SCENE WORKSPACE */}
+            {workspaceView === "workspace" && activeScene && (() => {
+              const sceneVideoPrompt = buildNonUgcSceneVideoPrompt(activeScene, output, config);
+              return (
+                <div className="space-y-5" data-testid="non-ugc-scene-workspace">
+                  {/* Scene Navigation Bar */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="grid grid-cols-3 gap-2 flex-1">
+                      {scenes.map((sc, idx) => {
+                        const isCur = idx === safeSceneIdx;
+                        return (
+                          <button
+                            key={sc.sceneKey}
+                            type="button"
+                            onClick={() => setActiveSceneIdx(idx)}
+                            className={cn(
+                              "px-3 py-2.5 rounded-xl border text-left transition-colors cursor-pointer",
+                              isCur
+                                ? "border-primary bg-primary/5 text-foreground ring-1 ring-primary/30"
+                                : "border-border bg-background hover:bg-secondary/40 text-muted-foreground"
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-1 text-xs font-semibold">
+                              <span className="truncate">
+                                Scene {idx + 1} — {sc.objective}
+                              </span>
+                              <span className="tabular-nums text-[11px]">{sc.durationSeconds}s</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={safeSceneIdx === 0}
+                        onClick={() => setActiveSceneIdx((i) => Math.max(0, i - 1))}
+                        className="h-9 px-3 text-xs font-medium rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5 mr-1" />
+                        <span>Previous Scene</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={safeSceneIdx >= scenes.length - 1}
+                        onClick={() => setActiveSceneIdx((i) => Math.min(scenes.length - 1, i + 1))}
+                        className="h-9 px-3 text-xs font-medium rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        <span>Next Scene</span>
+                        <ChevronRight className="w-3.5 h-3.5 ml-1" />
+                      </Button>
+                    </div>
                   </div>
-                  <h3 className="text-xl font-heading font-black text-foreground uppercase tracking-tight">
-                    {output.productTitle}
-                  </h3>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    {output.summary.editingGuidance}
-                  </p>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={isSelectedForCampaignPack ? "default" : "outline"}
-                    onClick={onSelectForCampaignPack}
-                    className={cn(
-                      "h-9 px-3 text-[10px] font-black uppercase tracking-wider rounded-xl cursor-pointer",
-                      isSelectedForCampaignPack
-                        ? "bg-emerald-600 hover:bg-emerald-500 text-white"
-                        : "border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/10"
-                    )}
-                  >
-                    <Check className="w-3.5 h-3.5 mr-1" />
-                    {isSelectedForCampaignPack ? "Aktif di Campaign Pack" : "Pakai untuk Campaign Pack"}
-                  </Button>
+                  {/* Active Scene Detail Panel */}
+                  <div className="rounded-2xl border border-border bg-background/60 p-5 space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5">
+                      <div className="space-y-0.5">
+                        <h4 className="text-base font-semibold text-foreground">
+                          {activeScene.title}
+                        </h4>
+                        <p className="text-xs text-muted-foreground tabular-nums">
+                          Durasi {activeScene.durationSeconds} detik · Objective: {activeScene.objective} · Rasio 9:16
+                        </p>
+                      </div>
 
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => onToggleRendered(productionStatus !== "video_rendered")}
-                    className={cn(
-                      "h-9 px-3 text-[10px] font-bold uppercase tracking-wider rounded-xl cursor-pointer",
-                      productionStatus === "video_rendered"
-                        ? "border-emerald-500 bg-emerald-500/10 text-emerald-500"
-                        : "border-border text-muted-foreground"
-                    )}
-                  >
-                    {productionStatus === "video_rendered" ? "✓ Video Dirender" : "Tandai Video Dirender"}
-                  </Button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            handleCopyTextOnly(
+                              buildNonUgcSceneScriptText(activeScene),
+                              `${activeScene.title} script disalin!`
+                            )
+                          }
+                          className="h-8 px-3 text-xs font-medium rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          <Copy className="w-3.5 h-3.5 mr-1.5" /> Copy Script
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            handleCopyPrompt(
+                              activeScene.imagePrompt,
+                              `Prompt Image ${activeScene.title} disalin!`,
+                              activeScene.sceneKey,
+                              `Image ${activeScene.title}`
+                            )
+                          }
+                          className="h-8 px-3 text-xs font-medium rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          <ImageIcon className="w-3.5 h-3.5 mr-1.5 text-emerald-500" /> Copy Image Prompt
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() =>
+                            handleCopyPrompt(
+                              sceneVideoPrompt,
+                              `Prompt Video ${activeScene.title} disalin!`,
+                              activeScene.sceneKey,
+                              `Video ${activeScene.title}`
+                            )
+                          }
+                          className="h-8 px-3 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          <Video className="w-3.5 h-3.5 mr-1.5" /> Copy Video Prompt
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            handleCopyTextOnly(
+                              buildNonUgcFullPackText(output, config),
+                              "Seluruh paket produksi disalin!"
+                            )
+                          }
+                          className="h-8 px-3 text-xs font-medium rounded-lg cursor-pointer whitespace-nowrap"
+                        >
+                          Copy All
+                        </Button>
+                      </div>
+                    </div>
 
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => handleCopyTextOnly(buildNonUgcFullPackText(output), "Seluruh paket produksi disalin!")}
-                    className="h-9 px-3 text-[10px] font-black uppercase tracking-wider rounded-xl cursor-pointer"
-                  >
-                    <Copy className="w-3.5 h-3.5 mr-1" /> Copy Semua
-                  </Button>
-                </div>
-              </div>
-
-              {/* Bulk Prompt Actions */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <Button
-                  type="button"
-                  onClick={() =>
-                    handleCopyPrompt(
-                      buildNonUgcAllImagePromptsText(output),
-                      "Seluruh Prompt Image (3 Scene) disalin!",
-                      "top",
-                      "Semua Prompt Image"
-                    )
-                  }
-                  className="h-10 bg-emerald-600 hover:bg-emerald-500 text-white font-black uppercase text-[10.5px] tracking-wider rounded-xl cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <ImageIcon className="w-4 h-4" />
-                  <span>Copy All Image Prompts (3 Scene)</span>
-                </Button>
-
-                <Button
-                  type="button"
-                  onClick={() =>
-                    handleCopyPrompt(
-                      buildNonUgcAllVideoPromptsText(output),
-                      "Seluruh Prompt Video Google Flow (3 Scene) disalin!",
-                      "top",
-                      "Semua Prompt Google Flow"
-                    )
-                  }
-                  className="h-10 bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase text-[10.5px] tracking-wider rounded-xl cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <Video className="w-4 h-4" />
-                  <span>Copy All Video Prompts Google Flow</span>
-                </Button>
-              </div>
-
-              {flowGuideTarget?.location === "top" && (
-                <GoogleFlowGuidePanel
-                  visible
-                  copiedLabel={flowGuideTarget.label}
-                  onHide={() => setFlowGuideTarget(null)}
-                />
-              )}
-
-              {/* 3 Canonical Scene Cards */}
-              <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-                {([output.script.scene1, output.script.scene2, output.script.scene3] as const).map((scene) => {
-                  const accentChip =
-                    scene.sceneKey === "scene1"
-                      ? "bg-rose-500/10 text-rose-500 border-rose-500/20"
-                      : scene.sceneKey === "scene2"
-                      ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20"
-                      : "bg-amber-500/10 text-amber-500 border-amber-500/20";
-
-                  return (
-                    <div
-                      key={scene.sceneKey}
-                      className="p-5 bg-background/60 border border-border/80 rounded-3xl space-y-4 flex flex-col justify-between"
-                    >
-                      <div className="space-y-4">
-                        <div className="flex items-center justify-between border-b border-border/50 pb-3">
-                          <span className={cn("px-3 py-1 rounded-full text-xs font-black uppercase tracking-wider border", accentChip)}>
-                            {scene.title}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                      {/* Left Column: Script, Visual, Overlay, Editing Notes */}
+                      <div className="lg:col-span-6 space-y-3 text-xs">
+                        <div className="rounded-xl border border-border bg-card p-3.5 space-y-1.5">
+                          <span className="text-[11px] font-medium text-muted-foreground block">
+                            Visual Description
                           </span>
-                          <span className="text-[10px] font-mono bg-secondary/60 text-muted-foreground px-2.5 py-1 rounded-lg font-bold">
-                            {scene.durationSeconds}s
-                          </span>
+                          <p className="text-foreground leading-relaxed">{activeScene.visualDescription}</p>
+                          <p className="text-[11px] text-muted-foreground pt-1">
+                            Kamera: {activeScene.cameraDirection}
+                          </p>
                         </div>
 
-                        {/* 1. Script & Overlay Editing */}
-                        <div className="p-3.5 rounded-2xl bg-secondary/25 border border-border/70 space-y-2.5">
+                        <div className="rounded-xl border border-border bg-card p-3.5 space-y-1.5">
+                          <span className="text-[11px] font-medium text-muted-foreground block">
+                            {activeScene.spokenScript ? "Voiceover Script (Bahasa Indonesia)" : "Audio Direction (Tanpa Voiceover)"}
+                          </span>
+                          {activeScene.spokenScript ? (
+                            <p className="text-foreground font-medium leading-relaxed">
+                              "{activeScene.spokenScript}"
+                            </p>
+                          ) : (
+                            <p className="text-muted-foreground leading-relaxed">{activeScene.audioDirection}</p>
+                          )}
+                          {activeScene.subtitleText && (
+                            <p className="text-[11px] text-muted-foreground pt-1 border-t border-border/50">
+                              Subtitle: "{activeScene.subtitleText}"
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3.5 flex items-start justify-between gap-2">
+                          <div className="space-y-1 min-w-0">
+                            <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300 block">
+                              Text Overlay (Editing)
+                            </span>
+                            <p className="font-semibold text-foreground break-words">
+                              "{activeScene.overlayText}"
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleCopyTextOnly(activeScene.overlayText, "Teks overlay disalin!")}
+                            className="h-7 px-2 text-xs shrink-0 cursor-pointer"
+                          >
+                            Copy
+                          </Button>
+                        </div>
+
+                        <div className="rounded-xl border border-border bg-card p-3.5 space-y-1.5">
+                          <span className="text-[11px] font-medium text-muted-foreground block">
+                            Editing Notes
+                          </span>
+                          <p className="text-foreground leading-relaxed">{activeScene.editingNotes}</p>
+                        </div>
+                      </div>
+
+                      {/* Right Column: Image Reference Prompt & Google Flow Video Prompt */}
+                      <div className="lg:col-span-6 space-y-3">
+                        <div className="rounded-xl border border-border bg-card p-4 space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-black uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                              <FileText className="w-3.5 h-3.5 text-indigo-500" />
-                              Naskah & Teks Overlay
+                            <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                              <ImageIcon className="w-3.5 h-3.5 text-emerald-500" />
+                              <span>Image Reference Prompt (9:16)</span>
                             </span>
                             <Button
                               type="button"
                               size="sm"
                               variant="outline"
-                              onClick={() => handleCopyTextOnly(buildNonUgcSceneScriptText(scene), `${scene.title} disalin!`)}
-                              className="h-7 px-2.5 text-[10px] font-bold uppercase rounded-lg cursor-pointer"
+                              onClick={() =>
+                                handleCopyPrompt(
+                                  activeScene.imagePrompt,
+                                  `Prompt Image ${activeScene.title} disalin!`,
+                                  activeScene.sceneKey,
+                                  `Image ${activeScene.title}`
+                                )
+                              }
+                              className="h-7 px-2.5 text-xs font-medium rounded-lg cursor-pointer"
                             >
-                              <Copy className="w-3 h-3 mr-1" /> Copy Script
+                              <Copy className="w-3 h-3 mr-1" /> Copy Image Prompt
                             </Button>
                           </div>
-
-                          <div className="space-y-1.5 text-[11px]">
-                            <p className="text-foreground font-medium leading-relaxed">
-                              <span className="font-bold text-muted-foreground">Visual: </span>
-                              {scene.visualDescription}
-                            </p>
-                            {scene.spokenScript ? (
-                              <p className="text-foreground font-semibold bg-card/80 p-2 rounded-lg border border-border/50">
-                                <span className="font-bold text-indigo-500">VO (ID): </span>
-                                "{scene.spokenScript}"
-                              </p>
-                            ) : (
-                              <p className="text-muted-foreground italic">
-                                Audio: {scene.audioDirection}
-                              </p>
-                            )}
-                            <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-between gap-2">
-                              <div className="min-w-0">
-                                <span className="text-[9.5px] font-black uppercase text-amber-600 dark:text-amber-400 block">
-                                  Teks Overlay (Editing):
-                                </span>
-                                <span className="font-bold text-foreground break-words">
-                                  "{scene.overlayText}"
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyTextOnly(scene.overlayText, "Teks overlay disalin!")}
-                                className="text-[10px] font-bold text-amber-500 hover:underline shrink-0 cursor-pointer"
-                              >
-                                Copy
-                              </button>
-                            </div>
-                            <p className="text-[10.5px] text-muted-foreground">
-                              <span className="font-bold">Catatan Editing: </span>
-                              {scene.editingNotes}
-                            </p>
-                          </div>
+                          <pre className="whitespace-pre-wrap rounded-lg bg-secondary/40 dark:bg-slate-950 p-3 font-mono text-[11px] text-foreground leading-relaxed max-h-36 overflow-y-auto border border-border/60">
+                            {activeScene.imagePrompt}
+                          </pre>
                         </div>
 
-                        {/* 2. Prompt Video Google Flow */}
-                        <div className="p-3.5 rounded-2xl bg-indigo-950/20 border border-indigo-500/30 space-y-2">
+                        <div className="rounded-xl border border-primary/25 bg-card p-4 space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-black uppercase tracking-wider text-indigo-400 flex items-center gap-1.5">
-                              <Video className="w-3.5 h-3.5" /> Prompt Google Flow (9:16, 8s)
+                            <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                              <Video className="w-3.5 h-3.5 text-primary" />
+                              <span>Google Flow Video Prompt (9:16 · 8s)</span>
                             </span>
                             <Button
                               type="button"
                               size="sm"
                               onClick={() =>
                                 handleCopyPrompt(
-                                  scene.googleFlowPrompt,
+                                  sceneVideoPrompt,
+                                  `Prompt Video ${activeScene.title} disalin!`,
+                                  activeScene.sceneKey,
+                                  `Video ${activeScene.title}`
+                                )
+                              }
+                              className="h-7 px-2.5 bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium rounded-lg cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3 mr-1" /> Copy Video Prompt
+                            </Button>
+                          </div>
+                          <pre className="whitespace-pre-wrap rounded-lg bg-secondary/40 dark:bg-slate-950 p-3 font-mono text-[11px] text-foreground leading-relaxed max-h-44 overflow-y-auto border border-border/60">
+                            {sceneVideoPrompt}
+                          </pre>
+                        </div>
+                      </div>
+                    </div>
+
+                    {flowGuideTarget?.location === activeScene.sceneKey && (
+                      <GoogleFlowGuidePanel
+                        visible
+                        copiedLabel={flowGuideTarget.label}
+                        onHide={() => setFlowGuideTarget(null)}
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* VIEW 2: ALL SCENES OVERVIEW */}
+            {workspaceView === "overview" && (
+              <div className="grid grid-cols-1 xl:grid-cols-3 gap-4" data-testid="non-ugc-all-scenes-overview">
+                {([output.script.scene1, output.script.scene2, output.script.scene3] as const).map((scene, idx) => {
+                  const sceneVideoPrompt = buildNonUgcSceneVideoPrompt(scene, output, config);
+                  return (
+                    <div
+                      key={scene.sceneKey}
+                      className="p-4 bg-background/60 border border-border rounded-2xl space-y-3.5 flex flex-col justify-between"
+                    >
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between gap-2 border-b border-border pb-2.5">
+                          <div>
+                            <h4 className="text-sm font-semibold text-foreground">{scene.title}</h4>
+                            <span className="text-[11px] text-muted-foreground tabular-nums">
+                              {scene.durationSeconds}s · {scene.objective}
+                            </span>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setActiveSceneIdx(idx);
+                              setWorkspaceView("workspace");
+                            }}
+                            className="h-7 px-2 text-xs text-primary cursor-pointer"
+                          >
+                            Buka Scene
+                          </Button>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-card border border-border space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-muted-foreground flex items-center gap-1">
+                              <FileText className="w-3.5 h-3.5" /> Naskah & Overlay
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                handleCopyTextOnly(buildNonUgcSceneScriptText(scene), `${scene.title} disalin!`)
+                              }
+                              className="h-7 px-2 text-[11px] font-medium rounded-lg cursor-pointer"
+                            >
+                              Copy Script
+                            </Button>
+                          </div>
+                          <p className="text-foreground line-clamp-3">{scene.visualDescription}</p>
+                          {scene.spokenScript ? (
+                            <p className="text-foreground font-medium bg-secondary/30 p-2 rounded-lg">
+                              VO: "{scene.spokenScript}"
+                            </p>
+                          ) : (
+                            <p className="text-muted-foreground italic">Audio: {scene.audioDirection}</p>
+                          )}
+                          <p className="text-[11px] text-muted-foreground">
+                            Overlay: <strong className="text-foreground">"{scene.overlayText}"</strong>
+                          </p>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-card border border-border space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-foreground flex items-center gap-1.5">
+                              <Video className="w-3.5 h-3.5 text-primary" /> Google Flow Video Prompt
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() =>
+                                handleCopyPrompt(
+                                  sceneVideoPrompt,
                                   `Prompt Video ${scene.title} disalin!`,
                                   scene.sceneKey,
                                   `Video ${scene.title}`
                                 )
                               }
-                              className="h-7 px-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-black uppercase rounded-lg cursor-pointer"
+                              className="h-7 px-2.5 bg-primary hover:bg-primary/90 text-primary-foreground text-[11px] font-medium rounded-lg cursor-pointer"
                             >
-                              <Copy className="w-3 h-3 mr-1" /> Copy Video
+                              Copy Video
                             </Button>
                           </div>
-                          <div className="p-2.5 rounded-xl bg-slate-950 border border-indigo-900/50 font-mono text-[10px] text-indigo-100/90 leading-relaxed max-h-32 overflow-y-auto break-words">
-                            {scene.googleFlowPrompt}
+                          <div className="p-2.5 rounded-lg bg-secondary/40 dark:bg-slate-950 font-mono text-[10.5px] text-foreground leading-relaxed max-h-28 overflow-y-auto break-words">
+                            {sceneVideoPrompt}
                           </div>
                         </div>
 
-                        {/* 3. Prompt Image Reference */}
-                        <div className="p-3.5 rounded-2xl bg-emerald-950/20 border border-emerald-500/30 space-y-2">
+                        <div className="p-3 rounded-xl bg-card border border-border space-y-2">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
-                              <ImageIcon className="w-3.5 h-3.5" /> Prompt Image Referensi (9:16)
+                            <span className="text-xs font-medium text-foreground flex items-center gap-1.5">
+                              <ImageIcon className="w-3.5 h-3.5 text-emerald-500" /> Image Prompt
                             </span>
                             <Button
                               type="button"
                               size="sm"
+                              variant="outline"
                               onClick={() =>
                                 handleCopyPrompt(
                                   scene.imagePrompt,
@@ -787,12 +1094,12 @@ export default function NonUgcVideoStudio({
                                   `Image ${scene.title}`
                                 )
                               }
-                              className="h-7 px-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black uppercase rounded-lg cursor-pointer"
+                              className="h-7 px-2.5 text-[11px] font-medium rounded-lg cursor-pointer"
                             >
-                              <Copy className="w-3 h-3 mr-1" /> Copy Image
+                              Copy Image
                             </Button>
                           </div>
-                          <div className="p-2.5 rounded-xl bg-slate-950 border border-emerald-900/50 font-mono text-[10px] text-emerald-100/90 leading-relaxed max-h-28 overflow-y-auto break-words">
+                          <div className="p-2.5 rounded-lg bg-secondary/40 dark:bg-slate-950 font-mono text-[10.5px] text-foreground leading-relaxed max-h-24 overflow-y-auto break-words">
                             {scene.imagePrompt}
                           </div>
                         </div>
@@ -809,41 +1116,47 @@ export default function NonUgcVideoStudio({
                   );
                 })}
               </div>
-            </div>
-          ) : (
-            <Card className="p-8 md:p-10 text-center border border-border bg-card rounded-3xl max-w-2xl mx-auto space-y-5 shadow-md">
-              <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center mx-auto border border-indigo-500/20">
-                <ModeIcon className="w-6 h-6" />
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="text-lg font-heading font-black uppercase tracking-tight text-foreground">
-                  {modeMeta.label}
-                </h3>
-                <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
-                  {modeMeta.description}
-                </p>
-              </div>
-              <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-                <Button
-                  type="button"
-                  onClick={onGenerate}
-                  disabled={loading}
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase tracking-wider text-xs h-11 px-6 rounded-xl cursor-pointer flex items-center gap-2"
-                >
-                  {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4 text-amber-300" />}
-                  <span>Generate {modeMeta.shortLabel} (3 Scene)</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setActiveSubTab("form")}
-                  className="h-11 px-5 text-xs font-bold uppercase tracking-wider rounded-xl cursor-pointer"
-                >
-                  Buka Pengaturan Mode
-                </Button>
-              </div>
-            </Card>
-          )}
+            )}
+          </div>
+
+          {/* SECTION E: GOOGLE FLOW EXECUTION WORKFLOW (7 STEPS) */}
+          <GoogleFlowExecutionWorkflow
+            modeLabel={modeMeta.shortLabel}
+            onCopyAllImages={() =>
+              handleCopyPrompt(
+                buildNonUgcAllImagePromptsText(output),
+                "Seluruh Prompt Image (3 Scene) disalin!",
+                "execution",
+                "Semua Prompt Image"
+              )
+            }
+            onCopyAllVideos={() =>
+              handleCopyPrompt(
+                buildNonUgcAllVideoPromptsText(output, config),
+                "Seluruh Prompt Video Google Flow (3 Scene) disalin!",
+                "execution",
+                "Semua Prompt Google Flow"
+              )
+            }
+            hasFlowGuide={flowGuideTarget?.location === "execution"}
+            copiedGuideLabel={flowGuideTarget?.label}
+            onHideFlowGuide={() => setFlowGuideTarget(null)}
+          />
+
+          {/* SECTION F & G: QUALITY REVIEW / PRODUCTION STATUS & CAMPAIGN PACK SELECTION */}
+          <ProductionQualityReviewAndPackPanel
+            activeMode={mode}
+            productionStatus={productionStatus}
+            isVideoReviewed={isVideoReviewed}
+            onToggleRendered={onToggleRendered}
+            onToggleReviewed={onToggleReviewed}
+            selectedVideoPackMode={selectedVideoPackMode}
+            onSelectVideoPackMode={onSelectVideoPackMode}
+            isSelectedForCampaignPack={isSelectedForCampaignPack}
+            onSelectForCampaignPack={onSelectForCampaignPack}
+            modeStatuses={modeStatuses}
+            modeReviewedMap={modeReviewedMap}
+          />
         </div>
       )}
     </div>

@@ -1998,6 +1998,39 @@ Important rules:
     });
   };
 
+  const handleToggleVideoReviewed = (mode: VideoProductionMode, reviewed: boolean) => {
+    const snapshotProject = {
+      ...project,
+      adsInputState: {
+        ...(project?.adsInputState || {}),
+        ugcOutput,
+        generatedVideoDirections,
+        nonUgcOutputs,
+        videoProductionStatuses,
+        videoRenderMetadata,
+      },
+    };
+    const status = resolveModeProductionStatus(mode, snapshotProject);
+    const currentFingerprint = computeModeOutputFingerprint(mode, snapshotProject);
+    if (status !== "video_rendered" || !currentFingerprint) {
+      toast.error("Konfirmasikan Video Rendered terlebih dahulu sebelum menandai Video Reviewed.");
+      return;
+    }
+    const existingMeta = videoRenderMetadata?.[mode];
+    const nextRenderMeta: Partial<Record<VideoProductionMode, VideoRenderMetadataItem>> = {
+      ...videoRenderMetadata,
+      [mode]: {
+        outputFingerprint: currentFingerprint,
+        confirmedAt: existingMeta?.confirmedAt || new Date().toISOString(),
+        reviewedAt: reviewed ? new Date().toISOString() : undefined,
+      },
+    };
+    setVideoRenderMetadata(nextRenderMeta);
+    saveStateToProject({
+      adsInputState: { videoRenderMetadata: nextRenderMeta },
+    });
+  };
+
   const handleRecommendVideoStrategy = async () => {
     const capturedProjectId = activeProjectIdRef.current;
     const requestToken = ++recRequestTokenRef.current;
@@ -2150,6 +2183,32 @@ Important rules:
 
   const activeNonUgcOutput =
     activeVideoMode !== "human_led" ? nonUgcOutputs[activeVideoMode] ?? null : null;
+
+  const videoStateSnapshot = {
+    ...project,
+    adsInputState: {
+      ...(project?.adsInputState || {}),
+      ugcOutput,
+      generatedVideoDirections,
+      nonUgcOutputs,
+      videoProductionStatuses,
+      videoRenderMetadata,
+    },
+  };
+
+  const videoModeStatuses: Partial<Record<VideoProductionMode, VideoProductionStatus>> = {
+    human_led: resolveModeProductionStatus("human_led", videoStateSnapshot),
+    product_led: resolveModeProductionStatus("product_led", videoStateSnapshot),
+    motion_led: resolveModeProductionStatus("motion_led", videoStateSnapshot),
+    story_led: resolveModeProductionStatus("story_led", videoStateSnapshot),
+  };
+
+  const videoModeReviewedMap: Partial<Record<VideoProductionMode, boolean>> = {
+    human_led: videoModeStatuses.human_led === "video_rendered" && Boolean(videoRenderMetadata?.human_led?.reviewedAt),
+    product_led: videoModeStatuses.product_led === "video_rendered" && Boolean(videoRenderMetadata?.product_led?.reviewedAt),
+    motion_led: videoModeStatuses.motion_led === "video_rendered" && Boolean(videoRenderMetadata?.motion_led?.reviewedAt),
+    story_led: videoModeStatuses.story_led === "video_rendered" && Boolean(videoRenderMetadata?.story_led?.reviewedAt),
+  };
 
   const hasAnyVideoOutput =
     Boolean(ugcOutput) ||
@@ -2334,42 +2393,41 @@ Important rules:
 
       {/* SUB-TAB NAVIGATOR & STUDIO STATUS HEADER FOR INDIVIDUAL CREATOR STUDIOS */}
       {activeFormat !== "landing" && activeFormat !== "review" && (
-        <div className="p-3 md:p-3.5 bg-card border border-border/80 rounded-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-3 shadow-sm my-1.5">
-          <div className="flex items-center gap-3 text-left">
-            <div className="w-10 h-10 rounded-2xl bg-indigo-500/10 text-indigo-500 border border-indigo-500/20 flex items-center justify-center font-bold text-sm shrink-0">
-              {activeFormat === "image" && <ImageIcon className="w-5 h-5 text-indigo-400" />}
-              {activeFormat === "carousel" && <Layers className="w-5 h-5 text-purple-400" />}
-              {activeFormat === "video" && <Film className="w-5 h-5 text-rose-400" />}
+        <div className="p-3.5 md:p-4 bg-card border border-border rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 text-left min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary border border-primary/20 flex items-center justify-center shrink-0">
+              {activeFormat === "image" && <ImageIcon className="w-5 h-5" />}
+              {activeFormat === "carousel" && <Layers className="w-5 h-5" />}
+              {activeFormat === "video" && <Film className="w-5 h-5" />}
             </div>
-            <div>
-              <h3 className="text-sm md:text-base font-heading font-black uppercase tracking-tight text-foreground">
-                {activeFormat === "image" && "Studio 2: Gambar Iklan (3 Angles A/B/C)"}
-                {activeFormat === "carousel" && "Studio 3: Carousel Ads (5-Slide Story Pack)"}
-                {activeFormat === "video" && `Studio 4: Video Ads Multi-Format (${VIDEO_PRODUCTION_MODES[activeVideoMode].shortLabel})`}
+            <div className="min-w-0">
+              <h3 className="text-sm md:text-base font-heading font-bold tracking-tight text-foreground truncate">
+                {activeFormat === "image" && "Studio Gambar Iklan (3 Angles A/B/C)"}
+                {activeFormat === "carousel" && "Studio Carousel Ads (5-Slide Story Pack)"}
+                {activeFormat === "video" && `Video Ads Studio · ${VIDEO_PRODUCTION_MODES[activeVideoMode].shortLabel}`}
               </h3>
-              <p className="text-xs text-muted-foreground font-sans mt-0.5">
-                {activeFormat === "image" && "Formulasikan prompt foto fotorealistik (Emosional, Solusi, Lifestyle) + copywriting iklan."}
-                {activeFormat === "carousel" && "Buat naskah & prompt visual 5 slide edukasi & penawaran berurutan."}
+              <p className="text-xs text-muted-foreground font-sans mt-0.5 line-clamp-1">
+                {activeFormat === "image" && "Formulasikan prompt foto fotorealistik (Emosional, Solusi, Lifestyle) dan copywriting iklan."}
+                {activeFormat === "carousel" && "Buat naskah & prompt visual 5 slide edukasi dan penawaran berurutan."}
                 {activeFormat === "video" && VIDEO_PRODUCTION_MODES[activeVideoMode].description}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 w-full md:w-auto justify-end shrink-0">
-            <div className="flex items-center gap-1 bg-secondary/50 p-1 rounded-xl border border-border/80 w-full md:w-auto">
+            <div className="flex items-center gap-1 bg-secondary/50 p-1 rounded-xl border border-border w-full md:w-auto">
               <button
                 type="button"
                 onClick={() => setActiveSubTab("output")}
                 className={cn(
-                  "flex-1 md:flex-initial px-4 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5",
+                  "flex-1 md:flex-initial px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap",
                   activeSubTab === "output"
-                    ? "bg-indigo-600 text-white shadow-md font-black"
+                    ? "bg-primary text-primary-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
                 )}
               >
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                <span>⚡ Hasil Output</span>
-                {hasOutput && <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse ml-0.5" />}
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Production Workspace</span>
               </button>
 
               <button
@@ -2379,14 +2437,14 @@ Important rules:
                   setShowAdvancedSettings(true);
                 }}
                 className={cn(
-                  "flex-1 md:flex-initial px-4 py-2 rounded-lg text-xs font-extrabold uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5",
+                  "flex-1 md:flex-initial px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap",
                   activeSubTab === "form"
-                    ? "bg-indigo-600 text-white shadow-md font-black"
+                    ? "bg-primary text-primary-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground hover:bg-secondary/60"
                 )}
               >
-                <Sliders className="w-3.5 h-3.5 text-indigo-400" />
-                <span>⚙️ Parameter</span>
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Configuration</span>
               </button>
             </div>
 
@@ -2398,7 +2456,7 @@ Important rules:
                 setActiveFormat("review");
                 saveStateToProject({ adsInputState: { activeFormat: "review" } });
               }}
-              className="h-10 px-3.5 text-xs font-black uppercase tracking-wider border-emerald-500/30 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 cursor-pointer shrink-0 flex items-center gap-1.5"
+              className="h-9 px-3 text-xs font-semibold border-border text-foreground hover:bg-secondary/50 cursor-pointer shrink-0 flex items-center gap-1.5 whitespace-nowrap"
             >
               <Target className="w-3.5 h-3.5 text-emerald-500" />
               <span className="hidden sm:inline">Ke Review Hub</span>
@@ -2407,7 +2465,7 @@ Important rules:
         </div>
       )}
 
-      {/* MULTI-FORMAT VIDEO STRATEGY & 4-MODE SELECTOR HUB */}
+      {/* SECTION A & B: STRATEGY & AI RECOMMENDATION + UNIFIED 4-MODE PRODUCTION SELECTOR */}
       {activeFormat === "video" && (() => {
         const recRecord = videoRecommendation;
         const rec = recRecord?.recommendation;
@@ -2415,26 +2473,36 @@ Important rules:
 
         return (
           <div className="space-y-4 text-left">
-            {/* AI Recommendation Card */}
-            <Card className="p-5 border border-indigo-500/30 rounded-3xl bg-card shadow-sm space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-500/10 text-indigo-500 border border-indigo-500/20 text-[10px] font-black uppercase tracking-wider">
-                      <Brain className="w-3.5 h-3.5" /> Video Ads Strategy Advisor
+            {/* SECTION A: Strategy & AI Recommendation */}
+            <Card className="p-5 md:p-6 border border-border rounded-2xl bg-card space-y-4">
+              <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 border-b border-border pb-4">
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span className="font-semibold text-primary flex items-center gap-1.5">
+                      <Brain className="w-4 h-4" />
+                      Strategy & AI Recommendation
                     </span>
-                    {videoStrategySnapshot.offerStatus !== "approved" && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-300 border border-amber-500/25 text-[10px] font-bold">
-                        Offer: {videoStrategySnapshot.offerStatus === "draft_not_approved" ? "Draft Belum Approved" : "Belum Ada Offer"}
-                      </span>
-                    )}
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Niche: <strong className="text-foreground">{videoStrategySnapshot.niche}</strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Offer:{" "}
+                      <strong className={videoStrategySnapshot.offerStatus === "approved" ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>
+                        {videoStrategySnapshot.offerStatus === "approved"
+                          ? "Approved"
+                          : videoStrategySnapshot.offerStatus === "draft_not_approved"
+                          ? "Draft Belum Approved"
+                          : "Belum Ada Offer"}
+                      </strong>
+                    </span>
                   </div>
-                  <h4 className="text-sm font-heading font-black uppercase tracking-tight text-foreground">
-                    Rekomendasi Format & Konfigurasi Produksi Berbasis Strategi Step 1–8
+                  <h4 className="text-base font-heading font-bold tracking-tight text-foreground">
+                    Titik Awal Produksi Video Berbasis Riset Step 1–8 & Offer
                   </h4>
-                  <p className="text-[11px] text-muted-foreground">
-                    Niche: <strong className="text-foreground">{videoStrategySnapshot.niche}</strong> • Audiens:{" "}
-                    <strong className="text-foreground">{videoStrategySnapshot.audience}</strong>
+                  <p className="text-xs text-muted-foreground">
+                    AI menyarankan mode produksi, strategi kreatif, talent, audio, dan kesiapan aset terbaik. Anda tetap dapat mengubah seluruh parameter secara manual.
                   </p>
                 </div>
 
@@ -2444,7 +2512,7 @@ Important rules:
                     size="sm"
                     onClick={handleRecommendVideoStrategy}
                     disabled={videoRecommendationLoading}
-                    className="h-9 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase text-[10.5px] tracking-wider rounded-xl cursor-pointer flex items-center gap-1.5"
+                    className="h-9 px-3.5 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs rounded-lg cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                   >
                     {videoRecommendationLoading ? (
                       <>
@@ -2453,8 +2521,8 @@ Important rules:
                       </>
                     ) : (
                       <>
-                        <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                        <span>{rec ? "Perbarui Rekomendasi AI" : "Rekomendasikan AI"}</span>
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{rec ? "Perbarui Analisis AI" : "Analisis Rekomendasi AI"}</span>
                       </>
                     )}
                   </Button>
@@ -2465,197 +2533,260 @@ Important rules:
                       size="sm"
                       variant="outline"
                       onClick={() => handleApplyVideoRecommendation()}
-                      className="h-9 px-3.5 border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 font-black uppercase text-[10.5px] tracking-wider rounded-xl cursor-pointer flex items-center gap-1.5"
+                      className="h-9 px-3.5 border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 font-semibold text-xs rounded-lg cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      <span>Terapkan Rekomendasi</span>
+                      <span>Use AI Recommendation</span>
                     </Button>
                   )}
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setActiveSubTab("form")}
+                    className="h-9 px-3.5 border-border text-foreground hover:bg-secondary/50 font-medium text-xs rounded-lg cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Sliders className="w-3.5 h-3.5" />
+                    <span>Customize Manually</span>
+                  </Button>
                 </div>
               </div>
 
               {videoRecommendationError && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-500">
-                  {videoRecommendationError} (Konfigurasi dan hasil Anda tetap dipertahankan.)
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-400">
+                  {videoRecommendationError} (Konfigurasi dan hasil produksi Anda tetap dipertahankan.)
                 </div>
               )}
 
               {isStale && (
                 <div
                   data-testid="video-recommendation-stale-banner"
-                  className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-700 dark:text-amber-300 flex items-center justify-between gap-2"
+                  className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
                 >
                   <span>
-                    Strategi proyek (Step 1–8 / Offer / Brand) telah berubah sejak rekomendasi terakhir dibuat.
+                    Strategi proyek (Step 1–8 / Offer / Brand) berubah sejak rekomendasi terakhir dibuat.
                   </span>
                   <button
                     type="button"
                     onClick={handleRecommendVideoStrategy}
-                    className="font-black uppercase tracking-wider underline shrink-0 cursor-pointer"
+                    className="font-semibold underline shrink-0 cursor-pointer text-left sm:text-right"
                   >
                     Analisis Ulang
                   </button>
                 </div>
               )}
 
-              {rec && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-2 border-t border-border/50 text-xs">
-                  <div className="lg:col-span-5 p-3.5 rounded-2xl bg-indigo-500/5 border border-indigo-500/20 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500">
-                        Mode Terbaik Disarankan
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[9.5px] font-black">
-                        {CREATIVE_STRATEGIES[rec.creativeStrategy]?.label}
-                      </span>
+              {rec ? (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 text-xs">
+                  {/* Recommended Mode, Rationale, Creative Strategy & Audience */}
+                  <div className="lg:col-span-4 p-4 rounded-xl bg-primary/5 border border-primary/20 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-medium text-primary block">
+                          Recommended Mode
+                        </span>
+                        <p className="text-sm font-semibold text-foreground mt-0.5">
+                          {VIDEO_PRODUCTION_MODES[rec.recommendedMode].label}
+                        </p>
+                      </div>
                     </div>
-                    <p className="font-black text-foreground">
-                      {VIDEO_PRODUCTION_MODES[rec.recommendedMode].label}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    <p className="text-xs text-muted-foreground leading-relaxed">
                       {rec.modeRationale}
                     </p>
+                    <div className="pt-2 border-t border-border/60 space-y-1">
+                      <div>
+                        <span className="text-[11px] text-muted-foreground">Creative Strategy: </span>
+                        <span className="font-semibold text-foreground">
+                          {CREATIVE_STRATEGIES[rec.creativeStrategy]?.label}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[11px] text-muted-foreground">Target Audience: </span>
+                        <span className="text-foreground">
+                          {rec.talentConfig.targetDemographic || videoStrategySnapshot.audience}
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
-                  <div className="lg:col-span-4 p-3.5 rounded-2xl bg-secondary/25 border border-border/60 space-y-1.5">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-muted-foreground block">
-                      Fokus Pesan, Hook & Talent
+                  {/* Hook, Talent, Audio & Production Requirements */}
+                  <div className="lg:col-span-5 p-4 rounded-xl bg-secondary/20 border border-border space-y-2.5">
+                    <span className="text-[11px] font-medium text-muted-foreground block">
+                      Hook, Talent, Audio & Kebutuhan Produksi
                     </span>
-                    <p className="text-[11px] text-foreground">
-                      <strong className="font-bold">Hook:</strong> {rec.strategicConfig.hook}
-                    </p>
-                    <p className="text-[11px] text-foreground">
-                      <strong className="font-bold">Talent:</strong>{" "}
-                      {rec.talentConfig.talentNeeded
-                        ? `${rec.talentConfig.roleLabel} (${rec.talentConfig.gender}, ${rec.talentConfig.ageRange}) — ${rec.talentConfig.targetDemographic}`
-                        : "Tidak memerlukan talent (fokus produk/visual)"}
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      <strong className="text-foreground">Audio:</strong>{" "}
-                      {rec.productionConfig.voiceoverNeeded ? "Voiceover Indonesia" : "Musik + SFX + Teks Overlay"}
-                    </p>
+                    <div className="space-y-1.5">
+                      <p className="text-xs text-foreground">
+                        <strong className="font-semibold">Hook:</strong> {rec.strategicConfig.hook}
+                      </p>
+                      <p className="text-xs text-foreground">
+                        <strong className="font-semibold">Talent Recommendation:</strong>{" "}
+                        {rec.talentConfig.talentNeeded
+                          ? `${rec.talentConfig.roleLabel} (${rec.talentConfig.gender === "male" ? "Laki-laki" : rec.talentConfig.gender === "female" ? "Perempuan" : "Bebas"}, ${rec.talentConfig.ageRange}) — ${rec.talentConfig.characterStyleNote}`
+                          : "Tidak memerlukan talent (fokus produk / motion / visual)"}
+                      </p>
+                      <p className="text-xs text-foreground">
+                        <strong className="font-semibold">Audio Recommendation:</strong>{" "}
+                        {rec.productionConfig.voiceoverNeeded
+                          ? `Voiceover Bahasa Indonesia (${rec.productionConfig.musicVibe || "Musik & SFX pendukung"})`
+                          : `Musik + SFX + Teks Overlay (${rec.productionConfig.musicVibe || "Tanpa voiceover"})`}
+                      </p>
+                    </div>
+                    <div className="pt-2 border-t border-border/60">
+                      <span className="text-[11px] font-medium text-muted-foreground block mb-1">
+                        Production Requirements:
+                      </span>
+                      {rec.productionConfig.assetChecklist.length > 0 ? (
+                        <ul className="space-y-0.5 text-xs text-foreground list-disc list-inside">
+                          {rec.productionConfig.assetChecklist.slice(0, 3).map((item, idx) => (
+                            <li key={idx}>{item}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">
+                          {videoStrategySnapshot.assetAvailability.hasConfirmedApfAssets
+                            ? "Aset produk APF terkonfirmasi siap digunakan."
+                            : "Siapkan cover produk atau 1–2 screenshot halaman utama sebagai referensi visual."}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="lg:col-span-3 p-3.5 rounded-2xl bg-secondary/25 border border-border/60 space-y-1.5">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-muted-foreground block">
-                      Alternatif Selain UGC
+                  {/* Alternative Production Modes */}
+                  <div className="lg:col-span-3 p-4 rounded-xl bg-secondary/20 border border-border space-y-2">
+                    <span className="text-[11px] font-medium text-muted-foreground block">
+                      Alternative Modes
                     </span>
-                    <div className="space-y-1">
+                    <div className="space-y-2">
                       {rec.alternativeModes.slice(0, 2).map((alt) => (
                         <button
                           key={alt.mode}
                           type="button"
                           onClick={() => handleApplyVideoRecommendation(alt.mode)}
-                          className="w-full text-left p-2 rounded-xl bg-background/60 hover:bg-indigo-500/10 border border-border/60 transition-colors cursor-pointer"
+                          className="w-full text-left p-2.5 rounded-lg bg-background hover:bg-primary/5 border border-border transition-colors cursor-pointer"
                         >
-                          <div className="text-[10.5px] font-black text-foreground">
-                            {VIDEO_PRODUCTION_MODES[alt.mode].shortLabel} →
+                          <div className="text-xs font-semibold text-foreground flex items-center justify-between gap-1">
+                            <span>{VIDEO_PRODUCTION_MODES[alt.mode].shortLabel}</span>
+                            <span className="text-[11px] text-primary">Gunakan</span>
                           </div>
-                          <div className="text-[10px] text-muted-foreground line-clamp-2">{alt.reason}</div>
+                          <div className="text-[11px] text-muted-foreground line-clamp-2 mt-0.5">
+                            {alt.reason}
+                          </div>
                         </button>
                       ))}
                     </div>
                   </div>
 
                   {rec.warnings.length > 0 && (
-                    <div className="lg:col-span-12 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-700 dark:text-amber-300">
-                      {rec.warnings.join(" • ")}
+                    <div className="lg:col-span-12 p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-800 dark:text-amber-300">
+                      {rec.warnings.join(" · ")}
                     </div>
                   )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
+                  <div className="rounded-xl border border-border bg-background/60 p-3">
+                    <span className="text-[11px] text-muted-foreground block">Target Audience</span>
+                    <span className="font-medium text-foreground mt-0.5 block line-clamp-2">
+                      {videoStrategySnapshot.audience}
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-border bg-background/60 p-3">
+                    <span className="text-[11px] text-muted-foreground block">Fokus Produk & Offer</span>
+                    <span className="font-medium text-foreground mt-0.5 block line-clamp-2">
+                      {videoStrategySnapshot.offerTitle || videoStrategySnapshot.productName}
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-border bg-background/60 p-3">
+                    <span className="text-[11px] text-muted-foreground block">Kesiapan Aset Visual</span>
+                    <span className="font-medium text-foreground mt-0.5 block line-clamp-2">
+                      {videoStrategySnapshot.assetAvailability.hasConfirmedApfAssets
+                        ? `APF terkonfirmasi (${videoStrategySnapshot.assetAvailability.confirmedApfItems.length} item)`
+                        : videoStrategySnapshot.assetAvailability.hasProductCover ||
+                          videoStrategySnapshot.assetAvailability.hasUploadedProductAssets
+                        ? "Cover / preview produk siap dipakai"
+                        : "Belum ada aset terunggah (dapat ditambah di Configuration)"}
+                    </span>
+                  </div>
                 </div>
               )}
             </Card>
 
-            {/* 4 Production Mode Selector */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {VIDEO_PRODUCTION_MODE_ORDER.map((modeId) => {
-                const meta = VIDEO_PRODUCTION_MODES[modeId];
-                const isActive = activeVideoMode === modeId;
-                const isRec = rec?.recommendedMode === modeId;
-                const status = resolveModeProductionStatus(modeId, {
-                  ...project,
-                  adsInputState: {
-                    ...(project?.adsInputState || {}),
-                    ugcOutput,
-                    generatedVideoDirections,
-                    nonUgcOutputs,
-                    videoProductionStatuses,
-                    videoRenderMetadata,
-                  },
-                });
-                const statusText =
-                  status === "video_rendered"
-                    ? "Dirender"
-                    : status === "prompt_generated"
-                    ? "Prompt Siap"
-                    : status === "script_generated"
-                    ? "Script Siap"
-                    : "Belum Dibuat";
+            {/* SECTION B: Unified Production Mode Switcher (4 Modes) */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                <h4 className="text-xs font-semibold text-foreground">
+                  Production Mode (Unified Workspace)
+                </h4>
+                <span className="text-xs text-muted-foreground">
+                  Setiap mode menyimpan konfigurasi dan output secara terpisah.
+                </span>
+              </div>
 
-                return (
-                  <button
-                    key={modeId}
-                    type="button"
-                    onClick={() => handleSelectVideoMode(modeId)}
-                    className={cn(
-                      "p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2",
-                      isActive
-                        ? "border-rose-500 bg-rose-500/10 ring-2 ring-rose-500/25 shadow-sm"
-                        : "border-border/80 bg-card hover:bg-secondary/40"
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-rose-500">
-                        {meta.shortLabel}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        {isRec && (
-                          <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-black">
-                            AI Pick
-                          </span>
-                        )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {VIDEO_PRODUCTION_MODE_ORDER.map((modeId) => {
+                  const meta = VIDEO_PRODUCTION_MODES[modeId];
+                  const isActive = activeVideoMode === modeId;
+                  const isRec = rec?.recommendedMode === modeId;
+                  const isPackSource = selectedVideoPackMode === modeId;
+                  const status = videoModeStatuses[modeId];
+                  const isReviewed = Boolean(videoModeReviewedMap[modeId]);
+                  const statusText =
+                    status === "video_rendered" && isReviewed
+                      ? "Video Reviewed"
+                      : status === "video_rendered"
+                      ? "Video Rendered"
+                      : status === "prompt_generated"
+                      ? "Prompt Ready"
+                      : status === "script_generated"
+                      ? "Script Ready"
+                      : "Belum Dibuat";
+
+                  return (
+                    <button
+                      key={modeId}
+                      type="button"
+                      onClick={() => handleSelectVideoMode(modeId)}
+                      className={cn(
+                        "p-3.5 rounded-xl border text-left transition-colors cursor-pointer flex flex-col justify-between gap-2",
+                        isActive
+                          ? "border-primary bg-primary/5 ring-1 ring-primary/30"
+                          : "border-border bg-card hover:bg-secondary/40"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className={cn("text-xs font-semibold", isActive ? "text-primary" : "text-foreground")}>
+                          {meta.shortLabel}
+                        </span>
                         <span
                           className={cn(
-                            "px-1.5 py-0.5 rounded text-[9px] font-bold border",
+                            "text-[11px] font-medium px-2 py-0.5 rounded border whitespace-nowrap",
                             status === "not_generated"
-                              ? "bg-secondary text-muted-foreground border-border"
-                              : "bg-emerald-500/10 text-emerald-500 border-emerald-500/25"
+                              ? "bg-secondary/50 text-muted-foreground border-border"
+                              : status === "video_rendered"
+                              ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25"
+                              : "bg-primary/10 text-primary border-primary/25"
                           )}
                         >
                           {statusText}
                         </span>
                       </div>
-                    </div>
-                    <div>
-                      <div className="text-xs font-black text-foreground leading-snug">{meta.label}</div>
-                      <p className="text-[10px] text-muted-foreground line-clamp-2 mt-0.5">{meta.bestFor}</p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
 
-            {/* Active Campaign Pack Video Source Selector */}
-            <div className="p-3 bg-secondary/20 border border-border/70 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-              <span className="text-[11px] font-bold text-muted-foreground">
-                Mode video yang dikirim ke <strong className="text-foreground">Campaign Pack (Review Hub)</strong>:
-              </span>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {VIDEO_PRODUCTION_MODE_ORDER.map((modeId) => (
-                  <button
-                    key={modeId}
-                    type="button"
-                    onClick={() => handleSelectVideoPackMode(modeId)}
-                    className={cn(
-                      "px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border cursor-pointer transition-colors",
-                      selectedVideoPackMode === modeId
-                        ? "bg-emerald-600 text-white border-emerald-600"
-                        : "bg-background text-muted-foreground border-border hover:text-foreground"
-                    )}
-                  >
-                    {VIDEO_PRODUCTION_MODES[modeId].shortLabel}
-                  </button>
-                ))}
+                      <div>
+                        <div className="text-xs font-medium text-foreground leading-snug">{meta.label}</div>
+                        <p className="text-[11px] text-muted-foreground line-clamp-2 mt-0.5">{meta.bestFor}</p>
+                      </div>
+
+                      {(isRec || isPackSource) && (
+                        <div className="text-[11px] text-muted-foreground pt-1 border-t border-border/50 flex items-center gap-2">
+                          {isRec && <span className="font-medium text-primary">AI Recommended</span>}
+                          {isRec && isPackSource && <span aria-hidden="true">·</span>}
+                          {isPackSource && <span className="font-medium text-emerald-600 dark:text-emerald-400">Campaign Pack Source</span>}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -2664,30 +2795,30 @@ Important rules:
 
       {/* INSTANT LAUNCH PAD / EMPTY STATE FOR OUTPUT TAB WHEN NOTHING HAS BEEN GENERATED YET */}
       {activeFormat !== "landing" && activeFormat !== "review" && activeSubTab === "output" && !hasOutput && (
-        <Card className="p-8 md:p-12 text-center border border-border bg-card rounded-3xl max-w-2xl mx-auto space-y-6 shadow-md animate-in fade-in duration-300">
-          <div className="w-14 h-14 rounded-2xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center mx-auto border border-indigo-500/20">
-            <Sparkles className="w-7 h-7 text-amber-500 animate-pulse" />
+        <Card className="p-7 md:p-9 text-center border border-border bg-card rounded-2xl max-w-2xl mx-auto space-y-5 animate-in fade-in duration-300">
+          <div className="w-12 h-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center mx-auto border border-primary/20">
+            <Sparkles className="w-6 h-6" />
           </div>
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-[10px] font-black uppercase tracking-widest border border-emerald-500/20">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> REKOMENDASI AI SIAP TERINTEGRASI
-            </div>
-            <h3 className="text-xl font-heading font-black uppercase tracking-tight text-foreground">
+          <div className="space-y-1.5">
+            <p className="text-xs font-medium text-primary">
+              Rekomendasi & Konteks Strategi Step 1–8 Siap Digunakan
+            </p>
+            <h3 className="text-lg font-heading font-bold tracking-tight text-foreground">
               {activeFormat === "video"
                 ? activeVideoMode === "human_led"
-                  ? "Formulasikan Video Ads dengan Karakter & Google Flow"
-                  : `Buat Paket Produksi ${VIDEO_PRODUCTION_MODES[activeVideoMode].label}`
+                  ? "Siap Membuat Paket Produksi Human Led (3 Scene)"
+                  : `Siap Membuat Paket Produksi ${VIDEO_PRODUCTION_MODES[activeVideoMode].label}`
                 : `Generate Konten ${activeFormat === "image" ? "Single Image" : "Carousel Deck"} Siap Pakai`}
             </h3>
             <p className="text-xs text-muted-foreground font-sans max-w-md mx-auto leading-relaxed">
               {activeFormat === "video"
                 ? activeVideoMode === "human_led"
-                  ? "Rancang profil karakter konsisten & naskah 3 scene (Hook 8s • Solution 8s • CTA 8s) lengkap dengan prompt Google Flow siap pakai."
+                  ? "Susun profil karakter konsisten dan naskah 3 scene (Hook 8s · Solution 8s · CTA 8s) lengkap dengan prompt Google Flow."
                   : VIDEO_PRODUCTION_MODES[activeVideoMode].description
-                : "Seluruh data riset Step 1–8 telah terintegrasi secara otomatis. Tekan tombol di bawah untuk langsung menghasilkan copywriting dan prompt visual instan."}
+                : "Seluruh data riset Step 1–8 telah terintegrasi secara otomatis. Tekan tombol di bawah untuk menghasilkan copywriting dan prompt visual."}
             </p>
           </div>
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
             <Button
               type="button"
               onClick={() => {
@@ -2702,7 +2833,7 @@ Important rules:
                 }
               }}
               disabled={anglesLoading || carouselLoading || ugcLoading || nonUgcLoading}
-              className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-500 text-white font-black uppercase tracking-wider text-xs h-12 px-7 rounded-xl shadow-lg shadow-indigo-600/20 cursor-pointer flex items-center justify-center gap-2"
+              className="w-full sm:w-auto bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs h-10 px-6 rounded-xl cursor-pointer flex items-center justify-center gap-2"
             >
               {(anglesLoading || carouselLoading || ugcLoading || nonUgcLoading) ? (
                 <>
@@ -2711,13 +2842,13 @@ Important rules:
                 </>
               ) : (
                 <>
-                  <Sparkles className="w-4 h-4 text-amber-300" />
+                  <Sparkles className="w-4 h-4" />
                   <span>
                     {activeFormat === "video"
                       ? activeVideoMode === "human_led"
-                        ? "Generate Video Ads dengan Karakter"
+                        ? "Generate Video Ads (Human Led)"
                         : `Generate ${VIDEO_PRODUCTION_MODES[activeVideoMode].shortLabel} (3 Scene)`
-                      : `Generate Konten ${activeFormat.toUpperCase()} Sekarang`}
+                      : `Generate Konten ${activeFormat === "image" ? "Image" : "Carousel"}`}
                   </span>
                 </>
               )}
@@ -2732,15 +2863,13 @@ Important rules:
                   setShowAdvancedSettings(true);
                 }
               }}
-              className="w-full sm:w-auto text-xs font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground h-12 px-5 rounded-xl border-border cursor-pointer flex items-center justify-center gap-1.5"
+              className="w-full sm:w-auto text-xs font-medium text-foreground h-10 px-5 rounded-xl border-border cursor-pointer flex items-center justify-center gap-1.5"
             >
-              <Sliders className="w-3.5 h-3.5 text-indigo-400" />
+              <Sliders className="w-3.5 h-3.5 text-muted-foreground" />
               <span>
                 {activeFormat === "video"
-                  ? activeVideoMode === "human_led"
-                    ? "Buka Form Video Karakter"
-                    : `Buka Pengaturan ${VIDEO_PRODUCTION_MODES[activeVideoMode].shortLabel}`
-                  : "⚙️ Edit Detail Parameter"}
+                  ? "Customize Manually"
+                  : "Edit Detail Parameter"}
               </span>
             </Button>
           </div>
@@ -4174,7 +4303,7 @@ Important rules:
           )}
 
           {activeFormat === "video" && (
-            <div className="space-y-8 animate-in fade-in duration-300">
+            <div className="space-y-6 animate-in fade-in duration-300">
               {activeVideoMode === "human_led" ? (
                 <UGCCharacterFlow
                   activeSubTab={activeSubTab}
@@ -4215,17 +4344,14 @@ Important rules:
                   aiNoteLoading={aiNoteLoading}
                   handleRegenerateScene={handleRegenerateScene}
                   regenerateSceneLoading={regenerateSceneLoading}
-                  productionStatus={resolveModeProductionStatus("human_led", {
-                    ...project,
-                    adsInputState: {
-                      ...(project?.adsInputState || {}),
-                      ugcOutput,
-                      generatedVideoDirections,
-                      videoProductionStatuses,
-                      videoRenderMetadata,
-                    },
-                  })}
+                  productionStatus={videoModeStatuses.human_led}
+                  isVideoReviewed={Boolean(videoModeReviewedMap.human_led)}
                   onToggleRendered={(rendered) => handleToggleVideoRendered("human_led", rendered)}
+                  onToggleReviewed={(reviewed) => handleToggleVideoReviewed("human_led", reviewed)}
+                  selectedVideoPackMode={selectedVideoPackMode}
+                  onSelectVideoPackMode={handleSelectVideoPackMode}
+                  modeStatuses={videoModeStatuses}
+                  modeReviewedMap={videoModeReviewedMap}
                   isSelectedForCampaignPack={selectedVideoPackMode === "human_led"}
                   onSelectForCampaignPack={() => handleSelectVideoPackMode("human_led")}
                 />
@@ -4245,16 +4371,14 @@ Important rules:
                   loading={nonUgcLoading}
                   onGenerate={() => handleGenerateNonUgcVideo(activeVideoMode)}
                   strategySnapshot={videoStrategySnapshot}
-                  productionStatus={resolveModeProductionStatus(activeVideoMode, {
-                    ...project,
-                    adsInputState: {
-                      ...(project?.adsInputState || {}),
-                      nonUgcOutputs,
-                      videoProductionStatuses,
-                      videoRenderMetadata,
-                    },
-                  })}
+                  productionStatus={videoModeStatuses[activeVideoMode] ?? "not_generated"}
+                  isVideoReviewed={Boolean(videoModeReviewedMap[activeVideoMode])}
                   onToggleRendered={(rendered) => handleToggleVideoRendered(activeVideoMode, rendered)}
+                  onToggleReviewed={(reviewed) => handleToggleVideoReviewed(activeVideoMode, reviewed)}
+                  selectedVideoPackMode={selectedVideoPackMode}
+                  onSelectVideoPackMode={handleSelectVideoPackMode}
+                  modeStatuses={videoModeStatuses}
+                  modeReviewedMap={videoModeReviewedMap}
                   isSelectedForCampaignPack={selectedVideoPackMode === activeVideoMode}
                   onSelectForCampaignPack={() => handleSelectVideoPackMode(activeVideoMode)}
                   coverImage={ugcProductCoverImage}
