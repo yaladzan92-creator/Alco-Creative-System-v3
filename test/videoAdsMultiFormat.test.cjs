@@ -18,6 +18,7 @@ const {
   createDefaultNonUgcConfig,
   normalizeNonUgcConfigs,
   buildNonUgcPromptPayload,
+  resolveNonUgcAssetContext,
   parseAndNormalizeNonUgcPack,
   buildNonUgcSceneRegenPayload,
   parseAndNormalizeNonUgcSingleScene,
@@ -40,6 +41,9 @@ const { buildMetaAdsCampaignPack } = require("../src/lib/metaAdsCampaignPack.ts"
 const { normalizeProject } = require("../src/lib/projectSchema.ts");
 const { makeProjectBackup, parseProjectBackup } = require("../src/lib/projectBackup.ts");
 const { copyPromptWithGuide } = require("../src/components/workflow/GoogleFlowGuidePanel.tsx");
+const { prepareProductionPlan } = require("../src/lib/productionPlan.ts");
+const { ACS, APF, version: WIRE_VERSION, readReport, wrap } = require("../src/lib/productionWire.ts");
+const { acceptProductionReport, reportFingerprint } = require("../src/lib/productionReport.ts");
 
 function readSource(relPath) {
   return fs.readFileSync(path.join(__dirname, "..", relPath), "utf8");
@@ -1198,7 +1202,7 @@ test("V21: voiceover_id embeds spokenScript, mode-specific Indonesian narration,
   ];
 
   for (const item of cases) {
-    const cfg = { ...configs[item.mode], audioMode: "voiceover_id" };
+    const cfg = { ...configs[item.mode], creativeStrategy: item.strategy, audioMode: "voiceover_id" };
     const { systemInstruction } = buildNonUgcPromptPayload({
       mode: item.mode,
       config: cfg,
@@ -1249,6 +1253,7 @@ test("V22: music_sfx_only instructs background music & SFX, preserves Indonesian
   ]) {
     const cfg = {
       ...configs[mode],
+      creativeStrategy: strategy,
       audioMode: "music_sfx_only",
       musicVibe: "Crisp modern upbeat corporate-tech beat",
     };
@@ -1509,7 +1514,11 @@ test("V26: Quality Review separates 4 statuses, binds Video Reviewed to active o
   const snapshot = extractVideoStrategySnapshot(createBaseUmkmProject());
   const cfg = normalizeNonUgcConfigs(undefined, snapshot).product_led;
   const packA = parseAndNormalizeNonUgcPack(buildValidNonUgcAiResponse("product_led", "product_proof", true), "product_led", cfg);
-  const packB = parseAndNormalizeNonUgcPack(buildValidNonUgcAiResponse("product_led", "problem_solution", true), "product_led", cfg);
+  const packB = parseAndNormalizeNonUgcPack(
+    buildValidNonUgcAiResponse("product_led", "problem_solution", true),
+    "product_led",
+    { ...cfg, creativeStrategy: "problem_solution" }
+  );
   const fpA = computeModeOutputFingerprint("product_led", { adsInputState: { nonUgcOutputs: { product_led: packA } } });
   const fpB = computeModeOutputFingerprint("product_led", { adsInputState: { nonUgcOutputs: { product_led: packB } } });
   assert.ok(fpA);
@@ -1578,7 +1587,7 @@ test("V28: All 4 production modes and both audio modes maintain exact audio scri
     ["motion_led", "education"],
     ["story_led", "transformation"],
   ]) {
-    const cfg = { ...configs[mode], audioMode: "voiceover_id" };
+    const cfg = { ...configs[mode], creativeStrategy: strategy, audioMode: "voiceover_id" };
     const raw = buildValidNonUgcAiResponse(mode, strategy, true);
     raw.script.scene1.musicDirection = "Clean warm upbeat synth bed";
     raw.script.scene1.sfxDirection = "Subtle notification pop and page turn SFX";
@@ -1625,7 +1634,12 @@ test("V28: All 4 production modes and both audio modes maintain exact audio scri
     ["motion_led", "benefit_comparison"],
     ["story_led", "problem_solution"],
   ]) {
-    const cfg = { ...configs[mode], audioMode: "music_sfx_only", musicVibe: "Crisp modern instrumental pulse" };
+    const cfg = {
+      ...configs[mode],
+      creativeStrategy: strategy,
+      audioMode: "music_sfx_only",
+      musicVibe: "Crisp modern instrumental pulse",
+    };
     const raw = buildValidNonUgcAiResponse(mode, strategy, false);
     const pack = parseAndNormalizeNonUgcPack(raw, mode, cfg);
 
@@ -2067,6 +2081,7 @@ test("MQ03: Anti-fabrication & unverified evidence/offer/asset honesty guards wo
   const mockedAi = buildBabySleepMockedAiResponse("product_led", "education", true);
   const pack = parseAndNormalizeNonUgcPack(mockedAi, "product_led", {
     ...configs.product_led,
+    creativeStrategy: "education",
     audioMode: "voiceover_id",
   });
   const fullText = buildNonUgcFullPackText(pack, configs.product_led);
@@ -2134,6 +2149,7 @@ test("MQ05: Audio continuity rules unify narrator profile, single music identity
   const mockedAi = buildBabySleepMockedAiResponse("story_led", "problem_solution", true);
   const pack = parseAndNormalizeNonUgcPack(mockedAi, "story_led", {
     ...configs.story_led,
+    creativeStrategy: "problem_solution",
     audioMode: "voiceover_id",
     musicVibe: "Warm soft piano & gentle acoustic lullaby bed",
   });
@@ -2153,6 +2169,7 @@ test("MQ06: Google Flow prompt precision, 8-element canonical check & strict ide
       const mocked = buildBabySleepMockedAiResponse(mode, "education", audioMode === "voiceover_id");
       const cfg = {
         ...configs[mode],
+        creativeStrategy: "education",
         audioMode,
         musicVibe: "Warm soft piano & gentle acoustic lullaby bed",
       };
@@ -2230,6 +2247,7 @@ test("MQ07: Exact Indonesian spokenScript preservation across script, prompts, f
     const mocked = buildBabySleepMockedAiResponse(mode, "problem_solution", true);
     const cfg = {
       ...configs[mode],
+      creativeStrategy: "problem_solution",
       audioMode: "voiceover_id",
       musicVibe: "Warm soft piano & gentle acoustic lullaby bed",
     };
@@ -2282,6 +2300,7 @@ test("MQ08: Music + SFX Only integrity across all 3 Non-UGC modes for baby sleep
     const mocked = buildBabySleepMockedAiResponse(mode, "benefit_comparison", false);
     const cfg = {
       ...configs[mode],
+      creativeStrategy: "benefit_comparison",
       audioMode: "music_sfx_only",
       musicVibe: "Warm soft piano & gentle acoustic lullaby bed",
     };
@@ -2517,6 +2536,7 @@ test("RG01: Generate ulang semua scene Non-UGC memiliki konfirmasi inline, mempe
   for (const mode of ["product_led", "motion_led", "story_led"]) {
     const cfg = {
       ...createDefaultNonUgcConfig(mode, snapshot),
+      creativeStrategy: "product_proof",
       audioMode: "voiceover_id",
     };
     const initialPack = parseAndNormalizeNonUgcPack(
@@ -2553,6 +2573,7 @@ test("RG02: Regenerate Scene 1, Scene 2, dan Scene 3 secara individual berjalan 
   for (const mode of ["product_led", "motion_led", "story_led"]) {
     const cfg = {
       ...createDefaultNonUgcConfig(mode, snapshot),
+      creativeStrategy: "problem_solution",
       audioMode: "voiceover_id",
     };
     const initialPack = parseAndNormalizeNonUgcPack(
@@ -2637,7 +2658,10 @@ test("RG03: Integrity scene lain tetap IDENTIK saat melakukan regenerate 1 scene
 test("RG04: Catatan revisi dikirim ke AI jika diisi, meningkatkan kualitas tanpa ubah konsep jika kosong, dan UI memakai config.sceneXNote tanpa state duplikat", () => {
   const project = createBabySleepEbookProject();
   const snapshot = extractVideoStrategySnapshot(project);
-  const cfg = createDefaultNonUgcConfig("story_led", snapshot);
+  const cfg = {
+    ...createDefaultNonUgcConfig("story_led", snapshot),
+    creativeStrategy: "problem_solution",
+  };
   const pack = parseAndNormalizeNonUgcPack(
     buildBabySleepMockedAiResponse("story_led", "problem_solution", true),
     "story_led",
@@ -2680,12 +2704,12 @@ test("RG05: Visual & audio continuity terjaga — neighbor scene context, standa
   const snapshot = extractVideoStrategySnapshot(project);
   const initialCfg = {
     ...createDefaultNonUgcConfig("story_led", snapshot),
-    creativeStrategy: "storytelling",
+    creativeStrategy: "transformation",
     audioMode: "voiceover_id",
     musicVibe: "Warm acoustic lullaby piano",
   };
   const pack = parseAndNormalizeNonUgcPack(
-    buildBabySleepMockedAiResponse("story_led", "storytelling", true),
+    buildBabySleepMockedAiResponse("story_led", "transformation", true),
     "story_led",
     initialCfg
   );
@@ -2710,7 +2734,7 @@ test("RG05: Visual & audio continuity terjaga — neighbor scene context, standa
   assert.ok(payload.prompt.includes("[SCENE3 — SCENE SESUDAHNYA"));
   assert.ok(payload.systemInstruction.includes("NEVER use bare lazy phrases"));
   assert.ok(payload.systemInstruction.includes("EXACT same narrator vocal character"));
-  assert.ok(payload.systemInstruction.includes(`creativeStrategy "storytelling", audioMode "voiceover_id"`));
+  assert.ok(payload.systemInstruction.includes(`creativeStrategy "transformation", audioMode "voiceover_id"`));
 
   const nextPack = parseAndNormalizeNonUgcSingleScene({
     raw: buildMockedSingleSceneRegenResponse({
@@ -2725,7 +2749,7 @@ test("RG05: Visual & audio continuity terjaga — neighbor scene context, standa
     previousPack: pack,
   });
 
-  assert.equal(nextPack.creativeStrategy, "storytelling");
+  assert.equal(nextPack.creativeStrategy, "transformation");
   assert.equal(nextPack.audioMode, "voiceover_id");
   assert.ok(nextPack.script.scene2.spokenScript.length > 0);
   assert.ok(nextPack.script.scene2.imagePrompt.includes("--ar 9:16"));
@@ -2736,10 +2760,11 @@ test("RG06: Regenerate 1 scene pada mode Music + SFX Only menjaga spokenScript k
   const snapshot = extractVideoStrategySnapshot(project);
   const cfg = {
     ...createDefaultNonUgcConfig("motion_led", snapshot),
+    creativeStrategy: "education",
     audioMode: "music_sfx_only",
   };
   const pack = parseAndNormalizeNonUgcPack(
-    buildBabySleepMockedAiResponse("motion_led", "education_first", false),
+    buildBabySleepMockedAiResponse("motion_led", "education", false),
     "motion_led",
     cfg
   );
@@ -2947,15 +2972,15 @@ test("RG09: Isolasi project switch dan mode produksi menjaga state tetap sinkron
   // Check mode isolation on resolveNonUgcPostMutationState
   const project = createBabySleepEbookProject();
   const snapshot = extractVideoStrategySnapshot(project);
-  const cfgProduct = { ...createDefaultNonUgcConfig("product_led", snapshot), audioMode: "voiceover_id" };
-  const cfgMotion = { ...createDefaultNonUgcConfig("motion_led", snapshot), audioMode: "voiceover_id" };
+  const cfgProduct = { ...createDefaultNonUgcConfig("product_led", snapshot), creativeStrategy: "product_proof", audioMode: "voiceover_id" };
+  const cfgMotion = { ...createDefaultNonUgcConfig("motion_led", snapshot), creativeStrategy: "education", audioMode: "voiceover_id" };
   const packProduct = parseAndNormalizeNonUgcPack(
     buildBabySleepMockedAiResponse("product_led", "product_proof", true),
     "product_led",
     cfgProduct
   );
   const packMotion = parseAndNormalizeNonUgcPack(
-    buildBabySleepMockedAiResponse("motion_led", "education_first", true),
+    buildBabySleepMockedAiResponse("motion_led", "education", true),
     "motion_led",
     cfgMotion
   );
@@ -3050,7 +3075,7 @@ test("RG11: Perubahan scene mereset status rendered & reviewed hanya untuk mode 
   const snapshot = extractVideoStrategySnapshot(project);
   const cfg = createDefaultNonUgcConfig("story_led", snapshot);
   const initialPack = parseAndNormalizeNonUgcPack(
-    buildBabySleepMockedAiResponse("story_led", "storytelling", true),
+    buildBabySleepMockedAiResponse("story_led", "transformation", true),
     "story_led",
     cfg
   );
@@ -3147,6 +3172,893 @@ test("RG12: Regresi UGC — generator, formatter, single-scene regenerate UGC, d
   const pack3 = buildMetaAdsCampaignPack(project3Scene);
   assert.equal(pack3.video_ads[0].production_mode, "human_led");
   assert.equal(pack3.video_ads[0].scenes.length, 3);
+});
+
+// =========================================================================
+// MQ11 - MQ20: Video Ads Quality Improvement V2 (Multi-Category Grounding,
+// Asset Isolation, Continuity, Narrator Profile & Deterministic Validators)
+// =========================================================================
+
+function createWorkbookTemplateProject(overrides = {}) {
+  return {
+    id: "proj-workbook-umkm",
+    name: "Template Arus Kas & HPP Kuliner UMKM",
+    ecosystemProjectId: "11111111-2222-4333-8444-555555555555",
+    productStatus: "has_product",
+    initialProductData: {
+      brandName: "RapiKas",
+      productName: "Workbook & Template Arus Kas + HPP Kuliner",
+      productFormat: "template-spreadsheet",
+      productCategory: "Template & Workbook Bisnis",
+      productTopic: "Pencatatan HPP, Margin Resep, dan Rekap Arus Kas Harian",
+      targetMarket: "Pemilik usaha kuliner skala kecil & katering rumahan",
+      audiencePainPoint: "Omzet harian terlihat ramai tetapi pemilik usaha sering bingung kenapa sisa kas akhir bulan tipis karena HPP belum tercatat akurat",
+      mainPromise: "Membantu merapikan pencatatan HPP dan memantau arus kas harian dalam 10 menit per hari",
+      customerAspiration: "Mengambil keputusan harga jual dan stok bahan baku dengan data kas yang lebih jelas",
+      productMechanism: "Input belanja bahan & penjualan harian di tab Input Transaksi agar sheet Kalkulator HPP dan Ringkasan Laba Rugi terhitung otomatis",
+    },
+    validationData: {
+      selectedOption: {
+        title: "Permintaan pasar tinggi di kalangan UMKM kuliner, belum ada testimoni pelanggan terverifikasi",
+        verified: false,
+      },
+    },
+    positioningData: {
+      selectedOption: {
+        title: "Template spreadsheet siap pakai dengan rumus HPP otomatis dan panduan pengisian ringkas khusus UMKM kuliner",
+      },
+    },
+    offerData: {
+      selectedOption: {
+        main_offer: "Workbook Arus Kas + Kalkulator HPP",
+        pricing_strategy: "Rp 149.000",
+        promise: "Membantu menata ulang perhitungan HPP dan arus kas usaha kuliner lebih rapi",
+        product_name: "Workbook & Template Arus Kas + HPP Kuliner",
+        product_type: "template-spreadsheet",
+        finalPrice: 149000,
+        mainOffers: [
+          {
+            id: "main-wb-1",
+            name: "Workbook Arus Kas + Kalkulator HPP",
+            description: "File spreadsheet dengan tab Input Transaksi, Kalkulator HPP, dan Ringkasan Laba Rugi",
+            price: 149000,
+          },
+        ],
+      },
+      mainOffers: [
+        {
+          id: "main-wb-1",
+          name: "Workbook Arus Kas + Kalkulator HPP",
+          description: "File spreadsheet dengan tab Input Transaksi, Kalkulator HPP, dan Ringkasan Laba Rugi",
+          price: 149000,
+        },
+      ],
+    },
+    brandFoundationData: {
+      brandName: "RapiKas",
+      communicationStyle: ["Tegas", "Praktis", "Membumi"],
+      visualDirection: "Forest emerald green (#065F46), warm bone cream (#FAF8F5), slate charcoal typography",
+    },
+    adsInputState: {},
+    ...overrides,
+  };
+}
+
+function createSaasSoftwareProject(overrides = {}) {
+  return {
+    id: "proj-saas-klinik",
+    name: "Software Antrean & Rekam Medis Klinik Ringkas",
+    productStatus: "has_product",
+    initialProductData: {
+      brandName: "KlinikFlow",
+      productName: "Aplikasi KlinikFlow Web & Mobile",
+      productFormat: "software-saas",
+      productCategory: "Software Digital SaaS",
+      productTopic: "Manajemen Antrean Pasien, Kasir Klinik, dan Jadwal Praktik",
+      targetMarket: "Pemilik klinik pratama dan praktik dokter mandiri",
+      audiencePainPoint: "Pendaftaran pasien menumpuk di meja resepsionis dan rekap tagihan harian sering selisih saat pergantian shift",
+      mainPromise: "Alur antrean resepsionis dan rekap kasir klinik tersinkron dalam satu dashboard aplikasi",
+      productMechanism: "Petugas front-desk mencatat kedatangan di dashboard antrean digital yang langsung terhubung ke ruang periksa dan modul kasir",
+    },
+    validationData: {
+      selectedOption: {
+        title: "Hasil uji coba internal di 4 klinik mitra percontohan dengan catatan penurunan waktu tunggu input pendaftaran",
+        verified_testimonials: ["Uji coba 4 klinik mitra percontohan menunjukkan proses pendaftaran pasien lebih tertata"],
+        verified: true,
+      },
+    },
+    positioningData: {
+      selectedOption: {
+        title: "Aplikasi web & mobile ringan khusus klinik pratama tanpa instalasi server rumit",
+      },
+    },
+    offerData: {
+      expressDraft: true,
+      draft: {
+        main_offer: "Paket Berlangganan KlinikFlow",
+        promise: "Menyatukan antrean resepsionis dan kasir klinik dalam satu layar",
+      },
+    },
+    brandFoundationData: {
+      brandName: "KlinikFlow",
+      communicationStyle: ["Profesional", "Jelas", "Informatif"],
+      visualDirection: "Deep teal (#0F766E), clean white interface, soft sky blue accent",
+    },
+    adsInputState: {},
+    ...overrides,
+  };
+}
+
+function buildGenericCategoryMockedAi({
+  mode,
+  strategy,
+  productTitle,
+  visuals,
+  spokens,
+  sfxList,
+  musicVibe,
+  narratorEn = "clear friendly adult Indonesian mentor voice, crisp natural timbre, neutral Indonesian accent, consistent vocal character and steady base tempo",
+  narratorId = "Narator dewasa Indonesia ramah dan jelas, timbre natural jernih, aksen netral, tempo stabil",
+  overlayTexts = ["Fokus Masalah Utama", "Cara Kerja Produk Nyata", "Pelajari Solusi Ini"],
+  withVo = true,
+}) {
+  const mkScene = (idx, key, objective, title) => {
+    const spoken = withVo ? spokens[idx] : "";
+    const audioBlock = withVo
+      ? `Audio: ${
+          mode === "story_led"
+            ? "Off-screen Indonesian narration"
+            : mode === "product_led"
+            ? "Indonesian product narration"
+            : "Indonesian voiceover"
+        } with natural Indonesian pronunciation, ${narratorEn}, synchronized with the visual beats (${
+          mode === "story_led" ? "no forced character lip-sync" : "no talking-head lip-sync"
+        }, music kept subtle beneath voice). Spoken script (Indonesian): "${spoken}".`
+      : "Audio: Instrumental background music and sound effects only, no narrator, no spoken dialogue, no lip-sync.";
+    const cam =
+      idx === 0
+        ? "Gentle 3-second vertical push-in keeping clean upper safe-zone"
+        : idx === 1
+        ? "Smooth 4-second vertical glide across the main focal area"
+        : "Steady 3-second pull-back leaving clean CTA negative space";
+    const music = `${musicVibe} — ${idx === 0 ? "clean opening beat" : idx === 1 ? "steady supportive groove" : "warm resolved cadence"}`;
+    return {
+      title,
+      objective,
+      durationSeconds: 8,
+      visualDescription: `Adegan visual ${objective} untuk ${productTitle} (ilustrasi concept mockup).`,
+      cameraDirection: cam,
+      imagePrompt: `${visuals[idx]} --ar 9:16`,
+      googleFlowPrompt: `${visuals[idx]}. Camera direction: ${cam}. ${audioBlock} Music direction: ${music}. SFX direction: ${sfxList[idx]}. Duration: 8 seconds.`,
+      spokenScript: spoken,
+      audioDirection: withVo ? narratorId : "Musik instrumental & SFX terarah tanpa dialog",
+      musicDirection: music,
+      sfxDirection: sfxList[idx],
+      overlayText: overlayTexts[idx],
+      subtitleText: spoken,
+      editingNotes: "Tambahkan overlay di safe-zone 9:16 dengan satu continuous music bed saat final editing.",
+      assetChecklist: [`Referensi visual ${objective} untuk ${productTitle}`],
+    };
+  };
+
+  return {
+    mode,
+    creativeStrategy: strategy,
+    productTitle,
+    summary: {
+      messageFocus: `Mekanisme utama ${productTitle}`,
+      marketingAngle: `Pendekatan rasional ${productTitle}`,
+      hookIdea: overlayTexts[0],
+      communicationGoal: "Consideration & demonstrasi mekanisme produk secara jujur",
+      ctaText: overlayTexts[2],
+      assetRequirements: ["Lampirkan screenshot atau mockup asli produk secara manual bila tersedia"],
+      editingGuidance:
+        "Satukan 3 klip dengan SATU continuous background music bed di editor karena render terpisah di Google Flow tidak menjamin kesinambungan musik/timbre identik.",
+    },
+    script: {
+      scene1: mkScene(0, "scene1", "Hook", "Scene 1: Hook (8 Detik)"),
+      scene2: mkScene(1, "scene2", "Solution", "Scene 2: Solution (8 Detik)"),
+      scene3: mkScene(2, "scene3", "CTA", "Scene 3: CTA (8 Detik)"),
+    },
+  };
+}
+
+test("MQ11: Grounding Product Facts vs Marketing Claims & deteksi mekanisme belum rinci across categories", () => {
+  const workbookSnapshot = extractVideoStrategySnapshot(createWorkbookTemplateProject());
+  assert.equal(workbookSnapshot.productFacts.format, "template-spreadsheet");
+  assert.equal(workbookSnapshot.productFacts.hasConcreteMechanism, true);
+  assert.match(workbookSnapshot.productFacts.mechanismSummary, /Kalkulator HPP/);
+  assert.equal(workbookSnapshot.offerFacts.isApproved, true);
+  assert.equal(workbookSnapshot.offerFacts.confirmedPrice, "Rp 149.000");
+  assert.deepEqual(workbookSnapshot.offerFacts.confirmedPricesAll, [149000]);
+  assert.match(workbookSnapshot.marketingClaims.customerAspiration, /data kas yang lebih jelas/);
+
+  // Negative check: project without detailed mechanism sets hasConcreteMechanism = false and forbids inventing modules
+  const thinEbook = createBabySleepEbookProject({
+    offerData: { expressDraft: true, draft: { main_offer: "Ebook Panduan", promise: "Panduan 7 hari menata rutinitas" } },
+    initialProductData: {
+      brandName: "LullabyKecil",
+      productName: "Ebook Panduan Tidur",
+      productFormat: "ebook-pdf",
+    },
+    productProductionData: {},
+  });
+  const thinSnapshot = extractVideoStrategySnapshot(thinEbook);
+  assert.equal(thinSnapshot.productFacts.hasConcreteMechanism, false);
+  const cfg = createDefaultNonUgcConfig("product_led", thinSnapshot);
+  const payload = buildNonUgcPromptPayload({
+    mode: "product_led",
+    config: cfg,
+    snapshot: thinSnapshot,
+    campaignContext: "Konteks Ebook",
+  });
+  assert.match(payload.systemInstruction, /\(A\)\s*Product Facts[\s\S]*\(C\)\s*Marketing Claims/i);
+  assert.match(payload.systemInstruction, /BUKAN jaminan hasil pasti/i);
+  assert.match(payload.systemInstruction, /JANGAN mengarang nama bab, modul, atau layar fitur fiktif/i);
+
+  // Guaranteed outcome overclaim ("pasti berhasil" / "100% terbukti") rejected deterministically
+  const overclaimAi = buildGenericCategoryMockedAi({
+    mode: "product_led",
+    strategy: "product_proof",
+    productTitle: "Ebook Panduan Tidur",
+    musicVibe: "Warm calm piano",
+    visuals: [
+      "A 9:16 vertical close-up concept mockup of a cream tablet on a tidy wooden table displaying a bedtime routine chart",
+      "A 9:16 vertical angled concept mockup of the cream tablet on the tidy wooden table showing simple checklist steps",
+      "A 9:16 vertical framed shot of the cream tablet ebook cover on the tidy wooden table with soft lamp light",
+    ],
+    spokens: [
+      "Sering bingung menata jam tidur bayi setiap malam di rumah?",
+      "Panduan ini pasti tidur nyenyak malam pertama tanpa drama sama sekali.",
+      "Pelajari isi panduan praktis ini sekarang sebelum tidur.",
+    ],
+    sfxList: ["Soft ambient chime", "Subtle touchscreen tap", "Gentle closing bell"],
+  });
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(overclaimAi, "product_led", cfg, thinSnapshot),
+    /klaim hasil terjamin yang berlebihan/i
+  );
+});
+
+test("MQ12: APF metadata TIDAK dianggap sebagai aset gambar visual dan hasOnlyApfMetadata aktif jujur", async () => {
+  const baseWorkbook = createWorkbookTemplateProject({ productStatus: "no_product" });
+  const prepared = await prepareProductionPlan(baseWorkbook, {});
+  const projectWithPlan = { ...baseWorkbook, productionPlan: prepared.metadata };
+  const planPayload = prepared.envelope.payload;
+  const mainItem = planPayload.items[0];
+  const pkg = planPayload.packages[0];
+
+  const reportRaw = await wrap({
+    type: "alco.forge-to-creative",
+    version: WIRE_VERSION,
+    handoffId: "22222222-3333-4444-8555-666666666666",
+    sourceApp: APF,
+    targetApp: ACS,
+    createdAt: "2026-12-10T01:00:00Z",
+    correlationId: prepared.envelope.handoffId,
+    payload: {
+      ecosystemProjectId: planPayload.ecosystemProjectId,
+      productionPlanId: planPayload.productionPlanId,
+      offerRevisionId: planPayload.offerRevisionId,
+      targetProject: { id: projectWithPlan.id },
+      sourceProject: { id: "apf-ws-1" },
+      reportId: "33333333-4444-4555-8666-777777777777",
+      selectedPackageIds: [pkg.packageId],
+      results: [
+        {
+          itemId: mainItem.itemId,
+          status: "ready",
+          fulfillment: "produce_apf",
+          resultRevisionId: "44444444-5555-4666-8777-888888888888",
+          product: { id: "apf-prod-1", title: "Workbook Arus Kas + Kalkulator HPP v2", type: "workbook" },
+          productSummary: "3 sheet utama: Input Harian, Kalkulator HPP, Ringkasan Kas",
+          scope: "Sheet Input · Kalkulator HPP",
+          readiness: { content: true, cover: false, audioPreview: false, marketingKit: false },
+        },
+      ],
+      offerSnapshot: planPayload,
+    },
+  });
+  const received = await readReport(reportRaw);
+  const projectWithApfOnly = acceptProductionReport(
+    projectWithPlan,
+    received,
+    await reportFingerprint(received),
+    "2026-12-10T01:05:00Z",
+    false,
+    true
+  );
+
+  const snapshot = extractVideoStrategySnapshot(projectWithApfOnly, {}, "product_led");
+  assert.equal(snapshot.assetAvailability.hasConfirmedApfAssets, true);
+  assert.equal(snapshot.assetAvailability.hasUploadedProductAssets, false);
+  assert.equal(snapshot.assetAvailability.hasOnlyApfMetadata, true);
+
+  const cfg = createDefaultNonUgcConfig("product_led", snapshot);
+  const assetCtx = resolveNonUgcAssetContext("product_led", cfg, snapshot);
+  assert.equal(assetCtx.hasActiveModeVisualAssets, false);
+  assert.equal(assetCtx.hasOnlyApfMetadata, true);
+
+  const payload = buildNonUgcPromptPayload({
+    mode: "product_led",
+    config: cfg,
+    snapshot,
+    campaignContext: "Konteks Workbook",
+  });
+  assert.match(payload.systemInstruction, /metadata teks APF tersedia.*BUKAN file gambar visual/i);
+  assert.match(payload.systemInstruction, /ASET VISUAL PRODUK AKTUAL BELUM TERSEDIA/i);
+  assert.match(payload.prompt, /Hanya metadata APF tanpa visual: YA/);
+});
+
+test("MQ13: Isolasi aset lintas mode (upload di Product Led tidak bocor ke Motion Led atau Story Led)", () => {
+  const baseWorkbook = createWorkbookTemplateProject({
+    adsInputState: {
+      nonUgcConfigs: {
+        product_led: {
+          productAssets: [
+            {
+              id: "ast-1",
+              kind: "screenshot",
+              label: "Screenshot Tab Kalkulator HPP",
+              imageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+              notes: "Tampilan laptop asli",
+              addedAt: "2026-12-10T01:00:00Z",
+            },
+          ],
+        },
+        motion_led: { productAssets: [] },
+        story_led: { productAssets: [] },
+      },
+    },
+  });
+
+  const productSnap = extractVideoStrategySnapshot(baseWorkbook, baseWorkbook.adsInputState, "product_led");
+  const motionSnap = extractVideoStrategySnapshot(baseWorkbook, baseWorkbook.adsInputState, "motion_led");
+  const storySnap = extractVideoStrategySnapshot(baseWorkbook, baseWorkbook.adsInputState, "story_led");
+
+  assert.equal(productSnap.assetAvailability.hasUploadedProductAssets, true);
+  assert.equal(productSnap.assetAvailability.uploadedAssetsByMode.product_led, 1);
+  assert.equal(motionSnap.assetAvailability.hasUploadedProductAssets, false);
+  assert.equal(motionSnap.assetAvailability.otherModesUploadedAssetCount, 1);
+  assert.equal(storySnap.assetAvailability.hasUploadedProductAssets, false);
+  assert.equal(storySnap.assetAvailability.otherModesUploadedAssetCount, 1);
+
+  const motionCfg = createDefaultNonUgcConfig("motion_led", motionSnap);
+  const motionPayload = buildNonUgcPromptPayload({
+    mode: "motion_led",
+    config: motionCfg,
+    snapshot: motionSnap,
+    campaignContext: "Konteks Workbook Motion",
+  });
+  assert.match(motionPayload.systemInstruction, /aset pada mode video lain TIDAK boleh diklaim tersedia di mode motion_led/i);
+  assert.match(motionPayload.prompt, /Aset dari Mode Lain \(TERISOLASI, JANGAN DIPAKAI\): 1/);
+
+  // Even when Product Led HAS uploaded asset locally, prompt clarifies manual attachment to Google Flow
+  const productCfg = {
+    ...createDefaultNonUgcConfig("product_led", productSnap),
+    productAssets: baseWorkbook.adsInputState.nonUgcConfigs.product_led.productAssets,
+  };
+  const productPayload = buildNonUgcPromptPayload({
+    mode: "product_led",
+    config: productCfg,
+    snapshot: productSnap,
+    campaignContext: "Konteks Workbook Product",
+  });
+  assert.match(productPayload.systemInstruction, /TIDAK otomatis terkirim ke prompt teks Google Flow/i);
+});
+
+test("MQ14: Validasi proof_points permintaan pasar vs bukti pelanggan & penolakan harga/social proof tidak terkonfirmasi", () => {
+  // 1. Workbook project has demand-only validation text + verified: false -> MUST stay hasVerifiedSocialProof = false
+  const workbookSnap = extractVideoStrategySnapshot(createWorkbookTemplateProject());
+  assert.equal(workbookSnap.hasVerifiedSocialProof, false);
+  assert.equal(workbookSnap.verifiedEvidence.hasVerifiedSocialProof, false);
+
+  // Even if validationData.selectedOption has proof_points describing market demand (not customer proof)
+  const marketDemandProject = createWorkbookTemplateProject({
+    validationData: {
+      selectedOption: {
+        title: "Riset awal kategori bisnis kuliner",
+        proof_points: [
+          "Permintaan pasar tinggi di kota besar menurut asumsi riset awal",
+          "Belum ada testimoni pembeli aktual",
+        ],
+      },
+    },
+  });
+  const demandSnap = extractVideoStrategySnapshot(marketDemandProject);
+  assert.equal(demandSnap.hasVerifiedSocialProof, false);
+
+  // 2. SaaS project WITH explicit verified_testimonials & verified: true -> true
+  const saasSnap = extractVideoStrategySnapshot(createSaasSoftwareProject());
+  assert.equal(saasSnap.hasVerifiedSocialProof, true);
+  assert.ok(saasSnap.verifiedEvidence.verifiedItems.length >= 1);
+  assert.equal(saasSnap.offerFacts.isApproved, false);
+
+  // 3. Negative: unapproved SaaS offer inventing "Rp 299.000" or "terjual 10.000" rejected deterministically
+  const saasCfg = createDefaultNonUgcConfig("product_led", saasSnap);
+  const badPriceAi = buildGenericCategoryMockedAi({
+    mode: "product_led",
+    strategy: "product_proof",
+    productTitle: "Aplikasi KlinikFlow Web & Mobile",
+    musicVibe: "Clean modern tech pulse",
+    visuals: [
+      "A 9:16 vertical close-up concept mockup of a deep-teal clinic reception dashboard on a tablet screen",
+      "A 9:16 vertical angled concept mockup of the deep-teal clinic queue and cashier UI flow on a clean desktop monitor",
+      "A 9:16 vertical clean UI showcase of the deep-teal clinic application icon and dashboard frame",
+    ],
+    spokens: [
+      "Antrean pasien di meja resepsionis klinik sering menumpuk saat jam ramai?",
+      "KlinikFlow menyatukan daftar antrean dan kasir dalam satu dashboard aplikasi rapi.",
+      "Ambil paket aplikasi KlinikFlow seharga Rp 299.000 sekarang juga.",
+    ],
+    sfxList: ["Subtle office reception ambience", "Crisp touchscreen tap and UI swipe", "Clean digital button click chime"],
+  });
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(badPriceAi, "product_led", saasCfg, saasSnap),
+    /nominal harga atau diskon tidak terverifikasi/i
+  );
+
+  // 4. Negative: approved Workbook offer (Rp 149.000) with wrong contradictory price (Rp 99.000) rejected
+  const wbCfg = createDefaultNonUgcConfig("product_led", workbookSnap);
+  const wrongPriceAi = buildGenericCategoryMockedAi({
+    mode: "product_led",
+    strategy: "product_proof",
+    productTitle: "Workbook & Template Arus Kas + HPP Kuliner",
+    musicVibe: "Clean upbeat business acoustic",
+    visuals: [
+      "A 9:16 vertical close-up concept mockup of an emerald-green spreadsheet workbook on a laptop on a clean oak desk",
+      "A 9:16 vertical medium concept mockup of the emerald-green HPP calculator spreadsheet updating totals on the laptop screen",
+      "A 9:16 vertical clean flat-lay of the emerald-green workbook cover and spreadsheet summary on the oak desk",
+    ],
+    spokens: [
+      "Omzet kuliner ramai tapi akhir bulan kas tetap terasa tipis sekali?",
+      "Workbook ini menghitung HPP dan laba harian otomatis setelah input belanja.",
+      "Dapatkan workbook lengkapnya hari ini cukup Rp 99.000 saja.",
+    ],
+    sfxList: ["Soft kitchen cafe ambience", "Crisp keyboard tap and calculation chime", "Warm acoustic resolve chord"],
+  });
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(wrongPriceAi, "product_led", wbCfg, workbookSnap),
+    /bertentangan dengan harga offer resmi/i
+  );
+
+  // 5. Negative: unverified social proof claim rejected when hasVerifiedSocialProof = false
+  const fakeSocialAi = buildGenericCategoryMockedAi({
+    mode: "product_led",
+    strategy: "product_proof",
+    productTitle: "Workbook & Template Arus Kas + HPP Kuliner",
+    musicVibe: "Clean upbeat business acoustic",
+    visuals: [
+      "A 9:16 vertical close-up concept mockup of an emerald-green spreadsheet workbook on a laptop on a clean oak desk",
+      "A 9:16 vertical medium concept mockup of the emerald-green HPP calculator spreadsheet updating totals on the laptop screen",
+      "A 9:16 vertical clean flat-lay of the emerald-green workbook cover and spreadsheet summary on the oak desk",
+    ],
+    spokens: [
+      "Sudah terjual 5.000 UMKM kuliner memakai workbook ini setiap hari?",
+      "Workbook ini menghitung HPP dan laba harian otomatis setelah input belanja.",
+      "Pelajari workbook arus kas kuliner seharga Rp 149.000 sekarang.",
+    ],
+    sfxList: ["Soft kitchen cafe ambience", "Crisp keyboard tap and calculation chime", "Warm acoustic resolve chord"],
+  });
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(fakeSocialAi, "product_led", wbCfg, workbookSnap),
+    /klaim social proof \/ angka pembeli tidak terverifikasi/i
+  );
+});
+
+test("MQ15: Creative strategy & production mode preservation menolak mismatch pada full pack dan single scene", () => {
+  const saasSnap = extractVideoStrategySnapshot(createSaasSoftwareProject());
+  const cfg = {
+    ...createDefaultNonUgcConfig("motion_led", saasSnap),
+    creativeStrategy: "benefit_comparison",
+    audioMode: "voiceover_id",
+  };
+  const validMotion = buildGenericCategoryMockedAi({
+    mode: "motion_led",
+    strategy: "benefit_comparison",
+    productTitle: "Aplikasi KlinikFlow Web & Mobile",
+    musicVibe: "Crisp modern tech pulse",
+    visuals: [
+      "A 9:16 vertical kinetic editorial motion graphic on clean white canvas with deep-teal split cards contrasting manual queue paper vs digital queue",
+      "A 9:16 vertical animated workflow sequence on clean white canvas with deep-teal connected nodes showing reception check-in syncing to clinic cashier",
+      "A 9:16 vertical clean deep-teal editorial card on white canvas displaying the KlinikFlow web and mobile emblem with open bottom safe-zone",
+    ],
+    spokens: [
+      "Catat antrean kertas bikin resepsionis kewalahan saat pasien datang bersamaan?",
+      "KlinikFlow menghubungkan pendaftaran, ruang periksa, dan kasir dalam satu alur rapi.",
+      "Lihat demo alur aplikasi KlinikFlow untuk klinik Anda hari ini.",
+    ],
+    sfxList: ["Crisp kinetic card whoosh", "Subtle digital node connection tap", "Clean UI resolve chime"],
+  });
+
+  // Positive: matching mode & strategy succeeds
+  const okPack = parseAndNormalizeNonUgcPack(validMotion, "motion_led", cfg, saasSnap);
+  assert.equal(okPack.creativeStrategy, "benefit_comparison");
+  assert.equal(okPack.mode, "motion_led");
+
+  // Negative: AI returns problem_solution instead of configured benefit_comparison -> MUST reject
+  const driftedStrategyRaw = { ...validMotion, creativeStrategy: "problem_solution" };
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(driftedStrategyRaw, "motion_led", cfg, saasSnap),
+    /Strategi kreatif output AI.*tidak sesuai/i
+  );
+
+  // Negative: AI returns wrong production mode -> MUST reject
+  const driftedModeRaw = { ...validMotion, mode: "story_led" };
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(driftedModeRaw, "motion_led", cfg, saasSnap),
+    /Mode output AI.*tidak sesuai/i
+  );
+
+  // Negative: single-scene regen returning drifted creativeStrategy -> MUST reject
+  const badSingleScene = buildMockedSingleSceneRegenResponse({
+    mode: "motion_led",
+    sceneKey: "scene2",
+    withVoiceover: true,
+    visualTag: "SaaS-Check",
+  });
+  badSingleScene.creativeStrategy = "direct_offer";
+  assert.throws(
+    () =>
+      parseAndNormalizeNonUgcSingleScene({
+        raw: badSingleScene,
+        mode: "motion_led",
+        sceneKey: "scene2",
+        config: cfg,
+        previousPack: okPack,
+        snapshot: saasSnap,
+      }),
+    /Strategi kreatif output AI regenerate.*tidak sesuai/i
+  );
+});
+
+test("MQ16: Standalone continuity descriptors menolak bare 'the same mother/product/room' pada imagePrompt & googleFlowPrompt", () => {
+  const wbSnap = extractVideoStrategySnapshot(createWorkbookTemplateProject());
+  const cfg = {
+    ...createDefaultNonUgcConfig("story_led", wbSnap),
+    creativeStrategy: "transformation",
+    audioMode: "voiceover_id",
+  };
+
+  const bareRefImage = buildGenericCategoryMockedAi({
+    mode: "story_led",
+    strategy: "transformation",
+    productTitle: "Workbook & Template Arus Kas + HPP Kuliner",
+    musicVibe: "Warm acoustic focus groove",
+    visuals: [
+      "A 9:16 vertical cinematic shot of an Indonesian cafe owner in an olive apron checking scattered paper receipts at a bright oak counter",
+      "A 9:16 vertical cinematic shot of the same woman looking at a spreadsheet laptop on the same desk",
+      "A 9:16 vertical cinematic warm shot of the Indonesian cafe owner in the olive apron smiling calmly beside a clean silver laptop at the bright oak counter",
+    ],
+    spokens: [
+      "Rekap belanja bahan sering tercecer dan bikin pusing setiap tutup warung malam?",
+      "Dengan workbook HPP otomatis ini, pemasukan dan modal resep langsung tercatat rapi.",
+      "Rapikan pembukuan kuliner Anda dengan workbook praktis seharga Rp 149.000.",
+    ],
+    sfxList: ["Quiet cafe counter receipt rustle", "Crisp laptop keystroke tap", "Warm acoustic ending strum"],
+  });
+
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(bareRefImage, "story_led", cfg, wbSnap),
+    /referensi kontinuitas malas/i
+  );
+
+  // Negative check specifically for "the same product" inside googleFlowPrompt only
+  const validStory = buildGenericCategoryMockedAi({
+    mode: "story_led",
+    strategy: "transformation",
+    productTitle: "Workbook & Template Arus Kas + HPP Kuliner",
+    musicVibe: "Warm acoustic focus groove",
+    visuals: [
+      "A 9:16 vertical cinematic shot of an Indonesian cafe owner in an olive linen apron sorting paper receipts beside a silver laptop on a bright oak counter",
+      "A 9:16 vertical cinematic medium shot of the Indonesian cafe owner in the olive linen apron entering ingredient prices into an emerald-green spreadsheet on the silver laptop at the bright oak counter",
+      "A 9:16 vertical cinematic warm close-up of the Indonesian cafe owner in the olive linen apron reviewing the tidy emerald-green profit summary on the silver laptop at the bright oak counter",
+    ],
+    spokens: [
+      "Rekap belanja bahan sering tercecer dan bikin pusing setiap tutup warung malam?",
+      "Dengan workbook HPP otomatis ini, pemasukan dan modal resep langsung tercatat rapi.",
+      "Rapikan pembukuan kuliner Anda dengan workbook praktis seharga Rp 149.000.",
+    ],
+    sfxList: ["Quiet cafe counter receipt rustle", "Crisp laptop keystroke tap", "Warm acoustic ending strum"],
+  });
+  validStory.script.scene3.googleFlowPrompt = validStory.script.scene3.googleFlowPrompt.replace(
+    "tidy emerald-green profit summary",
+    "the same product screen"
+  );
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(validStory, "story_led", cfg, wbSnap),
+    /referensi kontinuitas malas/i
+  );
+});
+
+test("MQ17: Profil narator konkret dipertahankan oleh formatter dan menolak boilerplate 'consistent vocal character' tanpa detail", () => {
+  const wbSnap = extractVideoStrategySnapshot(createWorkbookTemplateProject());
+  const cfg = {
+    ...createDefaultNonUgcConfig("product_led", wbSnap),
+    creativeStrategy: "product_proof",
+    audioMode: "voiceover_id",
+  };
+
+  // Positive: custom concrete narrator profile survives formatNonUgcGoogleFlowPrompt & parseAndNormalizeNonUgcPack
+  const concreteNarrator =
+    "Indonesian product narration with natural Indonesian pronunciation, warm authoritative male business mentor voice, deep crisp timbre, neutral Indonesian accent, steady base tempo, synchronized with the visual beats (no talking-head lip-sync, music kept subtle beneath voice)";
+  const formattedCustom = formatNonUgcGoogleFlowPrompt({
+    mode: "product_led",
+    audioMode: "voiceover_id",
+    musicVibe: "Clean upbeat corporate acoustic",
+    scene: {
+      cameraDirection: "Slow vertical push-in",
+      spokenScript: "Workbook ini menghitung HPP resep secara otomatis setelah input bahan.",
+      audioDirection: "Narator pria mentor bisnis berwibawa, timbre tegas hangat, tempo stabil",
+      musicDirection: "Clean upbeat corporate acoustic chord progression",
+      sfxDirection: "Crisp keyboard tap and spreadsheet chime",
+      googleFlowPrompt: `A 9:16 vertical concept mockup of an emerald-green spreadsheet on a silver laptop at an oak counter. Camera direction: Slow vertical push-in. Audio: ${concreteNarrator}. Spoken script (Indonesian): "Workbook ini menghitung HPP resep secara otomatis setelah input bahan.". Music direction: Clean upbeat corporate acoustic chord progression. SFX direction: Crisp keyboard tap and spreadsheet chime. Duration: 8 seconds.`,
+    },
+  });
+  assert.match(formattedCustom, /warm authoritative male business mentor voice, deep crisp timbre/);
+  // Idempotent on second call
+  assert.equal(
+    formatNonUgcGoogleFlowPrompt({
+      mode: "product_led",
+      audioMode: "voiceover_id",
+      musicVibe: "Clean upbeat corporate acoustic",
+      scene: {
+        cameraDirection: "Slow vertical push-in",
+        spokenScript: "Workbook ini menghitung HPP resep secara otomatis setelah input bahan.",
+        audioDirection: "Narator pria mentor bisnis berwibawa, timbre tegas hangat, tempo stabil",
+        musicDirection: "Clean upbeat corporate acoustic chord progression",
+        sfxDirection: "Crisp keyboard tap and spreadsheet chime",
+        googleFlowPrompt: formattedCustom,
+      },
+    }),
+    formattedCustom
+  );
+
+  // Negative: bare generic "consistent vocal character" without timbre/age/tone/accent rejected deterministically
+  const bareNarratorAi = buildGenericCategoryMockedAi({
+    mode: "product_led",
+    strategy: "product_proof",
+    productTitle: "Workbook & Template Arus Kas + HPP Kuliner",
+    musicVibe: "Clean upbeat acoustic",
+    narratorEn: "consistent vocal character",
+    narratorId: "VO consistent vocal character",
+    visuals: [
+      "A 9:16 vertical close-up concept mockup of an emerald-green spreadsheet workbook on a laptop on a clean oak desk",
+      "A 9:16 vertical medium concept mockup of the emerald-green HPP calculator spreadsheet updating totals on the laptop screen",
+      "A 9:16 vertical clean flat-lay of the emerald-green workbook cover and spreadsheet summary on the oak desk",
+    ],
+    spokens: [
+      "Omzet kuliner ramai tapi akhir bulan kas tetap terasa tipis sekali?",
+      "Workbook ini menghitung HPP dan laba harian otomatis setelah input belanja.",
+      "Dapatkan workbook lengkapnya sekarang seharga Rp 149.000.",
+    ],
+    sfxList: ["Soft kitchen cafe ambience", "Crisp keyboard tap", "Warm acoustic resolve chord"],
+  });
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(bareNarratorAi, "product_led", cfg, wbSnap),
+    /terlalu generik/i
+  );
+});
+
+test("MQ18: Konsistensi kamera, blok prompt non-duplikat, dan kesesuaian SFX digital vs kertas fisik", () => {
+  const saasSnap = extractVideoStrategySnapshot(createSaasSoftwareProject());
+  const cfg = {
+    ...createDefaultNonUgcConfig("product_led", saasSnap),
+    creativeStrategy: "product_proof",
+    audioMode: "voiceover_id",
+  };
+
+  const mkValidSaasAi = () =>
+    buildGenericCategoryMockedAi({
+      mode: "product_led",
+      strategy: "product_proof",
+      productTitle: "Aplikasi KlinikFlow Web & Mobile",
+      musicVibe: "Clean modern tech pulse",
+      visuals: [
+        "A 9:16 vertical close-up concept mockup of a deep-teal clinic queue screen on a sleek smartphone held at a tidy reception desk",
+        "A 9:16 vertical angled concept mockup of the deep-teal clinic dashboard and cashier sync screen on a clean monitor at the reception desk",
+        "A 9:16 vertical clean UI showcase of the deep-teal KlinikFlow mobile and desktop dashboard mockup on the reception desk",
+      ],
+      spokens: [
+        "Antrean pasien di meja resepsionis klinik sering menumpuk saat jam ramai?",
+        "KlinikFlow menyatukan daftar antrean dan kasir dalam satu dashboard aplikasi rapi.",
+        "Pelajari alur lengkap aplikasi KlinikFlow untuk klinik Anda hari ini.",
+      ],
+      sfxList: [
+        "Soft reception desk room tone and subtle notification ping",
+        "Crisp touchscreen tap and soft digital UI swipe",
+        "Clean digital button click chime",
+      ],
+    });
+
+  // Positive: SaaS digital UI with touchscreen tap & UI swipe passes cleanly
+  const okSaas = parseAndNormalizeNonUgcPack(mkValidSaasAi(), "product_led", cfg, saasSnap);
+  assert.match(okSaas.script.scene2.sfxDirection, /touchscreen tap/i);
+
+  // Negative 1: Contradictory static tripod + active zoom/pan inside same 8s scene rejected
+  const conflictCamAi = mkValidSaasAi();
+  conflictCamAi.script.scene1.cameraDirection = "Locked-off static tripod shot with fast pan left and zoom in";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(conflictCamAi, "product_led", cfg, saasSnap),
+    /kamera.*bertentangan/i
+  );
+
+  // Negative 2: Paper page-turn SFX on digital software/UI touchscreen scene without physical book/paper rejected
+  const paperSfxOnSaasAi = mkValidSaasAi();
+  paperSfxOnSaasAi.script.scene2.sfxDirection = "Crisp paper page-turn rustle SFX";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(paperSfxOnSaasAi, "product_led", cfg, saasSnap),
+    /SFX.*tidak sesuai aksi visual/i
+  );
+
+  // Negative 3: Duplicated Camera direction / Audio headers inside raw AI output rejected deterministically
+  const duplicatedHeaderAi = mkValidSaasAi();
+  duplicatedHeaderAi.script.scene1.googleFlowPrompt += " Camera direction: Extra duplicate cue.";
+  assert.throws(
+    () => parseAndNormalizeNonUgcPack(duplicatedHeaderAi, "product_led", cfg, saasSnap),
+    /blok instruksi duplikat/i
+  );
+});
+
+test("MQ19: Output AI invalid ditolak dengan error jelas dan output lama tetap utuh tanpa auto-retry", async () => {
+  const wbSnap = extractVideoStrategySnapshot(createWorkbookTemplateProject());
+  const cfg = createDefaultNonUgcConfig("product_led", wbSnap);
+  const validInitial = parseAndNormalizeNonUgcPack(
+    buildGenericCategoryMockedAi({
+      mode: "product_led",
+      strategy: "product_proof",
+      productTitle: "Workbook & Template Arus Kas + HPP Kuliner",
+      musicVibe: "Clean upbeat business acoustic",
+      visuals: [
+        "A 9:16 vertical close-up concept mockup of an emerald-green spreadsheet workbook on a laptop on a clean oak desk",
+        "A 9:16 vertical medium concept mockup of the emerald-green HPP calculator spreadsheet updating totals on the laptop screen",
+        "A 9:16 vertical clean flat-lay of the emerald-green workbook cover and spreadsheet summary on the oak desk",
+      ],
+      spokens: [
+        "Omzet kuliner ramai tapi akhir bulan kas tetap terasa tipis sekali?",
+        "Workbook ini menghitung HPP dan laba harian otomatis setelah input belanja.",
+        "Ambil workbook lengkapnya sekarang seharga Rp 149.000.",
+      ],
+      sfxList: ["Soft kitchen cafe ambience", "Crisp keyboard tap", "Warm acoustic resolve chord"],
+    }),
+    "product_led",
+    cfg,
+    wbSnap
+  );
+
+  let committed = validInitial;
+  let aiCallCount = 0;
+  const coordinator = createNonUgcMutationCoordinator();
+  coordinator.setActiveProject("proj-workbook-umkm");
+
+  await assert.rejects(
+    () =>
+      coordinator.run({
+        projectId: "proj-workbook-umkm",
+        mode: "product_led",
+        execute: async () => {
+          aiCallCount += 1;
+          const badOutput = buildGenericCategoryMockedAi({
+            mode: "product_led",
+            strategy: "direct_offer", // drifted strategy!
+            productTitle: "Workbook & Template Arus Kas + HPP Kuliner",
+            musicVibe: "Clean upbeat business acoustic",
+            visuals: [
+              "A 9:16 vertical close-up concept mockup of an emerald-green spreadsheet workbook on a laptop on a clean oak desk",
+              "A 9:16 vertical medium concept mockup of the emerald-green HPP calculator spreadsheet updating totals on the laptop screen",
+              "A 9:16 vertical clean flat-lay of the emerald-green workbook cover and spreadsheet summary on the oak desk",
+            ],
+            spokens: [
+              "Omzet kuliner ramai tapi akhir bulan kas tetap terasa tipis sekali?",
+              "Workbook ini menghitung HPP dan laba harian otomatis setelah input belanja.",
+              "Ambil workbook lengkapnya sekarang seharga Rp 149.000.",
+            ],
+            sfxList: ["Soft kitchen cafe ambience", "Crisp keyboard tap", "Warm acoustic resolve chord"],
+          });
+          return parseAndNormalizeNonUgcPack(badOutput, "product_led", cfg, wbSnap);
+        },
+        persist: () => true,
+        commit: (next) => {
+          committed = next;
+        },
+      }),
+    /Strategi kreatif output AI.*tidak sesuai/i
+  );
+
+  // Exactly 1 execution (no silent auto-retry) and previous output completely intact
+  assert.equal(aiCallCount, 1);
+  assert.deepEqual(committed, validInitial);
+});
+
+test("MQ20: Konsistensi aturan V2 pada generate awal, Generate Ulang Semua, dan Regenerate Per Scene lintas 3 kategori produk", () => {
+  const categoryCases = [
+    {
+      name: "Ebook",
+      visualLabel: "baby sleep digital guide mockup",
+      project: createBabySleepEbookProject(),
+      mode: "story_led",
+      strategy: "transformation",
+      expectedPriceGuard: /Offer BELUM approved/,
+    },
+    {
+      name: "Template/Workbook",
+      visualLabel: "culinary HPP spreadsheet workbook mockup",
+      project: createWorkbookTemplateProject(),
+      mode: "product_led",
+      strategy: "product_proof",
+      expectedPriceGuard: /Harga resmi disetujui: Rp 149\.000/,
+    },
+    {
+      name: "Software Digital",
+      visualLabel: "clinic queue dashboard interface mockup",
+      project: createSaasSoftwareProject(),
+      mode: "motion_led",
+      strategy: "benefit_comparison",
+      expectedPriceGuard: /Offer BELUM approved/,
+    },
+  ];
+
+  for (const item of categoryCases) {
+    const snap = extractVideoStrategySnapshot(item.project, item.project.adsInputState, item.mode);
+    const cfg = {
+      ...createDefaultNonUgcConfig(item.mode, snap),
+      creativeStrategy: item.strategy,
+      audioMode: "voiceover_id",
+    };
+
+    const fullPayload = buildNonUgcPromptPayload({
+      mode: item.mode,
+      config: cfg,
+      snapshot: snap,
+      campaignContext: `Kampanye ${item.name}`,
+    });
+
+    const initialPack = parseAndNormalizeNonUgcPack(
+      buildGenericCategoryMockedAi({
+        mode: item.mode,
+        strategy: item.strategy,
+        productTitle: snap.productName,
+        musicVibe: cfg.musicVibe,
+        visuals: [
+          `A 9:16 vertical clean ${item.mode} opening scene displaying a ${item.visualLabel} in soft daylight`,
+          `A 9:16 vertical clean ${item.mode} solution sequence highlighting the ${item.visualLabel} workflow in soft daylight`,
+          `A 9:16 vertical clean ${item.mode} closing frame presenting the ${item.visualLabel} with clean CTA safe-zone`,
+        ],
+        spokens: [
+          "Masalah keseharian ini sering memakan waktu dan membuat keputusan bisnis terlambat?",
+          "Solusi terstruktur ini membantu alur kerja lebih rapi dan mudah dipantau harian.",
+          snap.offerFacts.confirmedPrice
+            ? `Dapatkan akses ${snap.productName} seharga ${snap.offerFacts.confirmedPrice} hari ini.`
+            : `Pelajari mekanisme lengkap ${snap.productName} untuk kebutuhan Anda sekarang.`,
+        ],
+        sfxList: ["Subtle ambient room tone", "Crisp touchscreen tap and UI swipe", "Gentle resolve chime"],
+      }),
+      item.mode,
+      cfg,
+      snap
+    );
+
+    const regenPayload = buildNonUgcSceneRegenPayload({
+      mode: item.mode,
+      sceneKey: "scene2",
+      config: { ...cfg, scene2Note: "Ubah seluruh konsep video menjadi testimoni viral semua scene" },
+      previousPack: initialPack,
+      snapshot: snap,
+      campaignContext: `Kampanye ${item.name}`,
+    });
+
+    // Both full generate & single-scene regen share V2 grounding blocks & rules identically
+    for (const payload of [fullPayload, regenPayload]) {
+      assert.match(payload.systemInstruction, /GROUNDING DATA & PEMISAHAN FAKTA vs KLAIM/);
+      assert.match(payload.systemInstruction, item.expectedPriceGuard);
+      assert.match(payload.systemInstruction, /bare (?:lazy )?phrases like/i);
+      assert.match(payload.prompt, /=== A\. PRODUCT FACTS/);
+      assert.match(payload.prompt, /=== B\. OFFER FACTS/);
+      assert.match(payload.prompt, /=== C\. MARKETING CLAIMS/);
+      assert.match(payload.prompt, /=== D\. VERIFIED EVIDENCE/);
+    }
+    assert.match(regenPayload.systemInstruction, /Generate Ulang Semua/);
+  }
 });
 
 

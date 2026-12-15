@@ -239,16 +239,16 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
   const [regenerateSceneLoading, setRegenerateSceneLoading] = React.useState<Record<string, boolean>>({});
 
   // --- MULTI-FORMAT VIDEO ADS STUDIO STATES ---
+  const [activeVideoMode, setActiveVideoMode] = React.useState<VideoProductionMode>(() =>
+    resolveInitialVideoMode(project?.adsInputState)
+  );
   const videoStrategySnapshot = React.useMemo(
-    () => extractVideoStrategySnapshot(project, project?.adsInputState),
-    [project]
+    () => extractVideoStrategySnapshot(project, project?.adsInputState, activeVideoMode),
+    [project, activeVideoMode]
   );
   const currentVideoFingerprint = React.useMemo(
     () => buildVideoStrategyFingerprint(project),
     [project]
-  );
-  const [activeVideoMode, setActiveVideoMode] = React.useState<VideoProductionMode>(() =>
-    resolveInitialVideoMode(project?.adsInputState)
   );
   const [selectedVideoPackMode, setSelectedVideoPackMode] = React.useState<VideoProductionMode>(() =>
     resolveSelectedVideoPackMode(project?.adsInputState)
@@ -2184,11 +2184,17 @@ Important rules:
         projectId: capturedProjectId,
         mode,
         execute: async () => {
-          const cfg = latestVideoStateRef.current.nonUgcConfigs[mode];
+          const latest = latestVideoStateRef.current;
+          const cfg = latest.nonUgcConfigs[mode];
+          const modeSnapshot = extractVideoStrategySnapshot(
+            project,
+            { ...(project?.adsInputState || {}), nonUgcConfigs: latest.nonUgcConfigs },
+            mode
+          );
           const { prompt, systemInstruction } = buildNonUgcPromptPayload({
             mode,
             config: cfg,
-            snapshot: videoStrategySnapshot,
+            snapshot: modeSnapshot,
             campaignContext: getCampaignContext(),
           });
           const response = await generateAIContent(prompt, systemInstruction);
@@ -2196,7 +2202,7 @@ Important rules:
             throw new Error("__STALE_REQUEST__");
           }
           const parsed = safeParseJSON(response.text, null);
-          return parseAndNormalizeNonUgcPack(parsed, mode, cfg);
+          return parseAndNormalizeNonUgcPack(parsed, mode, cfg, modeSnapshot);
         },
         persist: async (pack) => {
           const latest = latestVideoStateRef.current;
@@ -2286,6 +2292,11 @@ Important rules:
           const latest = latestVideoStateRef.current;
           const cfg = latest.nonUgcConfigs[mode];
           const prevPack = latest.nonUgcOutputs[mode] || existingPack;
+          const modeSnapshot = extractVideoStrategySnapshot(
+            project,
+            { ...(project?.adsInputState || {}), nonUgcConfigs: latest.nonUgcConfigs },
+            mode
+          );
           const revisionNote =
             sceneKey === "scene1" ? cfg.scene1Note : sceneKey === "scene2" ? cfg.scene2Note : cfg.scene3Note;
           const { prompt, systemInstruction } = buildNonUgcSceneRegenPayload({
@@ -2293,7 +2304,7 @@ Important rules:
             sceneKey,
             config: cfg,
             previousPack: prevPack,
-            snapshot: videoStrategySnapshot,
+            snapshot: modeSnapshot,
             campaignContext: getCampaignContext(),
             revisionNote,
           });
@@ -2309,6 +2320,7 @@ Important rules:
             sceneKey,
             config: latestVideoStateRef.current.nonUgcConfigs[mode],
             previousPack: currentLatestPack,
+            snapshot: modeSnapshot,
           });
         },
         persist: async (updatedPack) => {

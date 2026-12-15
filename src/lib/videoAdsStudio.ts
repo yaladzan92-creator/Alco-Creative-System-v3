@@ -276,7 +276,10 @@ export interface VideoAssetAvailability {
   hasProductCover: boolean;
   hasUploadedProductAssets: boolean;
   uploadedAssetCount: number;
+  uploadedAssetsByMode?: Record<NonUgcProductionMode, number>;
+  otherModesUploadedAssetCount?: number;
   hasConfirmedApfAssets: boolean;
+  hasOnlyApfMetadata?: boolean;
   confirmedApfItems: Array<{ title: string; role: string; productSummary?: string }>;
   missingAssetNotes: string[];
 }
@@ -303,6 +306,32 @@ export interface VideoStrategySnapshot {
   brandVisualDirection: string;
   brandCommunicationStyle: string[];
   assetAvailability: VideoAssetAvailability;
+  productFacts?: {
+    format: string;
+    category: string;
+    deliverables: string[];
+    mechanismSummary: string;
+    hasConcreteMechanism: boolean;
+    differentiation: string;
+  };
+  offerFacts?: {
+    status: "approved" | "draft_not_approved" | "none" | "strategy_only";
+    isApproved: boolean;
+    confirmedPrice: string;
+    confirmedPricesAll: number[];
+    confirmedBonuses: string[];
+    confirmedGuarantees: string[];
+  };
+  marketingClaims?: {
+    customerAspiration: string;
+    marketingPromise: string;
+    benefitClaims: string[];
+  };
+  verifiedEvidence?: {
+    hasVerifiedSocialProof: boolean;
+    verifiedItems: string[];
+    marketValidationSummary: string;
+  };
 }
 
 function readStepLabel(stepData: any): string {
@@ -346,18 +375,136 @@ export function openGoogleFlowExternal(): boolean {
   return true;
 }
 
-export function inspectVideoAssetAvailability(project: any, adsInputState?: any): VideoAssetAvailability {
+const UNVERIFIED_PROOF_NEGATIVE_RE =
+  /\b(?:belum\s+ada|tidak\s+ada|tanpa\s+testimoni|tanpa\s+bukti|belum\s+terverifikasi|no\s+testimonial|no\s+proof|unverified|asumsi|hipotesis|estimasi|potensi\s+pasar|permintaan\s+(?:pasar|tinggi)|riset\s+awal|validasi\s+masalah|minat\s+pasar)\b/i;
+
+const VERIFIED_CUSTOMER_PROOF_RE =
+  /\b(?:testimoni|ulasan|review\s+(?:pembeli|pelanggan|user|pengguna)|studi\s+kasus|case\s+study|terjual|pembeli\s+nyata|klien\s+nyata|pelanggan\s+nyata|rating\s+\d|bintang\s+\d|umpan\s+balik\s+pembeli|customer\s+feedback|verified\s+(?:buyer|review|testimonial|case))\b/i;
+
+function normalizeStringList(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((x) => toScalarString(x, "").trim()).filter(Boolean);
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    return raw
+      .split(/\n|;/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function detectVerifiedCustomerProof(validationStep: any): {
+  hasVerifiedSocialProof: boolean;
+  verifiedItems: string[];
+} {
+  if (!validationStep || typeof validationStep !== "object") {
+    return { hasVerifiedSocialProof: false, verifiedItems: [] };
+  }
+
+  const sel = validationStep.selectedOption && typeof validationStep.selectedOption === "object"
+    ? validationStep.selectedOption
+    : {};
+  const out = validationStep.output && typeof validationStep.output === "object"
+    ? validationStep.output
+    : {};
+
+  // Explicit verified customer proof containers
+  const explicitVerified = [
+    ...normalizeStringList(sel.verified_testimonials),
+    ...normalizeStringList(out.verified_testimonials),
+    ...normalizeStringList(sel.customer_testimonials),
+    ...normalizeStringList(out.customer_testimonials),
+    ...normalizeStringList(sel.verified_proof),
+    ...normalizeStringList(out.verified_proof),
+  ].filter((item) => !UNVERIFIED_PROOF_NEGATIVE_RE.test(item));
+
+  if (explicitVerified.length > 0) {
+    return { hasVerifiedSocialProof: true, verifiedItems: explicitVerified };
+  }
+
+  const explicitFlag =
+    validationStep.verifiedSocialProof === true ||
+    sel.verifiedSocialProof === true ||
+    out.verifiedSocialProof === true;
+
+  const proofPoints = [
+    ...normalizeStringList(sel.proof_points),
+    ...normalizeStringList(out.proof_points),
+  ];
+
+  const verifiedFromProofPoints = proofPoints.filter((item) => {
+    if (UNVERIFIED_PROOF_NEGATIVE_RE.test(item)) return false;
+    return explicitFlag || VERIFIED_CUSTOMER_PROOF_RE.test(item);
+  });
+
+  if (verifiedFromProofPoints.length > 0) {
+    return { hasVerifiedSocialProof: true, verifiedItems: verifiedFromProofPoints };
+  }
+
+  return { hasVerifiedSocialProof: false, verifiedItems: [] };
+}
+
+function parseRupiahNumbersFromText(text: string): number[] {
+  if (!text) return [];
+  const results: number[] = [];
+  const re = /\bRp\.?\s*(\d{1,3}(?:[.,]\d{3})+|\d+)(?:\s*(rb|ribu|jt|juta))?\b/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    const rawNum = m[1].replace(/[.,]/g, "");
+    let val = Number(rawNum);
+    if (!Number.isFinite(val) || val <= 0) continue;
+    const unit = (m[2] || "").toLowerCase();
+    if (unit === "rb" || unit === "ribu") val *= 1000;
+    if (unit === "jt" || unit === "juta") val *= 1000000;
+    results.push(val);
+  }
+  return results;
+}
+
+export function inspectVideoAssetAvailability(
+  project: any,
+  adsInputState?: any,
+  activeMode?: VideoProductionMode
+): VideoAssetAvailability {
   const ads = adsInputState ?? project?.adsInputState ?? {};
   const hasProductCover = typeof ads?.ugcProductCoverImage === "string" && ads.ugcProductCoverImage.trim().length > 0;
   const nonUgcConfigs = ads?.nonUgcConfigs && typeof ads.nonUgcConfigs === "object" ? ads.nonUgcConfigs : {};
-  const uploadedAssets: VideoProductAssetItem[] = [
-    ...(Array.isArray(ads?.videoProductAssets) ? ads.videoProductAssets : []),
-    ...(["product_led", "motion_led", "story_led"] as const).flatMap((mode) =>
-      Array.isArray(nonUgcConfigs?.[mode]?.productAssets) ? nonUgcConfigs[mode].productAssets : []
-    ),
-  ].filter((item) => item && typeof item.imageDataUrl === "string" && item.imageDataUrl.trim().length > 0);
 
-  const uniqueAssetsCount = new Set(uploadedAssets.map((a) => `${a.label}::${a.imageDataUrl.slice(0, 64)}`)).size;
+  const filterValidAssets = (list: unknown): VideoProductAssetItem[] =>
+    (Array.isArray(list) ? list : []).filter(
+      (item: any) => item && typeof item.imageDataUrl === "string" && item.imageDataUrl.trim().length > 0
+    );
+
+  const countUnique = (items: VideoProductAssetItem[]) =>
+    new Set(items.map((a) => `${a.label}::${a.imageDataUrl.slice(0, 64)}`)).size;
+
+  const sharedVideoAssets = filterValidAssets(ads?.videoProductAssets);
+  const uploadedAssetsByMode: Record<NonUgcProductionMode, number> = {
+    product_led: countUnique([...sharedVideoAssets, ...filterValidAssets(nonUgcConfigs?.product_led?.productAssets)]),
+    motion_led: countUnique([...sharedVideoAssets, ...filterValidAssets(nonUgcConfigs?.motion_led?.productAssets)]),
+    story_led: countUnique([...sharedVideoAssets, ...filterValidAssets(nonUgcConfigs?.story_led?.productAssets)]),
+  };
+
+  const allNonUgcAssets: VideoProductAssetItem[] = [
+    ...sharedVideoAssets,
+    ...filterValidAssets(nonUgcConfigs?.product_led?.productAssets),
+    ...filterValidAssets(nonUgcConfigs?.motion_led?.productAssets),
+    ...filterValidAssets(nonUgcConfigs?.story_led?.productAssets),
+  ];
+  const allUniqueCount = countUnique(allNonUgcAssets);
+
+  const scopedAssetsCount =
+    activeMode && isNonUgcProductionMode(activeMode)
+      ? uploadedAssetsByMode[activeMode]
+      : allUniqueCount;
+
+  const otherModesUploadedAssetCount =
+    activeMode && isNonUgcProductionMode(activeMode)
+      ? (["product_led", "motion_led", "story_led"] as const)
+          .filter((m) => m !== activeMode)
+          .reduce((acc, m) => acc + uploadedAssetsByMode[m], 0)
+      : 0;
 
   const prodCtx = productionAdsOfferContext(project);
   const confirmedApfItems: Array<{ title: string; role: string; productSummary?: string }> = [];
@@ -375,11 +522,16 @@ export function inspectVideoAssetAvailability(project: any, adsInputState?: any)
   }
 
   const hasConfirmedApfAssets = confirmedApfItems.length > 0;
-  const hasUploadedProductAssets = hasProductCover || uniqueAssetsCount > 0;
+  const hasUploadedProductAssets = hasProductCover || scopedAssetsCount > 0;
+  const hasOnlyApfMetadata = hasConfirmedApfAssets && !hasUploadedProductAssets;
 
   const missingAssetNotes: string[] = [];
-  if (!hasProductCover && uniqueAssetsCount === 0) {
-    missingAssetNotes.push("Belum ada cover produk atau screenshot/mockup produk yang diunggah.");
+  if (!hasProductCover && scopedAssetsCount === 0) {
+    missingAssetNotes.push(
+      otherModesUploadedAssetCount > 0
+        ? `Belum ada cover atau screenshot produk yang diunggah pada mode ${activeMode || "aktif"} (${otherModesUploadedAssetCount} aset ada di mode lain dan tidak otomatis dipakai di sini).`
+        : "Belum ada cover produk atau screenshot/mockup produk yang diunggah."
+    );
   }
   if (!hasConfirmedApfAssets) {
     missingAssetNotes.push("Belum ada konfirmasi hasil produksi APF untuk offer aktif (hanya gunakan aset/klaim yang benar-benar tersedia).");
@@ -388,14 +540,21 @@ export function inspectVideoAssetAvailability(project: any, adsInputState?: any)
   return {
     hasProductCover,
     hasUploadedProductAssets,
-    uploadedAssetCount: uniqueAssetsCount + (hasProductCover ? 1 : 0),
+    uploadedAssetCount: scopedAssetsCount + (hasProductCover ? 1 : 0),
+    uploadedAssetsByMode,
+    otherModesUploadedAssetCount,
     hasConfirmedApfAssets,
+    hasOnlyApfMetadata,
     confirmedApfItems,
     missingAssetNotes,
   };
 }
 
-export function extractVideoStrategySnapshot(project: any, adsInputState?: any): VideoStrategySnapshot {
+export function extractVideoStrategySnapshot(
+  project: any,
+  adsInputState?: any,
+  activeMode?: VideoProductionMode
+): VideoStrategySnapshot {
   const sbc = project?.sharedBusinessContext || {};
   const initial = project?.initialProductData || {};
   const approvedOffer = readOffer(project);
@@ -405,11 +564,8 @@ export function extractVideoStrategySnapshot(project: any, adsInputState?: any):
 
   const validationStep = project?.validationData;
   const validationText = readStepLabel(validationStep);
-  const proofPoints = validationStep?.selectedOption?.proof_points || validationStep?.output?.proof_points;
-  const hasVerifiedSocialProof = Boolean(
-    (Array.isArray(proofPoints) && proofPoints.length > 0) ||
-      (typeof proofPoints === "string" && proofPoints.trim().length > 0)
-  );
+  const proofDetection = detectVerifiedCustomerProof(validationStep);
+  const hasVerifiedSocialProof = proofDetection.hasVerifiedSocialProof;
 
   const offerTitle =
     approvedOffer?.mainOffer ||
@@ -435,6 +591,67 @@ export function extractVideoStrategySnapshot(project: any, adsInputState?: any):
     (adsInputState?.ctas?.[0]) ||
     (offerStatus === "approved" ? `Dapatkan ${offerTitle} Sekarang` : "Pelajari Solusi Ini Sekarang");
 
+  const assetAvailability = inspectVideoAssetAvailability(project, adsInputState, activeMode);
+
+  const productFormat = toScalarString(
+    initial?.productFormat || approvedOffer?.format || (approvedOffer as any)?.productType,
+    "Produk Digital"
+  );
+  const productCategory = toScalarString(initial?.productCategory || sbc?.product?.category, "Digital");
+  const positioningText =
+    readStepLabel(project?.positioningData) ||
+    toScalarString(sbc?.uniqueSellingProposition, "") ||
+    "Belum ditentukan";
+
+  const deliverables: string[] = [];
+  if (approvedOffer?.mainOffers?.length) {
+    for (const mo of approvedOffer.mainOffers) {
+      const n = toScalarString(mo?.name, "").trim();
+      const d = toScalarString(mo?.description, "").trim();
+      if (n) deliverables.push(d ? `${n} — ${d}` : n);
+    }
+  }
+  for (const apfItem of assetAvailability.confirmedApfItems) {
+    const line = apfItem.productSummary ? `${apfItem.title} (${apfItem.role}): ${apfItem.productSummary}` : `${apfItem.title} (${apfItem.role})`;
+    if (!deliverables.includes(line)) deliverables.push(line);
+  }
+
+  const explicitMechanism = toScalarString(
+    initial?.productMechanism || initial?.mechanism || approvedOffer?.selection?.mechanism || project?.copyDirection?.selectedOption?.mechanism,
+    ""
+  ).trim();
+  const mechanismSummary = explicitMechanism || (deliverables.length > 0 ? deliverables[0] : "");
+  const hasConcreteMechanism = Boolean(mechanismSummary && mechanismSummary.length >= 10);
+
+  const isOfferApproved = offerStatus === "approved";
+  const confirmedPrice = isOfferApproved ? toScalarString(approvedOffer?.priceText, "").trim() : "";
+  const confirmedPricesAll = isOfferApproved
+    ? Array.from(
+        new Set([
+          ...parseRupiahNumbersFromText(confirmedPrice),
+          ...(typeof approvedOffer?.finalPrice === "number" && approvedOffer.finalPrice > 0 ? [approvedOffer.finalPrice] : []),
+          ...(Array.isArray(approvedOffer?.mainOffers)
+            ? approvedOffer.mainOffers.map((m: any) => Number(m?.price)).filter((n: number) => Number.isFinite(n) && n > 0)
+            : []),
+          ...(Array.isArray(approvedOffer?.sellingBonuses)
+            ? approvedOffer.sellingBonuses.map((b: any) => Number(b?.value)).filter((n: number) => Number.isFinite(n) && n > 0)
+            : []),
+        ])
+      )
+    : [];
+  const confirmedBonuses = isOfferApproved && Array.isArray(approvedOffer?.sellingBonuses)
+    ? approvedOffer.sellingBonuses.map((b: any) => toScalarString(b?.name, "").trim()).filter(Boolean)
+    : [];
+  const confirmedGuarantees = isOfferApproved && Array.isArray(approvedOffer?.sellingGuarantees)
+    ? approvedOffer.sellingGuarantees.map((g: any) => toScalarString(g?.title, "").trim()).filter(Boolean)
+    : [];
+
+  const marketingPromise = approvedOffer?.promise || toScalarString(initial?.mainPromise, "");
+  const benefitClaims = [
+    ...normalizeStringList(initial?.benefits),
+    ...normalizeStringList(approvedOffer?.selection?.benefits),
+  ];
+
   return {
     projectId: String(project?.id || project?.uid || ""),
     niche:
@@ -442,8 +659,8 @@ export function extractVideoStrategySnapshot(project: any, adsInputState?: any):
       toScalarString(sbc?.niche || initial?.productTopic, "") ||
       "Belum ditentukan",
     productName: offerTitle,
-    productFormat: toScalarString(initial?.productFormat || approvedOffer?.format || (approvedOffer as any)?.productType, "Produk Digital"),
-    productCategory: toScalarString(initial?.productCategory || sbc?.product?.category, "Digital"),
+    productFormat,
+    productCategory,
     audience:
       readStepLabel(project?.audienceData) ||
       toScalarString(sbc?.targetAudience || initial?.targetMarket, "") ||
@@ -454,14 +671,11 @@ export function extractVideoStrategySnapshot(project: any, adsInputState?: any):
       "Belum ditentukan",
     validation: validationText || "Belum ada ringkasan validasi",
     hasVerifiedSocialProof,
-    positioning:
-      readStepLabel(project?.positioningData) ||
-      toScalarString(sbc?.uniqueSellingProposition, "") ||
-      "Belum ditentukan",
+    positioning: positioningText,
     offerStatus,
     offerTitle,
-    offerPromise: approvedOffer?.promise || toScalarString(initial?.mainPromise, ""),
-    offerPrice: approvedOffer?.priceText || "",
+    offerPromise: marketingPromise,
+    offerPrice: confirmedPrice,
     offerCtaDefault: toScalarString(copyCta, "Pelajari Selengkapnya"),
     marketingAngle:
       readStepLabel(project?.marketingAngles) ||
@@ -474,7 +688,33 @@ export function extractVideoStrategySnapshot(project: any, adsInputState?: any):
     brandName: approvedBrand?.brandName || toScalarString(initial?.brandName, ""),
     brandVisualDirection: approvedBrand?.visualDirection || "",
     brandCommunicationStyle: approvedBrand?.communicationStyle || [],
-    assetAvailability: inspectVideoAssetAvailability(project, adsInputState),
+    assetAvailability,
+    productFacts: {
+      format: productFormat,
+      category: productCategory,
+      deliverables,
+      mechanismSummary,
+      hasConcreteMechanism,
+      differentiation: positioningText,
+    },
+    offerFacts: {
+      status: offerStatus,
+      isApproved: isOfferApproved,
+      confirmedPrice,
+      confirmedPricesAll,
+      confirmedBonuses,
+      confirmedGuarantees,
+    },
+    marketingClaims: {
+      customerAspiration: toScalarString(initial?.customerAspiration || sbc?.desiredOutcome, ""),
+      marketingPromise,
+      benefitClaims,
+    },
+    verifiedEvidence: {
+      hasVerifiedSocialProof,
+      verifiedItems: proofDetection.verifiedItems,
+      marketValidationSummary: validationText || "Belum ada ringkasan validasi",
+    },
   };
 }
 
@@ -551,7 +791,7 @@ export function createDefaultNonUgcConfig(
       cameraDirection: "Smooth digital slide transitions, subtle 2.5D parallax depth",
       pacing: "Cepat, ritmis, dan tajam per poin (high retention)",
       audioMode: "music_sfx_only",
-      musicVibe: "Crisp modern upbeat corporate-tech beat dengan subtle UI whoosh & click SFX",
+      musicVibe: "Crisp modern upbeat corporate-tech beat with subtle UI whoosh & click SFX",
       talentPresence: "none",
       talentDescription: "",
       scene1Note: "",
@@ -631,10 +871,11 @@ CRITICAL HONESTY & ALIGNMENT RULES:
 1. NEVER use a generic default female 20-25 beauty/lifestyle persona. Determine talentNeed, gender ("female" | "male" | "none"), ageRange ("20-25" | "26-35" | "36-45" | "auto" | "none"), and targetDemographic strictly from the actual target audience and niche!
 2. If recommendedMode is "product_led" or "motion_led" and no human presenter is needed, set talentNeeded: false, gender: "none", ageRange: "none".
 3. Do NOT fabricate customer testimonials, fake earnings claims, or fake performance metrics.
-4. Do NOT choose "social_proof" unless verified proof exists in validationData ("hasVerifiedSocialProof": true).
-5. Respect offer status: if offerStatus is "draft_not_approved" or "none", do NOT invent prices, bonuses, or claim confirmed APF assets exist unless assetAvailability.hasConfirmedApfAssets is true. Add an explicit warning in "warnings" if assets or approved offer are missing.
+4. Do NOT choose "social_proof" unless verified proof exists in verifiedEvidence ("hasVerifiedSocialProof": true). Market demand or research assumptions in validationData are NOT customer testimonials.
+5. Respect offerFacts & assetAvailability: if offerFacts.isApproved is false, do NOT invent prices, bonuses, or discounts; NEVER claim confirmed APF assets exist unless assetAvailability.hasConfirmedApfAssets is true, and NEVER treat APF text metadata (assetAvailability.hasOnlyApfMetadata = true) or assets uploaded in another mode as uploaded visual images. Add an explicit warning in "warnings" if visual assets or approved offer are missing.
 6. Strategi komunikasi: gunakan tujuan komunikasi ('communicationGoal') untuk menentukan pendekatan awareness, consideration, atau conversion tanpa menambah field funnel baru, dan sarankan SATU identitas musik yang konsisten untuk seluruh video 24 detik.
-7. All explanatory text, rationales, hooks, CTAs, and scene focuses MUST be written in clear Bahasa Indonesia.
+7. Grounding fakta produk: pisahkan productFacts (fitur & mekanisme nyata) dari marketingClaims (aspirasi/manfaat)—jangan mengubah panduan atau bantuan menjadi garansi hasil pasti.
+8. All explanatory text, rationales, hooks, CTAs, and scene focuses MUST be written in clear Bahasa Indonesia.
 
 Return ONLY valid JSON matching this EXACT schema:
 {
@@ -1042,6 +1283,244 @@ const NON_UGC_PROMPT_PROFILES: Record<
   },
 };
 
+export interface NonUgcAssetContext {
+  mode: NonUgcProductionMode;
+  activeModeVisualAssets: VideoProductAssetItem[];
+  hasProductCover: boolean;
+  hasActiveModeVisualAssets: boolean;
+  hasOnlyApfMetadata: boolean;
+  confirmedApfMetadataSummary: string;
+  otherModesUploadedAssetCount: number;
+  assetHonestyInstruction: string;
+  activeVisualAssetsLine: string;
+}
+
+export function resolveNonUgcAssetContext(
+  mode: NonUgcProductionMode,
+  config: NonUgcModeConfig,
+  snapshot: VideoStrategySnapshot
+): NonUgcAssetContext {
+  const activeModeVisualAssets = Array.isArray(config.productAssets) ? config.productAssets : [];
+  const hasProductCover = Boolean(snapshot.assetAvailability?.hasProductCover);
+  const hasActiveModeVisualAssets = activeModeVisualAssets.length > 0 || hasProductCover;
+  const apfItems = snapshot.assetAvailability?.confirmedApfItems || [];
+  const hasConfirmedApf = Boolean(snapshot.assetAvailability?.hasConfirmedApfAssets && apfItems.length > 0);
+  const hasOnlyApfMetadata = hasConfirmedApf && !hasActiveModeVisualAssets;
+  const otherModesUploadedAssetCount = snapshot.assetAvailability?.otherModesUploadedAssetCount || 0;
+
+  const confirmedApfMetadataSummary = hasConfirmedApf
+    ? apfItems.map((i) => `${i.title} (${i.role})${i.productSummary ? `: ${i.productSummary}` : ""}`).join("; ")
+    : "Tidak ada paket APF terkonfirmasi";
+
+  const activeAssetsLabels = [
+    ...(hasProductCover ? ["Cover produk tersimpan di ACS"] : []),
+    ...activeModeVisualAssets.map((a) => `${a.kind}: ${a.label}${a.notes ? ` (${a.notes})` : ""}`),
+  ];
+
+  const activeVisualAssetsLine =
+    activeAssetsLabels.length > 0
+      ? activeAssetsLabels.join("; ")
+      : "Belum ada aset visual yang diunggah untuk mode ini";
+
+  let assetHonestyInstruction: string;
+  if (hasActiveModeVisualAssets) {
+    assetHonestyInstruction =
+      `Aset visual lokal tersedia di ACS untuk mode ${mode} (${activeAssetsLabels.join(", ")}), ` +
+      `NAMUN file gambar lokal tersebut TIDAK otomatis terkirim ke prompt teks Google Flow. ` +
+      `Berikan instruksi spesifik di editingNotes & assetChecklist agar pengguna melampirkan aset referensi tersebut secara manual saat men-generate di Google Flow atau pada tahap editing, dan JANGAN mengarang fitur produk di luar data aktual.`;
+  } else {
+    const apfNote = hasOnlyApfMetadata
+      ? " Catatan penting: metadata teks APF tersedia sebagai referensi materi produk, BUKAN file gambar visual!"
+      : "";
+    const crossModeNote =
+      otherModesUploadedAssetCount > 0
+        ? ` (${otherModesUploadedAssetCount} aset pada mode video lain TIDAK boleh diklaim tersedia di mode ${mode} ini).`
+        : "";
+    assetHonestyInstruction =
+      `ASET VISUAL PRODUK AKTUAL BELUM TERSEDIA / BELUM DIUNGGAH KE GOOGLE FLOW untuk mode ${mode}.${apfNote}${crossModeNote} ` +
+      `DILARANG mengklaim Google Flow menerima foto, tangkapan layar, atau mockup produk asli yang belum diunggah. ` +
+      `Wajib jelaskan secara jujur di visualDescription dan editingNotes bahwa visual produk bersifat ilustrasi / concept mockup, serta isi assetChecklist dengan daftar aset nyata yang harus disiapkan/dilampirkan pengguna secara manual.`;
+  }
+
+  return {
+    mode,
+    activeModeVisualAssets,
+    hasProductCover,
+    hasActiveModeVisualAssets,
+    hasOnlyApfMetadata,
+    confirmedApfMetadataSummary,
+    otherModesUploadedAssetCount,
+    assetHonestyInstruction,
+    activeVisualAssetsLine,
+  };
+}
+
+function buildNonUgcGroundingAndQualityDirectives(params: {
+  mode: NonUgcProductionMode;
+  config: NonUgcModeConfig;
+  snapshot: VideoStrategySnapshot;
+  assetCtx: NonUgcAssetContext;
+  strategyMeta: { label: string; description: string };
+  strategySceneRule: string;
+  isSingleSceneRegen?: boolean;
+}): {
+  sharedSystemRules: string;
+  groundedFactsPromptBlock: string;
+  voInstruction: string;
+  googleFlowAudioExample: string;
+} {
+  const { mode, config, snapshot, assetCtx, strategyMeta, strategySceneRule, isSingleSceneRegen } = params;
+  const profile = NON_UGC_PROMPT_PROFILES[mode];
+
+  const modeNarrationStyle =
+    mode === "story_led"
+      ? "off-screen Indonesian narration with natural Indonesian pronunciation (tanpa memaksa karakter di layar melakukan lip-sync)"
+      : mode === "product_led"
+      ? "Indonesian product narration with natural Indonesian pronunciation (tanpa memaksa talking-head lip-sync)"
+      : "Indonesian voiceover with natural Indonesian pronunciation yang tersinkron dengan visual grafis (tanpa narator talking-head lip-sync)";
+
+  const narratorConcreteExample =
+    mode === "story_led"
+      ? "warm empathetic adult Indonesian narrator voice, calm natural timbre, neutral Indonesian accent, consistent vocal character and steady base tempo"
+      : mode === "product_led"
+      ? "clear friendly adult Indonesian mentor voice, crisp natural timbre, neutral Indonesian accent, consistent vocal character and steady base tempo"
+      : "crisp energetic adult Indonesian presenter voice, bright clear timbre, neutral Indonesian accent, consistent vocal character and steady base tempo";
+
+  const voInstruction =
+    config.audioMode === "voiceover_id"
+      ? `Sertakan naskah Voiceover Bahasa Indonesia ('spokenScript') yang natural dan realistis untuk 8 detik (target 12-20 kata, batas estimasi wajar ~22 kata / 190 karakter per scene; jumlah kata hanyalah estimasi pacing, bukan jaminan durasi ucapan aktual). Gunakan gaya audio: ${modeNarrationStyle}. Jaga KONSISTENSI PROFIL NARATOR di seluruh 3 scene dengan menyebut KARAKTER SUARA KONKRET (misalnya timbre, rentang usia dewasa, aksen Indonesia netral, gaya penyampaian, dan tempo dasar — DILARANG hanya menulis label generik "consistent vocal character" tanpa deskripsi kualitas suara). Dalam 'googleFlowPrompt', masukkan kutipan persis 'spokenScript' berbahasa Indonesia dalam tanda kutip ("..."), instruksikan ${modeNarrationStyle} dengan profil suara konkret tersebut, sinkronkan alur voiceover dengan beat visual, sertakan Music direction ('${config.musicVibe}') dan sound effects (SFX) yang sesuai aksi visual (jangan memakai SFX page-turn kertas jika adegan hanya antarmuka digital/aplikasi), dan jangan memaksa karakter melakukan lip-sync.`
+      : `Mode audio adalah Musik + SFX tanpa Voiceover: WAJIB isi 'spokenScript' dengan string kosong '' dan JANGAN membuat dialog lisan, narator, atau instruksi lip-sync. Pertahankan teks overlay Bahasa Indonesia pada 'overlayText' dan 'editingNotes'. Dalam 'googleFlowPrompt', instruksikan background music ('${config.musicVibe}') dan sound effects (SFX) yang sesuai aksi visual, serta nyatakan secara eksplisit no narrator, no spoken dialogue, no lip-sync.`;
+
+  const googleFlowAudioExample =
+    config.audioMode === "voiceover_id"
+      ? mode === "story_led"
+        ? `A 9:16 vertical cinematic ... Camera direction: ... Audio: Off-screen Indonesian narration with natural Indonesian pronunciation, ${narratorConcreteExample}, synchronized with the visual beats (no forced character lip-sync, music kept subtle beneath voice). Spoken script (Indonesian): "...". Music direction: ... SFX direction: ... Duration: 8 seconds.`
+        : mode === "product_led"
+        ? `A 9:16 vertical ... Camera direction: ... Audio: Indonesian product narration with natural Indonesian pronunciation, ${narratorConcreteExample}, synchronized with the product visual beats (no talking-head lip-sync, music kept subtle beneath voice). Spoken script (Indonesian): "...". Music direction: ... SFX direction: ... Duration: 8 seconds.`
+        : `A 9:16 vertical motion graphic ... Camera direction: ... Audio: Indonesian voiceover with natural Indonesian pronunciation, ${narratorConcreteExample}, synchronized with the motion graphic beats (no talking-head lip-sync, music kept subtle beneath voice). Spoken script (Indonesian): "...". Music direction: ... SFX direction: ... Duration: 8 seconds.`
+      : "A 9:16 vertical ... Camera direction: ... Audio: Instrumental background music and sound effects only, no narrator, no spoken dialogue, no lip-sync. Music direction: ... SFX direction: ... Duration: 8 seconds.";
+
+  const socialProofGuardInstruction =
+    config.creativeStrategy === "social_proof" && !snapshot.verifiedEvidence.hasVerifiedSocialProof
+      ? "PERINGATAN VALIDASI KETAT: hasVerifiedSocialProof = false. Permintaan pasar atau asumsi riset BUKAN bukti testimoni pelanggan. DILARANG mengarang testimoni, nama pembeli fiktif, review bintang, atau angka penjualan. Bertumpulah hanya pada fakta mekanisme & isi produk aktual."
+      : snapshot.verifiedEvidence.hasVerifiedSocialProof
+      ? `Bukti validasi terverifikasi tersedia (${snapshot.verifiedEvidence.verifiedItems.join("; ") || snapshot.validation}). Gunakan hanya poin bukti faktual ini.`
+      : "Belum ada bukti testimoni pelanggan terverifikasi (hasVerifiedSocialProof = false); gunakan argumen logis dan fakta produk aktual tanpa mengarang social proof atau angka pembeli.";
+
+  const priceRule =
+    snapshot.offerFacts.isApproved && snapshot.offerFacts.confirmedPrice
+      ? `Harga resmi disetujui: ${snapshot.offerFacts.confirmedPrice} (daftar angka resmi: ${snapshot.offerFacts.confirmedPricesAll.join(", ")}). Jangan menyebut harga di luar nominal terkonfirmasi ini.`
+      : "Offer BELUM approved atau harga resmi kosong — DILARANG KERAS menyebut nominal harga (Rp / $), persentase diskon, atau bonus fiktif di naskah maupun overlay.";
+
+  const mechanismNote = snapshot.productFacts.hasConcreteMechanism
+    ? `Mekanisme produk aktual: ${snapshot.productFacts.mechanismSummary}.`
+    : "Data mekanisme detail belum terisi rinci — jelaskan cara kerja sebatas fakta format/positioning yang tersedia, JANGAN mengarang nama bab, modul, atau layar fitur fiktif.";
+
+  const sharedSystemRules = `1. GROUNDING DATA & PEMISAHAN FAKTA vs KLAIM (WAJIB DIPATUHI):
+- Pisahkan secara ketat: (A) Product Facts (format, isi/deliverables nyata, mekanisme penggunaan, pembeda faktual), (B) Offer Facts (status & harga/bonus resmi jika approved), (C) Marketing Claims (aspirasi/manfaat — BUKAN jaminan hasil pasti!), dan (D) Verified Evidence (bukti pelanggan terverifikasi).
+- DILARANG mengubah "panduan", "bantuan", "template", atau "estimasi" menjadi jaminan hasil terjamin ("pasti berhasil", "dijamin untung", "100% sukses", "anti gagal").
+- ${priceRule}
+- ${mechanismNote}
+- ${socialProofGuardInstruction}
+
+2. MARKETING NARRATIVE & STRATEGIC ALIGNMENT:
+- Rancang alur internal yang utuh: Audience Problem -> Product Mechanism -> Reason to Believe -> Relevant Benefit -> Primary CTA.
+- Funnel Calibration from Existing Fields (DO NOT add new funnel fields): Analyze 'communicationGoal' ("${config.communicationGoal}") and 'offerStatus' ("${snapshot.offerFacts.status}") to calibrate whether communication leans toward Awareness (problem/insight framing), Consideration (mechanism, proof & differentiation), or Conversion (direct clear CTA grounded in confirmed offer).
+- Hook Quality (0-3 detik pertama Scene 1): Lead immediately with relevant visual friction, contrast, product demonstration, or sharp curiosity tied directly to the product category and pain point. Synchronize visual action with 'spokenScript' / 'overlayText'. Zero generic greetings, small talk, or hype clickbait.
+- Solution & Product Mechanism (Scene 2): Never merely mention the product name. Concretely communicate HOW the product helps (active demonstration / mechanism flow, bukan sekadar cover statis), WHAT real deliverables/values the audience gets, WHY it is relevant, and WHAT differentiates it from alternatives—using actual product facts only.
+- CTA Quality (Scene 3): One clear primary action matched to 'communicationGoal', 'offerStatus', and the value communicated in Scenes 1-2. Mention prices/bonuses/guarantees ONLY if explicitly confirmed in Offer Facts. Never promise guaranteed results.
+- Strategy-to-Scene Mapping (WAJIB pertahankan creativeStrategy = "${config.creativeStrategy}", JANGAN runtuhkan strategi lain menjadi problem_solution generik; scene1=Hook, scene2=Solution, scene3=CTA):
+  ${strategySceneRule}${
+    isSingleSceneRegen
+      ? `\n- Single-Scene Revision Scope: Jika catatan revisi pengguna meminta perubahan konsep besar atau pergantian strategi kreatif lintas seluruh adegan, pertahankan strategi paket saat ini dan beri tahu pengguna secara jujur di 'editingNotes' agar menggunakan tombol "Generate Ulang Semua" untuk perubahan konsep menyeluruh.`
+      : ""
+  }
+
+3. MODE-SPECIFIC VISUAL, AUTHENTICITY & MARKETING RULES (${mode.toUpperCase()}):
+${profile.visualRules.map((r, i) => `${i + 1}. ${r}`).join("\n")}
+${profile.marketingRules.map((r, i) => `${profile.visualRules.length + i + 1}. ${r}`).join("\n")}
+- Asset Authenticity & Isolation: ${assetCtx.assetHonestyInstruction}
+
+4. VISUAL & AUDIO CONTINUITY ACROSS THE 24-SECOND VIDEO:
+- Plan internally BEFORE writing scenes (output inside existing JSON fields only—do NOT add new schema fields):
+  (a) Visual Continuity Plan: Define exact character physical traits/wardrobe/age (if optional character is used), exact product appearance/device/cover/UI geometry, brand color palette (${snapshot.brandVisualDirection || "selaras dengan gaya visual produk"}), environment, lighting mood, and cinematography style across all 3 scenes.
+  (b) Every 'imagePrompt' and 'googleFlowPrompt' MUST work standalone: explicitly repeat concrete visual descriptors across scenes instead of bare phrases like "same woman", "same product", or "same room" (or "the same mother", "the same product") without full concrete description. Only change wardrobe, location, time, or lighting if narrative progression logically requires it.
+  (c) Audio Continuity Plan:
+      - Use a CONCRETE narrator voice profile (voice role/persona, timbre, adult age range, neutral Indonesian accent, base tempo, delivery tone) instead of bare generic "consistent vocal character".
+      - Maintain ONE coherent musical identity ('${config.musicVibe || "Clean modern instrumental progression"}') across all 3 scenes, adapting only intensity/arrangement from Hook -> Solution -> CTA (NEVER invent 3 unrelated music genres).
+      - In 'editingNotes' (especially Scene 3 or 'summary.editingGuidance'), recommend using ONE continuous background music bed during final video editing/assembly, and NEVER promise identical voice timbre or seamless music generation from separate Google Flow renders.
+      - Specify scene-specific SFX matched to each scene's concrete visual action and strictly aligned to visible physical/UI objects (e.g., use touchscreen tap / digital UI click for apps/software/tablets—NEVER use paper page-turn SFX when no physical book/paper is shown) and keep music/SFX subtle beneath Indonesian narration.
+
+5. PROMPT PRECISION & LANGUAGE CONTRACT:
+- Each 'googleFlowPrompt' MUST contain 1 clear visual focus, consistent 9:16 vertical ratio, realistic physical/camera motion for 8 seconds (zero conflicting cues such as static/locked tripod combined with pan/zoom), preserve overlay safe-zone space when text is needed, have zero duplicated headers, and explicitly include:
+  (1) Main subject & concrete visual action + repeated continuity descriptors,
+  (2) Environment & lighting,
+  (3) Camera direction,
+  (4) Audio instruction (concrete narrator profile or music+SFX only),
+  (5) Exact Indonesian spokenScript in double quotes (ONLY when audioMode = voiceover_id),
+  (6) Music direction,
+  (7) SFX direction,
+  (8) Duration: 8 seconds.
+- Preserve exact language boundary:
+  * "visualDescription", "spokenScript", "audioDirection", "overlayText", "subtitleText", "editingNotes", and "assetChecklist" MUST be in Bahasa Indonesia.
+  * "imagePrompt" MUST be in detailed English with --ar 9:16.
+  * "googleFlowPrompt" MUST be in detailed English (including camera, audio, music, SFX instructions) EXCEPT the exact Indonesian 'spokenScript' inside double quotes when voiceover is active. ${profile.flowFormulaGuidance}
+- ${voInstruction}
+
+STRICT FORBIDDEN ITEMS:
+${profile.forbidden.map((r) => `- ${r}`).join("\n")}`;
+
+  const groundedFactsPromptBlock = `=== A. PRODUCT FACTS (FAKTA PRODUK AKTUAL) ===
+Nama Produk: ${config.productTitle || snapshot.productName}
+Format & Kategori: ${snapshot.productFacts.format} (${snapshot.productFacts.category})
+Isi / Deliverables Terkonfirmasi: ${snapshot.productFacts.deliverables.length > 0 ? snapshot.productFacts.deliverables.join("; ") : "Belum ada rincian deliverables khusus — jangan mengarang modul/halaman fiktif"}
+Mekanisme Penggunaan Nyata: ${snapshot.productFacts.mechanismSummary || "Belum terisi rinci — jelaskan sebatas positioning & format aktual"}
+Positioning & Diferensiasi: ${snapshot.productFacts.differentiation}
+
+=== B. OFFER FACTS (STATUS OFFER & HARGA AKTUAL) ===
+Status Offer: ${snapshot.offerFacts.status} (Approved: ${snapshot.offerFacts.isApproved ? "YA" : "TIDAK"})
+Harga Terkonfirmasi: ${snapshot.offerFacts.confirmedPrice || "(Harga/promo belum terkonfirmasi — JANGAN mengarang nominal harga/diskon/bonus)"}
+Bonus Terkonfirmasi: ${snapshot.offerFacts.confirmedBonuses.length > 0 ? snapshot.offerFacts.confirmedBonuses.join("; ") : "Tidak ada bonus terkonfirmasi"}
+Garansi Terkonfirmasi: ${snapshot.offerFacts.confirmedGuarantees.length > 0 ? snapshot.offerFacts.confirmedGuarantees.join("; ") : "Tidak ada garansi resmi"}
+
+=== C. MARKETING CLAIMS (ASPIRASI & MANFAAT — BUKAN GARANSI PASTI) ===
+Aspirasi Pelanggan: ${snapshot.marketingClaims.customerAspiration || "Solusi praktis sesuai positioning produk"}
+Nilai / Janji Offer Aktual: ${snapshot.marketingClaims.marketingPromise || "Tidak ditentukan — jangan mengarang klaim"}
+Klaim Manfaat Referensi: ${snapshot.marketingClaims.benefitClaims.length > 0 ? snapshot.marketingClaims.benefitClaims.join("; ") : "Sesuai positioning aktual"}
+
+=== D. VERIFIED EVIDENCE & BRAND CONTEXT ===
+Social Proof Terverifikasi: ${snapshot.verifiedEvidence.hasVerifiedSocialProof ? "YA" : "TIDAK"}
+Bukti Terverifikasi: ${snapshot.verifiedEvidence.verifiedItems.length > 0 ? snapshot.verifiedEvidence.verifiedItems.join("; ") : "TIDAK ADA bukti pelanggan terverifikasi"}
+Ringkasan Validasi Pasar: ${snapshot.verifiedEvidence.marketValidationSummary}
+Nama Brand: ${snapshot.brandName || "Tidak ditentukan"}
+Arahan Visual & Warna Brand: ${snapshot.brandVisualDirection || "Gunakan palet visual bersih & profesional sesuai produk"}
+Gaya Komunikasi Brand: ${snapshot.brandCommunicationStyle.length > 0 ? snapshot.brandCommunicationStyle.join(", ") : "Jelas, membumi, persuasif tanpa berlebihan"}
+Target Audiens: ${snapshot.audience}
+Pain Point Utama: ${snapshot.painPoint}
+
+=== ASSET AVAILABILITY & ISOLATION (${mode.toUpperCase()}) ===
+Aset Visual Mode Aktif (${mode}): ${assetCtx.activeVisualAssetsLine}
+Status Metadata APF: ${assetCtx.confirmedApfMetadataSummary} (Hanya metadata APF tanpa visual: ${assetCtx.hasOnlyApfMetadata ? "YA" : "TIDAK"})
+Aset dari Mode Lain (TERISOLASI, JANGAN DIPAKAI): ${assetCtx.otherModesUploadedAssetCount}
+
+=== KONFIGURASI PRODUKSI NON-UGC (${mode.toUpperCase()}) ===
+Strategi Kreatif: ${strategyMeta.label} (${config.creativeStrategy})
+Mapping Strategi ke Scene: ${strategySceneRule}
+Fokus Pesan & Mekanisme: ${config.messageFocus}
+Angle Iklan: ${config.marketingAngle}
+Ide Hook: ${config.hookIdea}
+Tujuan Komunikasi (penentu funnel awareness/consideration/conversion): ${config.communicationGoal}
+CTA Utama: ${config.ctaText}
+Gaya Visual: ${config.visualStyle}
+Arahan Kamera/Gerak: ${config.cameraDirection}
+Pacing: ${config.pacing}
+Mode Audio: ${config.audioMode === "voiceover_id" ? "Voiceover Bahasa Indonesia + Musik" : "Tanpa Voiceover (Musik + SFX + Teks Overlay)"}
+Identitas Musik (konsisten di 3 scene): ${config.musicVibe}
+Kehadiran Talent: ${config.talentPresence}${config.talentDescription ? ` — ${config.talentDescription}` : ""}`;
+
+  return { sharedSystemRules, groundedFactsPromptBlock, voInstruction, googleFlowAudioExample };
+}
+
 export function buildNonUgcPromptPayload(params: {
   mode: NonUgcProductionMode;
   config: NonUgcModeConfig;
@@ -1056,46 +1535,16 @@ export function buildNonUgcPromptPayload(params: {
   const profile = NON_UGC_PROMPT_PROFILES[mode];
   const strategyMeta = CREATIVE_STRATEGIES[config.creativeStrategy] || CREATIVE_STRATEGIES.problem_solution;
   const strategySceneRule = NON_UGC_STRATEGY_SCENE_MAPPING[config.creativeStrategy] || NON_UGC_STRATEGY_SCENE_MAPPING.problem_solution;
-  const assetsSummary = config.productAssets.map((a) => `${a.kind}: ${a.label}${a.notes ? ` (${a.notes})` : ""}`);
-  const hasAnyActualAssets =
-    assetsSummary.length > 0 || snapshot.assetAvailability.hasUploadedProductAssets || snapshot.assetAvailability.hasConfirmedApfAssets;
-  const apfSummaryText = snapshot.assetAvailability.hasConfirmedApfAssets
-    ? snapshot.assetAvailability.confirmedApfItems
-        .map((i) => `${i.title} (${i.role})${i.productSummary ? `: ${i.productSummary}` : ""}`)
-        .join("; ")
-    : "Tidak ada paket APF terkonfirmasi";
-
-  const modeNarrationStyle =
-    mode === "story_led"
-      ? "off-screen Indonesian narration with natural Indonesian pronunciation (tanpa memaksa karakter di layar melakukan lip-sync)"
-      : mode === "product_led"
-      ? "Indonesian product narration with natural Indonesian pronunciation (tanpa memaksa talking-head lip-sync)"
-      : "Indonesian voiceover with natural Indonesian pronunciation yang tersinkron dengan visual grafis (tanpa narator talking-head lip-sync)";
-
-  const voInstruction =
-    config.audioMode === "voiceover_id"
-      ? `Sertakan naskah Voiceover Bahasa Indonesia ('spokenScript') yang natural dan realistis untuk 8 detik (target 12-20 kata, batas estimasi wajar ~22 kata / 190 karakter per scene; jumlah kata hanyalah estimasi pacing, bukan jaminan durasi ucapan aktual). Gunakan gaya audio: ${modeNarrationStyle}. Jaga KONSISTENSI PROFIL NARATOR di seluruh 3 scene (Bahasa Indonesia, karakter suara, rentang usia suara yang relevan, timbre, aksen, dan tempo dasar konsisten; intonasi boleh berkembang mengikuti alur scene). Dalam 'googleFlowPrompt', masukkan kutipan persis 'spokenScript' berbahasa Indonesia dalam tanda kutip ("..."), instruksikan ${modeNarrationStyle}, sinkronkan alur voiceover dengan beat visual, sertakan Music direction ('${config.musicVibe}') dan sound effects (SFX) yang spesifik terhadap aksi visual, dan jangan memaksa karakter melakukan lip-sync.`
-      : `Mode audio adalah Musik + SFX tanpa Voiceover: WAJIB isi 'spokenScript' dengan string kosong '' dan JANGAN membuat dialog lisan, narator, atau instruksi lip-sync. Pertahankan teks overlay Bahasa Indonesia pada 'overlayText' dan 'editingNotes'. Dalam 'googleFlowPrompt', instruksikan background music ('${config.musicVibe}') dan sound effects (SFX) yang spesifik terhadap aksi visual, serta nyatakan secara eksplisit no narrator, no spoken dialogue, no lip-sync.`;
-
-  const googleFlowAudioExample =
-    config.audioMode === "voiceover_id"
-      ? mode === "story_led"
-        ? 'A 9:16 vertical cinematic ... Camera direction: ... Audio: Off-screen Indonesian narration with natural Indonesian pronunciation, consistent vocal character and steady pace, synchronized with the visual beats (no forced character lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
-        : mode === "product_led"
-        ? 'A 9:16 vertical ... Camera direction: ... Audio: Indonesian product narration with natural Indonesian pronunciation, consistent vocal character and steady pace, synchronized with the product visual beats (no talking-head lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
-        : 'A 9:16 vertical motion graphic ... Camera direction: ... Audio: Indonesian voiceover with natural Indonesian pronunciation, consistent vocal character and steady pace, synchronized with the motion graphic beats (no talking-head lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
-      : 'A 9:16 vertical ... Camera direction: ... Audio: Instrumental background music and sound effects only, no narrator, no spoken dialogue, no lip-sync. Music direction: ... SFX direction: ... Duration: 8 seconds.';
-
-  const assetHonestyInstruction = hasAnyActualAssets
-    ? `Aset referensi tersedia (${assetsSummary.length > 0 ? assetsSummary.join(", ") : "Cover/APF tersedia"}). Tetap jangan mengklaim fitur atau isi produk yang tidak tercantum dalam data produk aktual.`
-    : `ASET VISUAL PRODUK AKTUAL BELUM TERSEDIA / BELUM DIUNGGAH KE GOOGLE FLOW. DILARANG mengklaim Google Flow menerima foto/mockup produk asli yang belum diunggah. Untuk Product Led/visual produk, jelaskan di visualDescription dan editingNotes bahwa visual bersifat ilustrasi / concept mockup.`;
-
-  const socialProofGuardInstruction =
-    config.creativeStrategy === "social_proof" && !snapshot.hasVerifiedSocialProof
-      ? "PERINGATAN VALIDASI KETAT: hasVerifiedSocialProof = false. DILARANG mengarang testimoni, nama pembeli fiktif, review palsu, atau angka penjualan. Bertumpulah hanya pada bukti mekanisme & fakta produk aktual."
-      : snapshot.hasVerifiedSocialProof
-      ? `Bukti validasi terverifikasi tersedia: "${snapshot.validation}". Gunakan hanya poin bukti faktual ini.`
-      : "Belum ada bukti testimoni pelanggan terverifikasi; gunakan argumen logis dan fakta produk aktual tanpa mengarang social proof.";
+  const assetCtx = resolveNonUgcAssetContext(mode, config, snapshot);
+  const { sharedSystemRules, groundedFactsPromptBlock, googleFlowAudioExample } = buildNonUgcGroundingAndQualityDirectives({
+    mode,
+    config,
+    snapshot,
+    assetCtx,
+    strategyMeta,
+    strategySceneRule,
+    isSingleSceneRegen: false,
+  });
 
   const systemInstruction = `You are a ${profile.roleTitle}.
 Production Mode Specialty: ${profile.specialtyLabel}.
@@ -1103,58 +1552,17 @@ Prioritize marketing persuasion, message clarity, and conversion logic BEFORE ae
 
 Generate a canonical 3-Scene Video Production Pack (Scene 1: Hook 8s, Scene 2: Solution 8s, Scene 3: CTA 8s; total 24s; 9:16 vertical) specifically tailored for production mode "${mode}" and creative strategy "${strategyMeta.label}".
 
-1. MARKETING NARRATIVE & STRATEGIC ALIGNMENT:
-- Use ACTUAL project strategy only (target audience, pain point, positioning, product mechanism & differentiation, marketing angle, offer readiness, verified evidence, communication goal, brand identity). NEVER fabricate facts, prices, bonuses, discounts, urgency, or testimonials not supported by actual data.
-- Funnel Calibration from Existing Fields (DO NOT add new funnel fields): Analyze 'communicationGoal' ("${config.communicationGoal}") and 'offerStatus' ("${snapshot.offerStatus}") to calibrate whether communication leans toward Awareness (problem/insight framing), Consideration (mechanism, proof & differentiation), or Conversion (direct clear CTA grounded in confirmed offer).
-- Hook Quality (0-3 detik pertama Scene 1): Lead immediately with relevant visual friction, contrast, product demonstration, or sharp curiosity tied to the real pain point. Synchronize visual action with 'spokenScript' / 'overlayText'. Zero generic greetings, small talk, or hype clickbait.
-- Solution & Product Mechanism (Scene 2): Never merely mention the product name. Concretely communicate HOW the product helps, WHAT real deliverables/values the audience gets, WHY it is relevant, and WHAT differentiates it from alternatives—using actual product facts only.
-- CTA Quality (Scene 3): One clear primary action matched to 'communicationGoal', 'offerStatus', and the value communicated in Scenes 1-2. Mention prices/bonuses/discounts ONLY if actually present in offer data. Never promise guaranteed results.
-- Strategy-to-Scene Mapping (preserve scene1=Hook, scene2=Solution, scene3=CTA):
-  ${strategySceneRule}
-- Evidence Guard: ${socialProofGuardInstruction}
+${sharedSystemRules}
 
-2. MODE-SPECIFIC VISUAL & MARKETING RULES (${mode.toUpperCase()}):
-${profile.visualRules.map((r, i) => `${i + 1}. ${r}`).join("\n")}
-${profile.marketingRules.map((r, i) => `${profile.visualRules.length + i + 1}. ${r}`).join("\n")}
-- Asset Honesty: ${assetHonestyInstruction}
-
-3. VISUAL & AUDIO CONTINUITY ACROSS THE 24-SECOND VIDEO:
-- Plan internally BEFORE writing scenes (output inside existing JSON fields only—do NOT add new schema fields):
-  (a) Visual Continuity Plan: Consistent character identity (if optional character is used), product appearance, brand color palette (${snapshot.brandVisualDirection || "selaras dengan gaya visual produk"}), environment, progressive lighting mood, cinematography style, and visual treatment across all 3 scenes.
-  (b) Every 'imagePrompt' and 'googleFlowPrompt' MUST work standalone: explicitly repeat concrete visual descriptors (e.g., exact appearance, wardrobe, product cover/device color, room setting, lighting) across scenes instead of bare phrases like "same woman", "same product", or "same room" without full concrete description. Only change wardrobe, location, time, or lighting if the narrative progression logically requires it.
-  (c) Audio Continuity Plan:
-      - Maintain ONE coherent musical identity ('${config.musicVibe || "Clean modern instrumental progression"}') across all 3 scenes, adapting only intensity/arrangement from Hook -> Solution -> CTA (NEVER invent 3 unrelated music genres).
-      - In 'editingNotes' (especially Scene 3 or 'summary.editingGuidance'), recommend using ONE continuous background music bed during final video editing/assembly, and NEVER promise identical voice timbre or seamless music generation from separate Google Flow renders.
-      - Specify scene-specific SFX matched to each scene's concrete visual action (avoid identical generic SFX across all 3 scenes) and keep music/SFX subtle underneath Indonesian narration.
-
-4. PROMPT PRECISION & LANGUAGE CONTRACT:
-- Each 'googleFlowPrompt' MUST contain 1 clear visual focus and realistic physical/camera motion for 8 seconds, preserve overlay safe-zone space when text is needed, avoid contradictory instructions, and explicitly include:
-  (1) Main subject & concrete visual action + repeated continuity descriptors,
-  (2) Environment & lighting,
-  (3) Camera direction,
-  (4) Audio instruction,
-  (5) Exact Indonesian spokenScript in double quotes (ONLY when audioMode = voiceover_id),
-  (6) Music direction,
-  (7) SFX direction,
-  (8) Duration: 8 seconds.
-- Preserve exact language boundary:
-  * "visualDescription", "spokenScript", "audioDirection", "overlayText", "subtitleText", "editingNotes", and "assetChecklist" MUST be in Bahasa Indonesia.
-  * "imagePrompt" MUST be in detailed English with --ar 9:16.
-  * "googleFlowPrompt" MUST be in detailed English (including camera, audio, music, SFX instructions) EXCEPT the exact Indonesian 'spokenScript' inside double quotes when voiceover is active. ${profile.flowFormulaGuidance}
-- ${voInstruction}
-
-STRICT FORBIDDEN ITEMS:
-${profile.forbidden.map((r) => `- ${r}`).join("\n")}
-
-5. INTERNAL SELF-REVIEW BEFORE RETURNING JSON (do this silently inside this same response, no extra API call):
+6. INTERNAL SELF-REVIEW BEFORE RETURNING JSON (do this silently inside this same response, no extra API call):
 Verify before outputting JSON:
-- Hook immediately relevant & free of generic small talk/clickbait?
-- Product mechanism & differentiation clear using only actual product facts?
-- All claims & offer details grounded in real project facts?
+- Hook immediately relevant to category & pain point, free of generic small talk/clickbait?
+- Product mechanism & differentiation clear using only actual Product Facts (zero invented features/prices/social proof/guarantees)?
+- Visual assets honesty respected (APF metadata or other-mode uploads NOT treated as available images)?
 - CTA uses one clear primary action matching communicationGoal & offerStatus?
-- All 3 scenes connect as one cohesive 24s film with standalone repeated visual descriptors and unified music/voice profile?
+- All 3 scenes connect as one cohesive 24s film with standalone repeated visual descriptors (zero "same ..." shortcuts), concrete narrator profile, unified music, and action-accurate SFX?
 - Every visual action & voiceover pacing is realistic for 8 seconds (~12-20 words, max ~22 words / 190 chars)?
-- Zero contradictions between audioMode, duration (8s), ratio (9:16), or visual cues?
+- Zero contradictions between mode, creativeStrategy, audioMode, camera motion, duration (8s), or ratio (9:16)?
 Fix any weakness before returning ONLY valid JSON matching this EXACT schema:
 {
   "mode": "${mode}",
@@ -1178,7 +1586,7 @@ Fix any weakness before returning ONLY valid JSON matching this EXACT schema:
       "imagePrompt": "Vertical 9:16 high-craft reference image prompt in English with full standalone visual descriptors (--ar 9:16)",
       "googleFlowPrompt": "${googleFlowAudioExample.replace(/"/g, '\\"')}",
       "spokenScript": "Naskah VO Bahasa Indonesia (12-20 kata) atau '' jika tanpa VO",
-      "audioDirection": "Arahan karakter suara/intonasi VO Bahasa Indonesia (atau catatan instrumen & SFX bila tanpa VO)",
+      "audioDirection": "Arahan profil narator konkret & intonasi VO Bahasa Indonesia (atau catatan instrumen & SFX bila tanpa VO)",
       "musicDirection": "Unified background music style & Hook scene intensity",
       "sfxDirection": "Scene 1 specific sound effects synced to visual action",
       "overlayText": "Teks overlay editing singkat akurat Bahasa Indonesia (max 7 kata)",
@@ -1224,35 +1632,7 @@ Fix any weakness before returning ONLY valid JSON matching this EXACT schema:
   const prompt = `
 ${campaignContext}
 
-=== KONTEKS STRATEGIS & BRAND AKTUAL (GUNAKAN HANYA FAKTA YANG TERSEDIA) ===
-Nama Brand: ${snapshot.brandName || "Tidak ditentukan"}
-Arahan Visual & Warna Brand: ${snapshot.brandVisualDirection || "Gunakan palet visual bersih & profesional sesuai produk"}
-Gaya Komunikasi Brand: ${snapshot.brandCommunicationStyle.length > 0 ? snapshot.brandCommunicationStyle.join(", ") : "Jelas, membumi, persuasif tanpa berlebihan"}
-Target Audiens: ${snapshot.audience}
-Pain Point Utama: ${snapshot.painPoint}
-Positioning & Diferensiasi: ${snapshot.positioning}
-Nilai / Janji Offer Aktual: ${snapshot.offerPromise || "Tidak ditentukan — jangan mengarang klaim"}
-Validasi / Bukti Produk: ${snapshot.validation} (Social Proof Terverifikasi: ${snapshot.hasVerifiedSocialProof ? "YA" : "TIDAK"})
-Format Produk: ${snapshot.productFormat} (${snapshot.productCategory})
-
-=== KONFIGURASI PRODUKSI NON-UGC (${mode.toUpperCase()}) ===
-Strategi Kreatif: ${strategyMeta.label} (${strategyMeta.description})
-Mapping Strategi ke Scene: ${strategySceneRule}
-Nama Produk: ${config.productTitle || snapshot.productName}
-Status Offer: ${snapshot.offerStatus} ${snapshot.offerPrice ? `(Harga aktual: ${snapshot.offerPrice})` : "(Harga/promo belum terkonfirmasi — JANGAN mengarang nominal harga/diskon/bonus)"}
-Fokus Pesan & Mekanisme: ${config.messageFocus}
-Angle Iklan: ${config.marketingAngle}
-Ide Hook: ${config.hookIdea}
-Tujuan Komunikasi (penentu funnel awareness/consideration/conversion): ${config.communicationGoal}
-CTA Utama: ${config.ctaText}
-Gaya Visual: ${config.visualStyle}
-Arahan Kamera/Gerak: ${config.cameraDirection}
-Pacing: ${config.pacing}
-Mode Audio: ${config.audioMode === "voiceover_id" ? "Voiceover Bahasa Indonesia + Musik" : "Tanpa Voiceover (Musik + SFX + Teks Overlay)"}
-Identitas Musik (konsisten di 3 scene): ${config.musicVibe}
-Kehadiran Talent: ${config.talentPresence}${config.talentDescription ? ` — ${config.talentDescription}` : ""}
-Aset Produk Terunggah User: ${assetsSummary.length > 0 ? assetsSummary.join("; ") : "Belum ada upload khusus (visual tidak boleh mengklaim aset produk asli telah diberikan ke Google Flow)"}
-Aset APF Terkonfirmasi: ${apfSummaryText}
+${groundedFactsPromptBlock}
 Catatan Scene 1 (Hook): ${config.scene1Note || "Sesuai hook strategis 0-3 detik pertama"}
 Catatan Scene 2 (Solution): ${config.scene2Note || "Sesuai mekanisme solusi dan pembeda produk"}
 Catatan Scene 3 (CTA): ${config.scene3Note || "Sesuai satu tindakan utama dan kesiapan offer"}
@@ -1411,18 +1791,44 @@ function stripValidNoSpeechNegations(text: string): string {
 
 const NON_UGC_MODE_NARRATION_INSTRUCTION: Record<NonUgcProductionMode, string> = {
   story_led:
-    "Off-screen Indonesian narration with natural Indonesian pronunciation, consistent vocal character and steady base tempo, synchronized with the situational visual beats (no forced character lip-sync, music kept subtle beneath voice)",
+    "Off-screen Indonesian narration with natural Indonesian pronunciation, warm empathetic adult narrator voice, calm natural timbre, neutral Indonesian accent, consistent vocal character and steady base tempo, synchronized with the situational visual beats (no forced character lip-sync, music kept subtle beneath voice)",
   product_led:
-    "Indonesian product narration with natural Indonesian pronunciation, consistent vocal character and steady base tempo, synchronized with the product visual beats (no talking-head lip-sync, music kept subtle beneath voice)",
+    "Indonesian product narration with natural Indonesian pronunciation, clear friendly adult mentor voice, crisp natural timbre, neutral Indonesian accent, consistent vocal character and steady base tempo, synchronized with the product visual beats (no talking-head lip-sync, music kept subtle beneath voice)",
   motion_led:
-    "Indonesian voiceover with natural Indonesian pronunciation, consistent vocal character and steady base tempo, synchronized with the motion graphic beats (no talking-head lip-sync, music kept subtle beneath voice)",
+    "Indonesian voiceover with natural Indonesian pronunciation, crisp energetic adult presenter voice, bright clear timbre, neutral Indonesian accent, consistent vocal character and steady base tempo, synchronized with the motion graphic beats (no talking-head lip-sync, music kept subtle beneath voice)",
 };
 
 const NON_UGC_DEFAULT_SFX: Record<NonUgcProductionMode, string> = {
-  product_led: "Subtle UI tap, page-turn, and clean transition SFX synced to visual beats",
+  product_led: "Subtle touchscreen tap, soft digital UI swipe, and clean transition SFX synced to visual beats",
   motion_led: "Crisp kinetic whoosh, card pop, and clean transition SFX synced to motion",
   story_led: "Subtle natural room ambience and soft movement foley SFX",
 };
+
+const CONCRETE_VOICE_TRAIT_RE =
+  /\b(?:warm|empathetic|clear|calm|crisp|bright|friendly|authoritative|gentle|mentor|young|adult|male|female|mother|father|narrator\s+voice|presenter\s+voice|timbre|accent|tempo|pace|hangat|tenang|tegas|jernih|lugas|ramah|empatik|bersahabat|profesional|informatif|bertenaga|lembut|dewasa|muda|pria|wanita|perempuan|ibu|stabil)\b/i;
+
+function extractAudioClauseFromRawFlow(rawFlow: string): string {
+  if (!rawFlow) return "";
+  const match = /\bAudio:\s*([\s\S]*?)(?=\s*(?:Spoken script(?:\s*\(Indonesian\))?:|Music direction:|SFX direction:|Duration:|$))/i.exec(
+    rawFlow
+  );
+  return match ? match[1].replace(/\.+$/, "").trim() : "";
+}
+
+function isUsableCustomVoiceoverAudioClause(clause: string, mode: NonUgcProductionMode): boolean {
+  if (!clause) return false;
+  if (/\b(?:old\s+audio|no\s+narrator|no\s+spoken|instrumental\s+background\s+music\s+and\s+sound\s+effects\s+only)\b/i.test(clause)) {
+    return false;
+  }
+  const hasNarrationMarker =
+    mode === "story_led"
+      ? /\b(?:indonesian\s+narration|off-screen\s+indonesian|indonesian\s+voiceover)\b/i.test(clause)
+      : mode === "product_led"
+      ? /\b(?:indonesian\s+product\s+narration|indonesian\s+narration|indonesian\s+voiceover)\b/i.test(clause)
+      : /\b(?:indonesian\s+voiceover|indonesian\s+narration)\b/i.test(clause);
+  if (!hasNarrationMarker) return false;
+  return CONCRETE_VOICE_TRAIT_RE.test(clause);
+}
 
 function extractClauseFromAudioDirection(rawAudioDirection: string, kind: "music" | "sfx"): string {
   if (!rawAudioDirection.trim()) return "";
@@ -1453,6 +1859,7 @@ export function resolveNonUgcSceneAudioCues(params: {
   musicDirection?: string;
   sfxDirection?: string;
   musicVibe?: string;
+  rawFlowAudioClause?: string;
 }): {
   audioInstruction: string;
   musicDirection: string;
@@ -1464,6 +1871,7 @@ export function resolveNonUgcSceneAudioCues(params: {
   const explicitMusic = toScalarString(params.musicDirection, "").trim();
   const explicitSfx = toScalarString(params.sfxDirection, "").trim();
   const fallbackMusicVibe = toScalarString(params.musicVibe, "").trim();
+  const rawFlowAudioClause = toScalarString(params.rawFlowAudioClause, "").trim();
 
   const resolvedMusic =
     explicitMusic ||
@@ -1479,8 +1887,22 @@ export function resolveNonUgcSceneAudioCues(params: {
     NON_UGC_DEFAULT_SFX[mode];
 
   if (audioMode === "voiceover_id") {
-    const audioInstruction = NON_UGC_MODE_NARRATION_INSTRUCTION[mode];
-    const audioDirectionSummary = rawAudioDir || `VO Bahasa Indonesia (${mode === "story_led" ? "off-screen narration" : mode === "product_led" ? "product narration" : "voiceover"}) + ${resolvedMusic}`;
+    let audioInstruction = NON_UGC_MODE_NARRATION_INSTRUCTION[mode];
+    if (isUsableCustomVoiceoverAudioClause(rawFlowAudioClause, mode)) {
+      const hasSubtleMusicCue = /\bmusic\s+kept\s+subtle\b/i.test(rawFlowAudioClause);
+      const hasNoLipSyncCue = /\bno\s+(?:forced\s+character\s+|talking-head\s+)?lip-sync\b/i.test(rawFlowAudioClause);
+      const parts = [rawFlowAudioClause];
+      if (!hasNoLipSyncCue) {
+        parts.push(mode === "story_led" ? "(no forced character lip-sync)" : "(no talking-head lip-sync)");
+      }
+      if (!hasSubtleMusicCue) {
+        parts.push("music kept subtle beneath voice");
+      }
+      audioInstruction = parts.join(", ");
+    }
+    const audioDirectionSummary =
+      rawAudioDir ||
+      `VO Bahasa Indonesia (${mode === "story_led" ? "off-screen narration" : mode === "product_led" ? "product narration" : "voiceover"}) + ${resolvedMusic}`;
     return {
       audioInstruction,
       musicDirection: resolvedMusic,
@@ -1525,6 +1947,7 @@ export function formatNonUgcGoogleFlowPrompt(params: FormatNonUgcGoogleFlowParam
   const { mode, scene, audioMode, musicVibe, cameraDirectionFallback } = params;
   const actualSpoken = toScalarString(scene.spokenScript, "").replace(/^"+|"+$/g, "").trim();
   const rawFlow = toScalarString(scene.googleFlowPrompt, "").trim();
+  const extractedAudioClause = extractAudioClauseFromRawFlow(rawFlow);
   const cues = resolveNonUgcSceneAudioCues({
     mode,
     audioMode,
@@ -1532,22 +1955,43 @@ export function formatNonUgcGoogleFlowPrompt(params: FormatNonUgcGoogleFlowParam
     musicDirection: scene.musicDirection,
     sfxDirection: scene.sfxDirection,
     musicVibe,
+    rawFlowAudioClause: extractedAudioClause,
   });
   const cameraDir =
     toScalarString(scene.cameraDirection, "").trim() ||
     toScalarString(cameraDirectionFallback, "").trim() ||
     "Vertical 9:16 dynamic shot";
 
-  // Idempotency check if prompt already has complete, non-duplicated Camera + Audio + Music + SFX + Duration
+  // Idempotency & canonical integrity check: ordering, single occurrence, audioMode parity, concrete voice profile
   const countMatches = (re: RegExp) => (rawFlow.match(re) || []).length;
+  const camIdx = rawFlow.search(/Camera direction:/i);
+  const audioIdx = rawFlow.search(/Audio:/i);
+  const spokenIdx = rawFlow.search(/Spoken script/i);
+  const musicIdx = rawFlow.search(/Music direction:/i);
+  const sfxIdx = rawFlow.search(/SFX direction:/i);
+  const durIdx = rawFlow.search(/Duration:\s*8 seconds\./i);
+  const hasCanonicalOrder =
+    camIdx > 0 &&
+    audioIdx > camIdx &&
+    musicIdx > audioIdx &&
+    sfxIdx > musicIdx &&
+    durIdx > sfxIdx &&
+    (spokenIdx === -1 || (spokenIdx > audioIdx && spokenIdx < musicIdx));
+  const hasBareGenericVocal =
+    audioMode === "voiceover_id" &&
+    /\bconsistent\s+vocal\s+character\b/i.test(extractedAudioClause) &&
+    !CONCRETE_VOICE_TRAIT_RE.test(extractedAudioClause.replace(/\bconsistent\s+vocal\s+character\b/gi, ""));
+
   const hasCanonicalStructure =
     rawFlow.startsWith("A 9:16 vertical ") &&
+    hasCanonicalOrder &&
     countMatches(/Camera direction:/gi) === 1 &&
     countMatches(/Audio:/gi) === 1 &&
     countMatches(/Music direction:/gi) === 1 &&
     countMatches(/SFX direction:/gi) === 1 &&
     countMatches(/Duration:\s*8 seconds\./gi) === 1 &&
     /Duration:\s*8 seconds\.$/i.test(rawFlow) &&
+    !hasBareGenericVocal &&
     (audioMode === "music_sfx_only"
       ? !/Spoken script/i.test(rawFlow) && /\bno\s+narrator\b/i.test(rawFlow) && !/\bIndonesian narration\b|\bIndonesian voiceover\b/i.test(rawFlow)
       : (!actualSpoken || rawFlow.includes(`"${actualSpoken}"`)) && countMatches(/Spoken script/gi) <= 1);
@@ -1566,8 +2010,6 @@ export function formatNonUgcGoogleFlowPrompt(params: FormatNonUgcGoogleFlowParam
         : "A 9:16 vertical cinematic situational storytelling shot with warm natural indoor lighting and authentic workspace movement";
     visualBase = modeVisualFallback;
   } else {
-    // Remove only a plain trailing ", 8 seconds." so internal timing cues like "Transition after 4 seconds." stay intact,
-    // and strip any partial trailing metadata block so Camera/Audio/Music/SFX directions are never duplicated.
     visualBase = visualBase
       .replace(/\s*(?:Camera direction:|Audio:|Spoken script(?:\s*\(Indonesian\))?:|Music direction:|SFX direction:)[\s\S]*$/i, "")
       .replace(/,\s*8\s*(?:seconds?|secs?|s)\.?$/i, ".")
@@ -1684,11 +2126,81 @@ const NON_UGC_SCENE_DEFS: Record<
   scene3: { key: "scene3", title: "Scene 3: CTA (8 Detik)", objective: "CTA" },
 };
 
+const LAZY_CONTINUITY_REF_RE =
+  /\b(?:the\s+)?same\s+(?:mother|woman|man|person|character|creator|talent|presenter|lady|guy|girl|boy|parent|user|owner|product|ebook|book|template|workbook|app|software|dashboard|screen|device|tablet|laptop|phone|room|nursery|office|workspace|desk|table|counter|kitchen|bedroom|studio|backdrop|background|setting|lighting|outfit|wardrobe|shirt|cardigan)\b/i;
+
+const STATIC_CAMERA_CUE_RE =
+  /\b(?:static\s+(?:shot|frame|camera|tripod|angle)|locked[- ]off|locked\s+tripod|completely\s+still\s+camera|zero\s+camera\s+movement|no\s+camera\s+movement)\b/i;
+
+const ACTIVE_CAMERA_MOTION_RE =
+  /\b(?:pan(?:ning)?\s+(?:left|right|across)|dolly\s+(?:in|out)|tracking\s+shot|handheld\s+follow|push[- ]?in|pull[- ]?back|zoom\s*(?:in|out)|tilt\s+(?:up|down)|orbiting)\b/i;
+
+const PAPER_PAGE_TURN_SFX_RE =
+  /\b(?:page[- ]?turn|turning\s+pages?|flipping\s+pages?|paper\s+rustle|membalik\s+halaman\s+kertas)\b/i;
+
+const DIGITAL_UI_OR_SOFTWARE_RE =
+  /\b(?:software|saas|aplikasi|mobile\s*app|web\s*app|dashboard|touchscreen|antarmuka\s+digital|ui\s+screen|layar\s+aplikasi|smartphone\s+screen)\b/i;
+
+const PHYSICAL_PAPER_OR_BOOK_RE =
+  /\b(?:ebook|e-book|buku|book|notebook|notepad|kertas|paper|printed|cetak|checklist\s+page)\b/i;
+
+const GUARANTEED_OUTCOME_OVERCLAIM_RE =
+  /\b(?:pasti\s+(?:tidur|nyenyak|untung|laris|cuan|berhasil|sukses|sembuh|balik\s+modal)|dijamin\s+(?:100%|untung|berhasil|tidur|laris|sukses)|100%\s+(?:pasti|berhasil|terbukti|ampuh|sembuh)|anti\s+gagal)\b/i;
+
+const UNVERIFIED_SOCIAL_PROOF_CLAIM_RE =
+  /\b(?:(?:sudah\s+terjual|lebih\s+dari|ribuan|\d{1,3}(?:[.,]\d{3})+|\d+\s*(?:rb|ribu|k)\+?)\s+(?:pembeli|orang|ibu|pengguna|umkm|klien|pelanggan|terjual|unduhan|eksemplar|download|review|bintang\s*5)|testimoni\s+(?:nyata|asli|pembeli)|kata\s+(?:mereka|pembeli)|rating\s*(?:4\.\d|5\/5)|bintang\s*5)\b/i;
+
+const EXPLICIT_PRICE_DISCOUNT_RE =
+  /(?:Rp\.?\s*\d[\d.,]*(?:\s*(?:rb|ribu|jt|juta))?|\$\s*\d[\d.,]*|\b(?:diskon|potongan)\s*\d+\s*%)/i;
+
+function assertGroundedTextClaims(
+  texts: string[],
+  snapshot?: VideoStrategySnapshot
+): void {
+  const combined = texts.filter(Boolean).join(" \n ");
+  if (!combined.trim()) return;
+
+  const overclaimMatch = GUARANTEED_OUTCOME_OVERCLAIM_RE.exec(combined);
+  if (overclaimMatch) {
+    throw new Error(
+      `Output AI mengandung klaim hasil terjamin yang berlebihan ("${overclaimMatch[0]}") — sesuaikan dengan fakta mekanisme produk tanpa menjanjikan hasil pasti.`
+    );
+  }
+
+  if (!snapshot) return;
+
+  if (!snapshot.verifiedEvidence.hasVerifiedSocialProof) {
+    const proofMatch = UNVERIFIED_SOCIAL_PROOF_CLAIM_RE.exec(combined);
+    if (proofMatch) {
+      throw new Error(
+        `Output AI memuat klaim social proof / angka pembeli tidak terverifikasi ("${proofMatch[0]}") padahal hasVerifiedSocialProof = false.`
+      );
+    }
+  }
+
+  const priceDiscountMatch = EXPLICIT_PRICE_DISCOUNT_RE.exec(combined);
+  if (priceDiscountMatch) {
+    if (!snapshot.offerFacts.isApproved || snapshot.offerFacts.confirmedPricesAll.length === 0) {
+      throw new Error(
+        `Output AI menyebut nominal harga atau diskon tidak terverifikasi ("${priceDiscountMatch[0]}") karena offer belum disetujui.`
+      );
+    }
+    const foundPrices = parseRupiahNumbersFromText(combined);
+    const mismatch = foundPrices.find((p) => !snapshot.offerFacts.confirmedPricesAll.includes(p));
+    if (mismatch !== undefined) {
+      throw new Error(
+        `Output AI menyebut nominal harga (${mismatch}) yang bertentangan dengan harga offer resmi (${snapshot.offerFacts.confirmedPrice || snapshot.offerFacts.confirmedPricesAll.join(", ")}).`
+      );
+    }
+  }
+}
+
 function normalizeAndValidateNonUgcScene(
   rawScene: any,
   def: { key: NonUgcSceneKey; title: string; objective: "Hook" | "Solution" | "CTA" },
   mode: NonUgcProductionMode,
-  config: NonUgcModeConfig
+  config: NonUgcModeConfig,
+  snapshot?: VideoStrategySnapshot
 ): NonUgcSceneOutput {
   if (!rawScene || typeof rawScene !== "object" || Array.isArray(rawScene)) {
     throw new Error(`Output AI Non-UGC kehilangan data ${def.key}.`);
@@ -1744,6 +2256,48 @@ function normalizeAndValidateNonUgcScene(
   const validatedFlowPrompt = validateAndFormatEnglishFlowPrompt(rawFlowPrompt, def.key);
   const validatedImagePrompt = validateAndFormatImagePrompt(rawImagePrompt, def.key);
 
+  // 2b. Reject duplicated metadata instruction blocks in raw AI prompt
+  for (const [hdrRe, hdrLabel] of [
+    [/Camera direction:/gi, "Camera direction:"],
+    [/Audio:/gi, "Audio:"],
+    [/Spoken script/gi, "Spoken script"],
+    [/Music direction:/gi, "Music direction:"],
+    [/SFX direction:/gi, "SFX direction:"],
+    [/Duration:\s*8\s*seconds/gi, "Duration: 8 seconds"],
+  ] as const) {
+    if ((validatedFlowPrompt.match(hdrRe) || []).length > 1) {
+      throw new Error(`Prompt Google Flow ${def.key} memiliki blok instruksi duplikat ("${hdrLabel}").`);
+    }
+  }
+
+  // 2c. Reject bare lazy continuity references ("same woman", "the same product", "same room")
+  const lazyImgMatch = LAZY_CONTINUITY_REF_RE.exec(validatedImagePrompt);
+  if (lazyImgMatch) {
+    throw new Error(
+      `Prompt image ${def.key} menggunakan referensi kontinuitas malas ("${lazyImgMatch[0]}") — wajib mengulang deskriptor visual konkret secara lengkap.`
+    );
+  }
+  const lazyFlowMatch = LAZY_CONTINUITY_REF_RE.exec(stripQuotedText(validatedFlowPrompt));
+  if (lazyFlowMatch) {
+    throw new Error(
+      `Prompt Google Flow ${def.key} menggunakan referensi kontinuitas malas ("${lazyFlowMatch[0]}") — wajib mengulang deskriptor visual konkret secara lengkap.`
+    );
+  }
+
+  // 2d. Reject conflicting camera motion instructions (static/locked vs active pan/zoom/dolly/push-in/pull-back)
+  const unquotedVisualFlow = stripQuotedText(
+    validatedFlowPrompt.replace(
+      /\s*(?:Audio:|Spoken script(?:\s*\(Indonesian\))?:|Music direction:|SFX direction:|Duration:)[\s\S]*$/i,
+      ""
+    )
+  );
+  const combinedCameraText = `${cameraDirection} ${unquotedVisualFlow}`;
+  if (STATIC_CAMERA_CUE_RE.test(combinedCameraText) && ACTIVE_CAMERA_MOTION_RE.test(combinedCameraText)) {
+    throw new Error(
+      `Instruksi kamera pada ${def.key} saling bertentangan (statis/locked sekaligus bergerak aktif dalam satu scene 8 detik).`
+    );
+  }
+
   // 3. Validate audio mode, natural/realistic dialogue estimate, subtitle alignment & no-VO contradiction
   let finalSpokenScript = "";
   let finalSubtitleText = "";
@@ -1767,6 +2321,19 @@ function normalizeAndValidateNonUgcScene(
       )
     ) {
       throw new Error(`Arahan audio ${def.key} bertentangan dengan mode Voiceover Bahasa Indonesia.`);
+    }
+
+    // Reject bare generic "consistent vocal character" boilerplate without concrete voice profile
+    const rawAudioClause = extractAudioClauseFromRawFlow(validatedFlowPrompt);
+    const strippedRawClause = rawAudioClause.replace(/\bconsistent\s+vocal\s+character\b/gi, "");
+    const strippedAudioDir = rawAudioDirection.replace(/\bconsistent\s+vocal\s+character\b/gi, "");
+    if (
+      /\bconsistent\s+vocal\s+character\b/i.test(`${rawAudioClause} ${rawAudioDirection}`) &&
+      !CONCRETE_VOICE_TRAIT_RE.test(`${strippedRawClause} ${strippedAudioDir}`)
+    ) {
+      throw new Error(
+        `Arahan profil narator pada ${def.key} terlalu generik ("consistent vocal character" tanpa deskripsi karakter suara konkret seperti timbre, rentang usia, aksen, atau gaya penyampaian).`
+      );
     }
 
     if (rawSubtitle) {
@@ -1829,6 +2396,30 @@ function normalizeAndValidateNonUgcScene(
     finalSubtitleText = rawSubtitle;
   }
 
+  // 3b. Reject unmotivated paper page-turn SFX when product/visual is software/app/UI without physical book/paper
+  const productAndVisualContext = [
+    snapshot?.productFacts?.format || "",
+    snapshot?.productFacts?.category || "",
+    config.productTitle || "",
+    visualDescription,
+    unquotedVisualFlow,
+  ].join(" ");
+  if (
+    PAPER_PAGE_TURN_SFX_RE.test(`${rawSfxDirection} ${rawAudioDirection}`) &&
+    DIGITAL_UI_OR_SOFTWARE_RE.test(productAndVisualContext) &&
+    !PHYSICAL_PAPER_OR_BOOK_RE.test(`${visualDescription} ${unquotedVisualFlow}`)
+  ) {
+    throw new Error(
+      `Arahan SFX pada ${def.key} tidak sesuai aksi visual (efek membalik halaman kertas tidak cocok untuk adegan antarmuka software/digital UI).`
+    );
+  }
+
+  // 3c. Groundedness & overclaim validation per scene
+  assertGroundedTextClaims(
+    [visualDescription, finalSpokenScript, overlayText, rawSubtitle, rawEditingNotes],
+    snapshot
+  );
+
   const resolvedAudioCues = resolveNonUgcSceneAudioCues({
     mode,
     audioMode: config.audioMode,
@@ -1836,6 +2427,7 @@ function normalizeAndValidateNonUgcScene(
     musicDirection: rawMusicDirection,
     sfxDirection: rawSfxDirection,
     musicVibe: config.musicVibe,
+    rawFlowAudioClause: extractAudioClauseFromRawFlow(validatedFlowPrompt),
   });
 
   const formattedGoogleFlowPrompt = formatNonUgcGoogleFlowPrompt({
@@ -1873,7 +2465,7 @@ function normalizeAndValidateNonUgcScene(
     sfxDirection: resolvedAudioCues.sfxDirection,
     overlayText: overlayText || (def.key === "scene1" ? config.hookIdea : def.key === "scene2" ? config.messageFocus : config.ctaText),
     subtitleText: finalSubtitleText,
-    editingNotes: toScalarString(rawScene.editingNotes, "Tambahkan teks overlay kontras di safe-zone tengah layar.").trim(),
+    editingNotes: rawEditingNotes || "Tambahkan teks overlay kontras di safe-zone tengah layar.",
     assetChecklist: Array.isArray(rawScene.assetChecklist)
       ? rawScene.assetChecklist.map((x: unknown) => toScalarString(x, "").trim()).filter(Boolean)
       : [],
@@ -1883,12 +2475,29 @@ function normalizeAndValidateNonUgcScene(
 export function parseAndNormalizeNonUgcPack(
   raw: unknown,
   mode: NonUgcProductionMode,
-  config: NonUgcModeConfig
+  config: NonUgcModeConfig,
+  snapshot?: VideoStrategySnapshot
 ): NonUgcProductionPack {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     throw new Error("Output AI Non-UGC bukan objek JSON yang valid.");
   }
   const obj = raw as Record<string, any>;
+
+  const rawMode = obj.mode !== undefined && obj.mode !== null ? toScalarString(obj.mode, "").trim() : "";
+  if (rawMode && rawMode !== mode) {
+    throw new Error(`Mode output AI ("${rawMode}") tidak sesuai dengan mode aktif ("${mode}").`);
+  }
+
+  const rawStrategy =
+    obj.creativeStrategy !== undefined && obj.creativeStrategy !== null
+      ? toScalarString(obj.creativeStrategy, "").trim()
+      : "";
+  if (rawStrategy && rawStrategy !== config.creativeStrategy) {
+    throw new Error(
+      `Strategi kreatif output AI ("${rawStrategy}") tidak sesuai dengan konfigurasi aktif ("${config.creativeStrategy}").`
+    );
+  }
+
   if (!obj.script || typeof obj.script !== "object") {
     throw new Error("Output AI Non-UGC tidak memiliki struktur 'script' 3 scene.");
   }
@@ -1903,14 +2512,41 @@ export function parseAndNormalizeNonUgcPack(
 
   const normalizedScenes = {} as NonUgcProductionPack["script"];
   for (const def of sceneDefs) {
-    normalizedScenes[def.key] = normalizeAndValidateNonUgcScene(obj.script[def.key], def, mode, config);
+    normalizedScenes[def.key] = normalizeAndValidateNonUgcScene(
+      obj.script[def.key],
+      def,
+      mode,
+      config,
+      snapshot
+    );
   }
 
   const rawSummary = obj.summary && typeof obj.summary === "object" ? obj.summary : {};
+  const summaryMessageFocus = toScalarString(rawSummary.messageFocus, config.messageFocus).trim();
+  const summaryMarketingAngle = toScalarString(rawSummary.marketingAngle, config.marketingAngle).trim();
+  const summaryHookIdea = toScalarString(rawSummary.hookIdea, config.hookIdea).trim();
+  const summaryCommunicationGoal = toScalarString(rawSummary.communicationGoal, config.communicationGoal).trim();
+  const summaryCtaText = toScalarString(rawSummary.ctaText, config.ctaText).trim();
+  const summaryEditingGuidance = toScalarString(
+    rawSummary.editingGuidance,
+    "Gunakan teks overlay sesuai catatan per scene pada safe-zone 9:16 saat menyusun video di editor."
+  ).trim();
+
+  assertGroundedTextClaims(
+    [
+      summaryMessageFocus,
+      summaryMarketingAngle,
+      summaryHookIdea,
+      summaryCommunicationGoal,
+      summaryCtaText,
+      summaryEditingGuidance,
+    ],
+    snapshot
+  );
 
   return {
     mode,
-    creativeStrategy: isCreativeStrategyId(obj.creativeStrategy) ? obj.creativeStrategy : config.creativeStrategy,
+    creativeStrategy: config.creativeStrategy,
     aspectRatio: "9:16",
     totalDurationSeconds: 24,
     sceneCount: 3,
@@ -1918,18 +2554,15 @@ export function parseAndNormalizeNonUgcPack(
     audioMode: config.audioMode,
     musicVibe: config.musicVibe,
     summary: {
-      messageFocus: toScalarString(rawSummary.messageFocus, config.messageFocus).trim(),
-      marketingAngle: toScalarString(rawSummary.marketingAngle, config.marketingAngle).trim(),
-      hookIdea: toScalarString(rawSummary.hookIdea, config.hookIdea).trim(),
-      communicationGoal: toScalarString(rawSummary.communicationGoal, config.communicationGoal).trim(),
-      ctaText: toScalarString(rawSummary.ctaText, config.ctaText).trim(),
+      messageFocus: summaryMessageFocus,
+      marketingAngle: summaryMarketingAngle,
+      hookIdea: summaryHookIdea,
+      communicationGoal: summaryCommunicationGoal,
+      ctaText: summaryCtaText,
       assetRequirements: Array.isArray(rawSummary.assetRequirements)
         ? rawSummary.assetRequirements.map((x: unknown) => toScalarString(x, "").trim()).filter(Boolean)
         : [],
-      editingGuidance: toScalarString(
-        rawSummary.editingGuidance,
-        "Gunakan teks overlay sesuai catatan per scene pada safe-zone 9:16 saat menyusun video di editor."
-      ).trim(),
+      editingGuidance: summaryEditingGuidance,
     },
     script: normalizedScenes,
     googleFlowPrompts: {
@@ -1977,39 +2610,17 @@ export function buildNonUgcSceneRegenPayload(params: {
     sceneKey === "scene1" ? config.scene1Note : sceneKey === "scene2" ? config.scene2Note : config.scene3Note;
   const effectiveRevision = toScalarString(params.revisionNote ?? noteFromConfig, "").trim();
 
-  const assetsSummary = config.productAssets.map((a) => `${a.kind}: ${a.label}${a.notes ? ` (${a.notes})` : ""}`);
-  const hasAnyActualAssets =
-    assetsSummary.length > 0 || snapshot.assetAvailability.hasUploadedProductAssets || snapshot.assetAvailability.hasConfirmedApfAssets;
-  const apfSummaryText = snapshot.assetAvailability.hasConfirmedApfAssets
-    ? snapshot.assetAvailability.confirmedApfItems
-        .map((i) => `${i.title} (${i.role})${i.productSummary ? `: ${i.productSummary}` : ""}`)
-        .join("; ")
-    : "Tidak ada paket APF terkonfirmasi";
+  const assetCtx = resolveNonUgcAssetContext(mode, effectiveConfig, snapshot);
+  const { sharedSystemRules, groundedFactsPromptBlock, googleFlowAudioExample } = buildNonUgcGroundingAndQualityDirectives({
+    mode,
+    config: effectiveConfig,
+    snapshot,
+    assetCtx,
+    strategyMeta,
+    strategySceneRule,
+    isSingleSceneRegen: true,
+  });
 
-  const modeNarrationStyle =
-    mode === "story_led"
-      ? "off-screen Indonesian narration with natural Indonesian pronunciation (tanpa memaksa karakter di layar melakukan lip-sync)"
-      : mode === "product_led"
-      ? "Indonesian product narration with natural Indonesian pronunciation (tanpa memaksa talking-head lip-sync)"
-      : "Indonesian voiceover with natural Indonesian pronunciation yang tersinkron dengan visual grafis (tanpa narator talking-head lip-sync)";
-
-  const voInstruction =
-    effectiveAudioMode === "voiceover_id"
-      ? `Sertakan naskah Voiceover Bahasa Indonesia ('spokenScript') yang natural dan realistis untuk 8 detik (target 12-20 kata, batas estimasi wajar ~22 kata / 190 karakter; jumlah kata adalah estimasi pacing, bukan jaminan durasi ucapan aktual). Gunakan gaya audio: ${modeNarrationStyle}. Pertahankan KONSISTENSI PROFIL NARATOR yang sama dengan scene lain dalam paket ini (karakter suara, rentang usia, timbre, aksen, dan tempo dasar konsisten). Dalam 'googleFlowPrompt', masukkan kutipan persis 'spokenScript' berbahasa Indonesia dalam tanda kutip ("..."), instruksikan ${modeNarrationStyle}, sertakan Music direction ('${effectiveMusicVibe}') dan SFX spesifik aksi visual, dan jangan memaksa lip-sync.`
-      : `Mode audio adalah Musik + SFX tanpa Voiceover: WAJIB isi 'spokenScript' dengan string kosong '' dan JANGAN membuat dialog lisan, narator, atau instruksi lip-sync. Pertahankan teks overlay Bahasa Indonesia pada 'overlayText' dan 'editingNotes'. Dalam 'googleFlowPrompt', instruksikan background music ('${effectiveMusicVibe}') dan SFX spesifik aksi visual, serta nyatakan secara eksplisit no narrator, no spoken dialogue, no lip-sync.`;
-
-  const assetHonestyInstruction = hasAnyActualAssets
-    ? `Aset referensi tersedia (${assetsSummary.length > 0 ? assetsSummary.join(", ") : "Cover/APF tersedia"}). Tetap jangan mengklaim fitur atau isi produk di luar data aktual.`
-    : `ASET VISUAL PRODUK AKTUAL BELUM TERSEDIA / BELUM DIUNGGAH KE GOOGLE FLOW. DILARANG mengklaim Google Flow menerima foto/mockup produk asli yang belum diunggah. Untuk Product Led/visual produk, jelaskan secara jujur di visualDescription/editingNotes bahwa visual bersifat ilustrasi / concept mockup.`;
-
-  const socialProofGuardInstruction =
-    effectiveStrategyId === "social_proof" && !snapshot.hasVerifiedSocialProof
-      ? "PERINGATAN VALIDASI KETAT: hasVerifiedSocialProof = false. DILARANG mengarang testimoni, nama pembeli fiktif, review palsu, atau angka penjualan."
-      : snapshot.hasVerifiedSocialProof
-      ? `Bukti validasi terverifikasi tersedia: "${snapshot.validation}". Gunakan hanya poin bukti faktual ini.`
-      : "Belum ada bukti testimoni pelanggan terverifikasi; gunakan argumen logis dan fakta produk aktual tanpa mengarang social proof.";
-
-  const targetPrevScene = previousPack.script[sceneKey];
   const adjacentOrder: NonUgcSceneKey[] = ["scene1", "scene2", "scene3"];
   const targetIdx = adjacentOrder.indexOf(sceneKey);
   const beforeContext = targetIdx > 0 ? adjacentOrder.slice(0, targetIdx) : [];
@@ -2033,25 +2644,15 @@ export function buildNonUgcSceneRegenPayload(params: {
     ...afterContext.map((k) => formatSceneBrief(k, "SCENE SESUDAHNYA")),
   ].join("\n\n");
 
-  const googleFlowAudioExample =
-    effectiveAudioMode === "voiceover_id"
-      ? mode === "story_led"
-        ? 'A 9:16 vertical cinematic ... Camera direction: ... Audio: Off-screen Indonesian narration with natural Indonesian pronunciation, consistent vocal character and steady pace, synchronized with the visual beats (no forced character lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
-        : mode === "product_led"
-        ? 'A 9:16 vertical ... Camera direction: ... Audio: Indonesian product narration with natural Indonesian pronunciation, consistent vocal character and steady pace, synchronized with the product visual beats (no talking-head lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
-        : 'A 9:16 vertical motion graphic ... Camera direction: ... Audio: Indonesian voiceover with natural Indonesian pronunciation, consistent vocal character and steady pace, synchronized with the motion graphic beats (no talking-head lip-sync). Spoken script: "...". Music direction: ... SFX direction: ... Duration: 8 seconds.'
-      : 'A 9:16 vertical ... Camera direction: ... Audio: Instrumental background music and sound effects only, no narrator, no spoken dialogue, no lip-sync. Music direction: ... SFX direction: ... Duration: 8 seconds.';
-
   const systemInstruction = `You are a ${profile.roleTitle}.
 Production Mode Specialty: ${profile.specialtyLabel}.
 
 TASK: Regenerate ONLY "${sceneKey}" (${sceneDef.title}, objective: ${sceneDef.objective}, duration: 8s, aspect ratio: 9:16) of an existing 3-Scene Non-UGC Video Production Pack.
 Do NOT regenerate or rewrite the other two scenes; output ONLY the revised "${sceneKey}" object while preserving full narrative, visual, and audio continuity with the neighboring scenes.
 
-1. MARKETING NARRATIVE & REVISION OBJECTIVE:
-- Preserve exact marketing context (audience, pain point, positioning, product mechanism & differentiation, offer readiness, verified evidence, communication goal, brand identity). NEVER invent unverified claims, prices, discounts, bonuses, or testimonials.
-- Creative Strategy (${strategyMeta.label}) Mapping: ${strategySceneRule}
-- Funnel Calibration: Respect communicationGoal ("${effectiveConfig.communicationGoal}") and offerStatus ("${snapshot.offerStatus}").
+${sharedSystemRules}
+
+6. REVISION TARGET & CONTINUITY OVERRIDE FOR ${sceneKey.toUpperCase()}:
 - Target Role for ${sceneKey}: ${
     sceneKey === "scene1"
       ? "Hook 0-3 detik pertama: buka langsung dengan friksi nyata, kontras relevan, atau demo cepat tanpa basa-basi/clickbait."
@@ -2064,30 +2665,14 @@ Do NOT regenerate or rewrite the other two scenes; output ONLY the revised "${sc
       ? `Terapkan catatan revisi pengguna secara presisi sambil mempertahankan keselarasan dengan scene sebelum dan sesudahnya.`
       : `Catatan revisi pengguna KOSONG: tingkatkan kualitas ketajaman hook/mekanisme/CTA, kejelasan visual, dan presisi prompt scene ini TANPA mengubah konsep utama, strategi kreatif, atau alur keterhubungan dengan scene lain.`
   }
-- Evidence Guard: ${socialProofGuardInstruction}
+- Audio Continuity: Keep the EXACT same narrator vocal character, timbre, adult age range, neutral Indonesian accent, and base tempo implied in neighboring scenes (when audioMode = voiceover_id), and keep ONE coherent musical identity ('${effectiveMusicVibe}') evolving cleanly for ${sceneDef.objective}.
+- Visual Continuity: NEVER use bare lazy phrases like "same woman", "the same product", or "same room" without full standalone visual descriptors matching the neighboring scenes.
 
-2. MODE-SPECIFIC VISUAL & MARKETING RULES (${mode.toUpperCase()}):
-${profile.visualRules.map((r, i) => `${i + 1}. ${r}`).join("\n")}
-${profile.marketingRules.map((r, i) => `${profile.visualRules.length + i + 1}. ${r}`).join("\n")}
-- Asset Honesty: ${assetHonestyInstruction}
-
-3. VISUAL & AUDIO CONTINUITY WITH EXISTING SCENES:
-- Maintain 100% visual continuity with the existing pack: repeat explicit concrete descriptors for character appearance/wardrobe (if any), product/mockup appearance, room/backdrop setting, lighting mood, cinematography, and brand palette (${snapshot.brandVisualDirection || "sesuai gaya visual paket existing"}). NEVER use bare lazy phrases like "same woman", "same product", or "same room" without full standalone visual descriptors.
-- Audio Continuity:
-  * Keep the EXACT same narrator vocal character, timbre, age range, Indonesian accent, and base tempo implied in neighboring scenes (when audioMode = voiceover_id).
-  * Keep ONE coherent musical identity ('${effectiveMusicVibe}') evolving cleanly for ${sceneDef.objective}, plus SFX specific to this scene's action.
-
-4. PROMPT PRECISION & LANGUAGE CONTRACT:
-- 'googleFlowPrompt' MUST follow all 8 elements: (1) concrete visual subject + repeated descriptors, (2) environment & lighting, (3) Camera direction, (4) Audio instruction, (5) exact Indonesian Spoken script in quotes (ONLY if voiceover_id), (6) Music direction, (7) SFX direction, (8) Duration: 8 seconds.
-- Language boundary: "visualDescription", "spokenScript", "audioDirection", "overlayText", "subtitleText", "editingNotes", "assetChecklist" in Bahasa Indonesia; "imagePrompt" in English with --ar 9:16; "googleFlowPrompt" in English EXCEPT the exact quoted Indonesian 'spokenScript'. ${profile.flowFormulaGuidance}
-- ${voInstruction}
-
-STRICT FORBIDDEN ITEMS:
-${profile.forbidden.map((r) => `- ${r}`).join("\n")}
-
-5. INTERNAL SELF-REVIEW (inside this same response, no extra call):
-Verify revised scene matches creativeStrategy "${effectiveStrategyId}", audioMode "${effectiveAudioMode}", duration 8s, ratio 9:16, repeated visual continuity descriptors, exact spokenScript consistency, and zero fabricated claims before returning ONLY valid JSON:
+7. INTERNAL SELF-REVIEW (inside this same response, no extra call):
+Verify revised scene matches mode "${mode}", creativeStrategy "${effectiveStrategyId}", audioMode "${effectiveAudioMode}", duration 8s, ratio 9:16, repeated visual continuity descriptors, exact spokenScript consistency, and zero fabricated claims before returning ONLY valid JSON:
 {
+  "mode": "${mode}",
+  "creativeStrategy": "${effectiveStrategyId}",
   "scene": {
     "title": "${sceneDef.title}",
     "objective": "${sceneDef.objective}",
@@ -2097,7 +2682,7 @@ Verify revised scene matches creativeStrategy "${effectiveStrategyId}", audioMod
     "imagePrompt": "Vertical 9:16 standalone reference image prompt in English (--ar 9:16)",
     "googleFlowPrompt": "${googleFlowAudioExample.replace(/"/g, '\\"')}",
     "spokenScript": "Naskah VO Bahasa Indonesia (12-20 kata) atau '' jika tanpa VO",
-    "audioDirection": "Arahan karakter suara/intonasi VO Bahasa Indonesia konsisten (atau catatan instrumen & SFX bila tanpa VO)",
+    "audioDirection": "Arahan profil narator konkret & intonasi VO Bahasa Indonesia konsisten (atau catatan instrumen & SFX bila tanpa VO)",
     "musicDirection": "Unified music style '${effectiveMusicVibe}' adapted for ${sceneDef.objective}",
     "sfxDirection": "Scene-specific SFX synced to revised visual action",
     "overlayText": "Teks overlay editing singkat Bahasa Indonesia (max 7 kata)",
@@ -2110,25 +2695,7 @@ Verify revised scene matches creativeStrategy "${effectiveStrategyId}", audioMod
   const prompt = `
 ${campaignContext}
 
-=== KONTEKS STRATEGIS & IDENTITAS BRAND AKTUAL ===
-Nama Brand: ${snapshot.brandName || "Tidak ditentukan"}
-Arahan Visual & Warna Brand: ${snapshot.brandVisualDirection || previousPack.summary.messageFocus}
-Gaya Komunikasi Brand: ${snapshot.brandCommunicationStyle.length > 0 ? snapshot.brandCommunicationStyle.join(", ") : "Jelas, membumi, persuasif"}
-Target Audiens: ${snapshot.audience}
-Pain Point Utama: ${snapshot.painPoint}
-Positioning & Diferensiasi: ${snapshot.positioning}
-Nilai / Janji Offer Aktual: ${snapshot.offerPromise || "Tidak ditentukan — jangan mengarang klaim"}
-Status Offer: ${snapshot.offerStatus} ${snapshot.offerPrice ? `(Harga aktual: ${snapshot.offerPrice})` : "(Harga/promo belum terkonfirmasi — JANGAN mengarang nominal harga/diskon/bonus)"}
-Validasi / Bukti Produk: ${snapshot.validation} (Social Proof Terverifikasi: ${snapshot.hasVerifiedSocialProof ? "YA" : "TIDAK"})
-Format Produk: ${snapshot.productFormat} (${snapshot.productCategory})
-
-=== KONFIGURASI PRODUKSI AKTIF (${mode.toUpperCase()}) ===
-Strategi Kreatif (WAJIB DIPERTAHANKAN): ${strategyMeta.label} (${effectiveStrategyId})
-Mode Audio (WAJIB DIPERTAHANKAN): ${effectiveAudioMode === "voiceover_id" ? "Voiceover Bahasa Indonesia + Musik" : "Musik + SFX Only (Tanpa Voiceover)"}
-Identitas Musik Konsisten: ${effectiveMusicVibe}
-Kehadiran Talent: ${effectiveConfig.talentPresence}${effectiveConfig.talentDescription ? ` — ${effectiveConfig.talentDescription}` : ""}
-Aset Produk Terunggah User: ${assetsSummary.length > 0 ? assetsSummary.join("; ") : "Belum ada upload khusus"}
-Aset APF Terkonfirmasi: ${apfSummaryText}
+${groundedFactsPromptBlock}
 
 === RINGKASAN OUTPUT PAKET LENGKAP SEBELUMNYA ===
 Judul Produk: ${previousPack.productTitle}
@@ -2158,8 +2725,9 @@ export function parseAndNormalizeNonUgcSingleScene(params: {
   sceneKey: NonUgcSceneKey;
   config: NonUgcModeConfig;
   previousPack: NonUgcProductionPack;
+  snapshot?: VideoStrategySnapshot;
 }): NonUgcProductionPack {
-  const { raw, mode, sceneKey, config, previousPack } = params;
+  const { raw, mode, sceneKey, config, previousPack, snapshot } = params;
   if (!isNonUgcProductionMode(mode)) {
     throw new Error("Mode Non-UGC tidak valid untuk regenerate scene.");
   }
@@ -2172,6 +2740,22 @@ export function parseAndNormalizeNonUgcSingleScene(params: {
   }
 
   const obj = raw as Record<string, any>;
+  const rawMode = obj.mode !== undefined && obj.mode !== null ? toScalarString(obj.mode, "").trim() : "";
+  if (rawMode && rawMode !== mode) {
+    throw new Error(`Mode output AI regenerate ("${rawMode}") tidak sesuai dengan mode aktif ("${mode}").`);
+  }
+
+  const lockedStrategy = previousPack.creativeStrategy || config.creativeStrategy;
+  const rawStrategy =
+    obj.creativeStrategy !== undefined && obj.creativeStrategy !== null
+      ? toScalarString(obj.creativeStrategy, "").trim()
+      : "";
+  if (rawStrategy && rawStrategy !== lockedStrategy) {
+    throw new Error(
+      `Strategi kreatif output AI regenerate ("${rawStrategy}") tidak sesuai dengan paket aktif ("${lockedStrategy}").`
+    );
+  }
+
   const candidateScene =
     obj.scene && typeof obj.scene === "object"
       ? obj.scene
@@ -2188,12 +2772,12 @@ export function parseAndNormalizeNonUgcSingleScene(params: {
   // Keep creativeStrategy & audioMode locked to existing pack consistency
   const lockedConfig: NonUgcModeConfig = {
     ...config,
-    creativeStrategy: previousPack.creativeStrategy || config.creativeStrategy,
+    creativeStrategy: lockedStrategy,
     audioMode: previousPack.audioMode || config.audioMode,
     musicVibe: previousPack.musicVibe || config.musicVibe,
   };
 
-  const normalizedScene = normalizeAndValidateNonUgcScene(candidateScene, def, mode, lockedConfig);
+  const normalizedScene = normalizeAndValidateNonUgcScene(candidateScene, def, mode, lockedConfig, snapshot);
 
   const nextScript = {
     ...previousPack.script,
