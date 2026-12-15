@@ -10,7 +10,7 @@ function fact(value: unknown, source: string, provenance: Provenance = 'INFERRED
 }
 
 export function buildVideoMarketingBrief(project: any, snapshot: Omit<VideoStrategySnapshot, 'marketingBrief'>,
-  mode: VideoProductionMode | undefined, mechanismSource: string, evidence: BriefFact[], ads: any) {
+  mode: VideoProductionMode | undefined, mechanismSource: string, evidence: BriefFact[], ads: any, strategyFingerprint?: string) {
   const assets = snapshot.assetAvailability;
   const inventory: BriefFact[] = [];
   if (assets.hasProductCover) inventory.push(fact({ kind: 'cover', label: 'Cover produk' }, 'adsInputState.ugcProductCoverImage', 'VERIFIED'));
@@ -27,6 +27,14 @@ export function buildVideoMarketingBrief(project: any, snapshot: Omit<VideoStrat
     }
   }
   const forKinds = (...kinds: string[]) => inventory.filter(asset => kinds.includes((asset.value as { kind: string }).kind));
+  const hook = forKinds('cover', 'mockup');
+  if (mode === 'human_led' && ads?.ugcCharacterSource === 'upload' && typeof ads.ugcModelImage === 'string' && ads.ugcModelImage.trim()) {
+    hook.push(fact({ kind: 'character_reference', label: 'Foto model UGC' }, 'adsInputState.ugcModelImage', 'VERIFIED'));
+  }
+  const recommendation = ads?.videoRecommendation;
+  const humanGoal = strategyFingerprint && recommendation?.strategyFingerprint === strategyFingerprint &&
+    recommendation.recommendation?.recommendedMode === 'human_led'
+    ? recommendation.recommendation.strategicConfig?.communicationGoal : undefined;
   return {
     niche: fact(snapshot.niche, 'nicheData / sharedBusinessContext / initialProductData'),
     audience: fact(snapshot.audience, 'audienceData / sharedBusinessContext.targetAudience / initialProductData.targetMarket'),
@@ -48,14 +56,16 @@ export function buildVideoMarketingBrief(project: any, snapshot: Omit<VideoStrat
     marketResearch: fact(snapshot.validation, 'validationData'),
     angle: fact(snapshot.marketingAngle, 'marketingAngles / sharedBusinessContext.primaryMarketingAngle'),
     copy: fact(snapshot.copyDirection, 'copyDirection / sharedBusinessContext.campaign.copyDirection'),
-    communicationGoal: fact(ads?.nonUgcConfigs?.[mode || '']?.communicationGoal, `adsInputState.nonUgcConfigs.${mode || 'active'}.communicationGoal`),
+    communicationGoal: mode === 'human_led'
+      ? fact(humanGoal, 'adsInputState.videoRecommendation.recommendation.strategicConfig.communicationGoal')
+      : fact(ads?.nonUgcConfigs?.[mode || '']?.communicationGoal, `adsInputState.nonUgcConfigs.${mode || 'active'}.communicationGoal`),
     offer: fact(snapshot.offerFacts.isApproved ? { title: snapshot.offerTitle, ...snapshot.offerFacts } : null,
       'offerCampaignContext / readOffer', 'VERIFIED'),
     cta: fact(snapshot.offerCtaDefault, 'copyDirection / adsInputState / offer readiness default'),
     brand: fact([snapshot.brandName, snapshot.brandVisualDirection, ...snapshot.brandCommunicationStyle].filter(Boolean),
       'readApprovedBrand / initialProductData.brandName'),
     assets: {
-      hook: inventory,
+      hook,
       demonstration: forKinds('screenshot', 'page_preview'),
       proof: fact(null, 'Tidak ada penanda aset bukti terverifikasi'),
       cta: forKinds('cover', 'mockup'),
@@ -81,6 +91,7 @@ Gunakan VERIFIED hanya sebatas isi sumber. INFERRED boleh mengarahkan pesan, buk
 }
 
 const STOP_WORDS = new Set('yang untuk dengan dari pada dalam atau ini itu kamu anda agar bisa akan tidak lebih juga lewat jadi tentang this that with from your scene shot vertical product produk'.split(' '));
+const GENERIC_BEAT_WORDS = new Set('coba lihat klik sekarang selengkapnya lanjut segera studio kamera camera lighting'.split(' '));
 const CONCEPTS: Record<string, string> = {
   ebook: 'guide', panduan: 'guide', guide: 'guide', buku: 'guide', book: 'guide',
   tidur: 'sleep', sleep: 'sleep', begadang: 'sleep', night: 'sleep',
@@ -91,7 +102,7 @@ const CONCEPTS: Record<string, string> = {
 
 function concepts(text: string): Set<string> {
   return new Set((text.toLowerCase().match(/[\p{L}]+/gu) || [])
-    .filter(word => word.length >= 3 && !STOP_WORDS.has(word)).map(word => CONCEPTS[word] || word));
+    .filter(word => word.length >= 3 && !STOP_WORDS.has(word) && !GENERIC_BEAT_WORDS.has(word)).map(word => CONCEPTS[word] || word));
 }
 
 function overlaps(left: Set<string>, right: Set<string>): boolean {
@@ -105,11 +116,10 @@ export function assertVideoMarketingQuality(params: {
   promptOverrides?: Record<string, string>;
 }): void {
   const { brief, script, hasProductAsset, promptOverrides } = params;
-  if (!brief) return;
-  const keys = ['scene1', 'scene2', 'scene3'].filter(key => script?.[key]);
-  if (keys.length < 2 || keys[0] !== 'scene1' || keys[1] !== 'scene2') {
-    throw new Error('Paket video kehilangan scene Hook atau Solusi.');
-  }
+  const keys = ['scene1', 'scene2', 'scene3'];
+  const missing = keys.filter(key => !script?.[key] || typeof script[key] !== 'object' || Array.isArray(script[key]));
+  if (missing.length) throw new Error(`INSUFFICIENT: Paket video kehilangan ${missing.join(', ')}.`);
+  if (!brief) throw new Error('INSUFFICIENT: Brief pemasaran tidak tersedia.');
   const beats = keys.map(key => {
     const scene = script[key];
     const speech = String(scene.spokenScript || scene.audioScript || '').replace(/^"+|"+$/g, '').trim();
@@ -117,13 +127,13 @@ export function assertVideoMarketingQuality(params: {
     const visual = String(scene.visualDescription || '').trim();
     const flow = String(promptOverrides?.[`${key}Prompt`] || scene.googleFlowPrompt || '');
     const image = String(scene.imagePrompt || scene.imageGenerationPrompt || '');
-    if (!speech && !caption && !visual) throw new Error(`${key}: isi komunikasi dan visual kosong.`);
+    if (!speech && !caption && !visual) throw new Error(`INSUFFICIENT: ${key} tidak memiliki isi komunikasi atau visual.`);
     if (speech && flow && !flow.replace(/\s+/g, ' ').includes(speech.replace(/\s+/g, ' '))) {
       throw new Error(`${key}: dialog naskah dan prompt video berbeda.`);
     }
     const visuals = `${image} ${flow} ${visual}`;
     if ((!brief.assets.demonstration.length && /\b(?:actual|real|verified) (?:product screenshot|product interface)|\bscreenshot asli\b/i.test(visuals)) ||
-      (!hasProductAsset && /\b(?:actual|real) product cover|\bcover asli\b/i.test(visuals)) ||
+      ((!hasProductAsset || !brief.assets.cta.some(asset => (asset.value as { kind: string }).kind === 'cover')) && /\b(?:actual|real) product cover|\bcover asli\b/i.test(visuals)) ||
       /\b(?:real|verified) customer footage|\brekaman pelanggan asli\b/i.test(visuals)) {
       throw new Error(`${key}: sumber aset untuk visual yang diklaim asli belum tersedia.`);
     }
@@ -138,21 +148,24 @@ export function assertVideoMarketingQuality(params: {
   });
   const anchor = concepts([brief.audience.value, ...brief.problems.map(p => p.value), brief.product.value,
     brief.mechanism.value, brief.deliverables.value, brief.angle.value].filter(Boolean).join(' '));
-  if (anchor.size >= 3 && beats.every(beat => beat.message.size >= 5) &&
-      !overlaps(beats[0].message, beats[1].message) &&
-      beats.slice(0, 2).some(beat => !overlaps(beat.message, anchor) && !overlaps(beat.visual, anchor))) {
-    throw new Error('Hook dan solusi tidak terhubung dengan kebutuhan audiens atau produk pada brief.');
-  }
   if (brief.mechanism.provenance === 'MISSING' && /\b(?:menghitung otomatis|tersinkron otomatis|mendeteksi otomatis|auto[- ]sync|automatically calculates)\b/i.test(beats[1].text)) {
     throw new Error('Scene 2 mengklaim kemampuan otomatis, tetapi mekanisme produk belum tercatat.');
   }
   const finalBeat = beats.at(-1)!;
-  if (keys.length === 3 && brief.offer.provenance === 'MISSING' && /\b(?:beli|checkout|pesan|order)\s+(?:sekarang|langsung|di|now)\b/i.test(finalBeat.text)) {
+  if (brief.offer.provenance === 'MISSING' && /\b(?:beli|checkout|pesan|order)\s+(?:sekarang|langsung|di|now)\b/i.test(finalBeat.text)) {
     throw new Error('CTA transaksi memerlukan offer yang sudah disetujui.');
   }
-  if (keys.length === 3 && finalBeat.message.size >= 6 && anchor.size >= 3 &&
-      !overlaps(finalBeat.message, anchor) && !overlaps(finalBeat.message, beats[1].message) &&
-      !overlaps(finalBeat.visual, anchor)) {
+  const topics = beats.map(beat => new Set([...beat.message, ...beat.visual]));
+  if (anchor.size < 2 || topics.some(topic => topic.size < 2)) {
+    throw new Error('INSUFFICIENT: Brief atau scene belum memiliki informasi yang cukup untuk menilai kesinambungan.');
+  }
+  const hookGrounded = overlaps(topics[0], anchor);
+  const solutionGrounded = overlaps(topics[1], anchor);
+  if (!(hookGrounded && solutionGrounded) &&
+      (!(hookGrounded || solutionGrounded) || !overlaps(topics[0], topics[1]))) {
+    throw new Error('Hook dan solusi tidak terhubung dengan kebutuhan audiens atau produk pada brief.');
+  }
+  if (!overlaps(topics[2], anchor) && !overlaps(topics[2], topics[1])) {
     throw new Error('CTA membahas topik yang berbeda dari manfaat produk atau adegan solusi.');
   }
 }

@@ -716,7 +716,8 @@ export function extractVideoStrategySnapshot(
     proofDetection.verifiedItems.map(value => ({ value, provenance: 'VERIFIED',
       source: ['selectedOption', 'output'].flatMap(key => ['verified_testimonials', 'verified_proof', 'proof_points']
         .filter(field => normalizeStringList(validationStep?.[key]?.[field]).includes(value))
-        .map(field => `validationData.${key}.${field}`)).join(' | ') })), adsInputState ?? project?.adsInputState);
+        .map(field => `validationData.${key}.${field}`)).join(' | ') })), adsInputState ?? project?.adsInputState,
+    activeMode === 'human_led' ? buildVideoStrategyFingerprint(project) : undefined);
   return snapshot;
 }
 

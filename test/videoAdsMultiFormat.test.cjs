@@ -63,6 +63,52 @@ const vmilScript = {
   scene3: { audioScript: 'Pelajari panduan belajar untuk menyiapkan latihan siswa.' },
 };
 
+test('VMIL hardening requires every scene in a complete pack', () => {
+  const snapshot = extractVideoStrategySnapshot(vmilEducation, undefined, 'human_led');
+  for (const key of Object.keys(vmilScript)) {
+    const script = { ...vmilScript };
+    delete script[key];
+    assert.throws(() => validateVideoMarketingOutput({ snapshot, script }), new RegExp(`INSUFFICIENT.*${key}`));
+  }
+});
+
+test('VMIL hardening evaluates short beats and marks content too sparse as insufficient', () => {
+  const snapshot = extractVideoStrategySnapshot(vmilEducation, undefined, 'human_led');
+  const check = (scene3) => validateVideoMarketingOutput({ snapshot, script: { ...vmilScript, scene3 } });
+  assert.throws(() => check({ audioScript: 'Jual saham.' }), /CTA membahas/);
+  assert.throws(() => check({ audioScript: 'Oke.' }), /INSUFFICIENT/);
+  assert.doesNotThrow(() => check({ audioScript: 'Pelajari panduan.' }));
+});
+
+test('VMIL hardening selects assets by purpose and active source', () => {
+  const imageDataUrl = 'data:image/png;base64,YQ==';
+  const ads = { ugcCharacterSource: 'upload', ugcModelImage: imageDataUrl, ugcProductCoverImage: imageDataUrl,
+    nonUgcConfigs: { product_led: { productAssets: [{ kind: 'page_preview', imageDataUrl }, { kind: 'mockup', imageDataUrl }] } } };
+  const prod = extractVideoStrategySnapshot(vmilEducation, ads, 'product_led').marketingBrief.assets;
+  assert.deepEqual(prod.hook.map(asset => asset.value.kind), ['cover', 'mockup']);
+  assert.deepEqual(prod.demonstration.map(asset => asset.value.kind), ['page_preview']);
+  assert.deepEqual(prod.cta.map(asset => asset.value.kind), ['cover', 'mockup']);
+  assert.equal(prod.proof.provenance, 'MISSING');
+  const ugc = extractVideoStrategySnapshot(vmilEducation, ads, 'human_led').marketingBrief.assets;
+  assert.deepEqual(ugc.hook.map(asset => asset.source), ['adsInputState.ugcProductCoverImage', 'adsInputState.ugcModelImage']);
+  assert.deepEqual(ugc.demonstration, []);
+});
+
+test('VMIL hardening reads UGC communication goal only from a current Human Led recommendation', () => {
+  const ads = { nonUgcConfigs: { product_led: { communicationGoal: 'Demo produk' } }, videoRecommendation: {
+    strategyFingerprint: buildVideoStrategyFingerprint(vmilEducation), recommendation: {
+      recommendedMode: 'human_led', strategicConfig: { communicationGoal: 'Bangun awareness guru' },
+    },
+  } };
+  assert.equal(extractVideoStrategySnapshot(vmilEducation, ads, 'human_led').marketingBrief.communicationGoal.value, 'Bangun awareness guru');
+  assert.equal(extractVideoStrategySnapshot(vmilEducation, ads, 'product_led').marketingBrief.communicationGoal.value, 'Demo produk');
+  ads.videoRecommendation.recommendation.recommendedMode = 'motion_led';
+  assert.equal(extractVideoStrategySnapshot(vmilEducation, ads, 'human_led').marketingBrief.communicationGoal.provenance, 'MISSING');
+  ads.videoRecommendation.recommendation.recommendedMode = 'human_led';
+  ads.videoRecommendation.strategyFingerprint = 'stale';
+  assert.equal(extractVideoStrategySnapshot(vmilEducation, ads, 'human_led').marketingBrief.communicationGoal.provenance, 'MISSING');
+});
+
 test('VMIL provenance distinguishes education research, approved deliverables, and missing mechanism', () => {
   const project = createBaseUmkmProject(vmilEducation);
   const snapshot = extractVideoStrategySnapshot(project, undefined, 'human_led');
