@@ -56,17 +56,21 @@ import { buildRevisionPromptContext } from "@/utils/revisionPromptHelper";
 import {
   applyVideoRecommendationToConfig,
   buildNonUgcPromptPayload,
+  buildNonUgcSceneRegenPayload,
   buildVideoRecommendationPrompt,
   buildVideoStrategyFingerprint,
   computeModeOutputFingerprint,
+  createNonUgcMutationCoordinator,
   CREATIVE_STRATEGIES,
   extractVideoStrategySnapshot,
   isNonUgcProductionMode,
   isRecommendationStale,
   normalizeNonUgcConfigs,
   parseAndNormalizeNonUgcPack,
+  parseAndNormalizeNonUgcSingleScene,
   resolveInitialVideoMode,
   resolveModeProductionStatus,
+  resolveNonUgcPostMutationState,
   resolveSelectedVideoPackMode,
   validateVideoRecommendation,
   VIDEO_PRODUCTION_MODE_ORDER,
@@ -74,6 +78,7 @@ import {
   type NonUgcModeConfig,
   type NonUgcProductionMode,
   type NonUgcProductionPack,
+  type NonUgcSceneKey,
   type VideoProductionMode,
   type VideoProductionStatus,
   type VideoRecommendationRecord,
@@ -261,6 +266,12 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
   );
   const [nonUgcLoading, setNonUgcLoading] = React.useState<boolean>(false);
   const [nonUgcError, setNonUgcError] = React.useState<string | null>(null);
+  const [nonUgcRegenLoading, setNonUgcRegenLoading] = React.useState<
+    Partial<Record<NonUgcProductionMode, Partial<Record<NonUgcSceneKey, boolean>>>>
+  >({});
+  const [nonUgcRegenErrors, setNonUgcRegenErrors] = React.useState<
+    Partial<Record<NonUgcProductionMode, Partial<Record<NonUgcSceneKey, string | null>>>>
+  >({});
   const [videoProductionStatuses, setVideoProductionStatuses] = React.useState<Partial<Record<VideoProductionMode, VideoProductionStatus>>>(
     () => project?.adsInputState?.videoProductionStatuses ?? {}
   );
@@ -272,6 +283,24 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
   const lastLoadedProjectIdRef = React.useRef<string>(String(project?.id || project?.uid || ""));
   const recRequestTokenRef = React.useRef<number>(0);
   const nonUgcRequestTokenRef = React.useRef<number>(0);
+  const nonUgcCoordinatorRef = React.useRef(createNonUgcMutationCoordinator());
+  const latestVideoStateRef = React.useRef({
+    nonUgcConfigs,
+    nonUgcOutputs,
+    videoProductionStatuses,
+    videoRenderMetadata,
+    activeVideoMode,
+    selectedVideoPackMode,
+  });
+  latestVideoStateRef.current = {
+    nonUgcConfigs,
+    nonUgcOutputs,
+    videoProductionStatuses,
+    videoRenderMetadata,
+    activeVideoMode,
+    selectedVideoPackMode,
+  };
+  nonUgcCoordinatorRef.current.setActiveProject(activeProjectIdRef.current);
 
   // State for the 9 core fields
   const [platform, setPlatform] = React.useState<string>("Instagram Feed");
@@ -390,6 +419,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
 
     const nextProjId = String(project?.id || project?.uid || "");
     activeProjectIdRef.current = nextProjId;
+    nonUgcCoordinatorRef.current.setActiveProject(nextProjId);
     const isProjectSwitch = lastLoadedProjectIdRef.current !== nextProjId;
     if (isProjectSwitch) {
       lastLoadedProjectIdRef.current = nextProjId;
@@ -399,18 +429,34 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
       setNonUgcLoading(false);
       setVideoRecommendationError(null);
       setNonUgcError(null);
+      setNonUgcRegenLoading({});
+      setNonUgcRegenErrors({});
       if (!project?.adsInputState?.ugcOutput) setUgcOutput(null);
     }
 
     const ads = project?.adsInputState;
     if (ads || isProjectSwitch) {
-      setActiveVideoMode(resolveInitialVideoMode(ads));
-      setSelectedVideoPackMode(resolveSelectedVideoPackMode(ads));
+      const nextMode = resolveInitialVideoMode(ads);
+      const nextPackMode = resolveSelectedVideoPackMode(ads);
+      const nextCfgs = normalizeNonUgcConfigs(ads?.nonUgcConfigs, extractVideoStrategySnapshot(project, ads));
+      const nextOuts = ads?.nonUgcOutputs ?? {};
+      const nextStats = ads?.videoProductionStatuses ?? {};
+      const nextMeta = ads?.videoRenderMetadata ?? {};
+      setActiveVideoMode(nextMode);
+      setSelectedVideoPackMode(nextPackMode);
       setVideoRecommendation(ads?.videoRecommendation ?? null);
-      setNonUgcConfigs(normalizeNonUgcConfigs(ads?.nonUgcConfigs, extractVideoStrategySnapshot(project, ads)));
-      setNonUgcOutputs(ads?.nonUgcOutputs ?? {});
-      setVideoProductionStatuses(ads?.videoProductionStatuses ?? {});
-      setVideoRenderMetadata(ads?.videoRenderMetadata ?? {});
+      setNonUgcConfigs(nextCfgs);
+      setNonUgcOutputs(nextOuts);
+      setVideoProductionStatuses(nextStats);
+      setVideoRenderMetadata(nextMeta);
+      latestVideoStateRef.current = {
+        nonUgcConfigs: nextCfgs,
+        nonUgcOutputs: nextOuts,
+        videoProductionStatuses: nextStats,
+        videoRenderMetadata: nextMeta,
+        activeVideoMode: nextMode,
+        selectedVideoPackMode: nextPackMode,
+      };
     }
 
     if (project?.adsRecommendationsState) {
@@ -877,13 +923,13 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
         scene2Note,
         scene3Note,
 
-        activeVideoMode,
-        selectedVideoPackMode,
+        activeVideoMode: latestVideoStateRef.current.activeVideoMode,
+        selectedVideoPackMode: latestVideoStateRef.current.selectedVideoPackMode,
         videoRecommendation,
-        nonUgcConfigs,
-        nonUgcOutputs,
-        videoProductionStatuses,
-        videoRenderMetadata,
+        nonUgcConfigs: latestVideoStateRef.current.nonUgcConfigs,
+        nonUgcOutputs: latestVideoStateRef.current.nonUgcOutputs,
+        videoProductionStatuses: latestVideoStateRef.current.videoProductionStatuses,
+        videoRenderMetadata: latestVideoStateRef.current.videoRenderMetadata,
         ...inputUpdates,
       },
       adsRecommendationsState: recommendations,
@@ -891,7 +937,7 @@ export default function AdsContentStep({ project, onSaveProject }: AdsContentSte
       ...otherUpdates
     };
     const next = { ...project, ...dataToSave };
-    onSaveProject(generatedCarouselReview.current === carouselReviewFingerprint(next)
+    return onSaveProject(generatedCarouselReview.current === carouselReviewFingerprint(next)
       ? { ...dataToSave, outputRegistry: carouselOfferReview(next) } : dataToSave);
   };
 
@@ -2124,51 +2170,78 @@ Important rules:
   const handleGenerateNonUgcVideo = async (mode: NonUgcProductionMode) => {
     if (!isNonUgcProductionMode(mode)) return;
     const capturedProjectId = activeProjectIdRef.current;
+    if (nonUgcCoordinatorRef.current.isBusy(capturedProjectId, mode)) {
+      return;
+    }
+
     const requestToken = ++nonUgcRequestTokenRef.current;
     setNonUgcLoading(true);
     setNonUgcError(null);
+    let resolvedMutation: ReturnType<typeof resolveNonUgcPostMutationState> | null = null;
+
     try {
-      const cfg = nonUgcConfigs[mode];
-      const { prompt, systemInstruction } = buildNonUgcPromptPayload({
+      const outcome = await nonUgcCoordinatorRef.current.run({
+        projectId: capturedProjectId,
         mode,
-        config: cfg,
-        snapshot: videoStrategySnapshot,
-        campaignContext: getCampaignContext(),
-      });
-      const response = await generateAIContent(prompt, systemInstruction);
-      if (activeProjectIdRef.current !== capturedProjectId || nonUgcRequestTokenRef.current !== requestToken) {
-        return;
-      }
-
-      const parsed = safeParseJSON(response.text, null);
-      const pack = parseAndNormalizeNonUgcPack(parsed, mode, cfg);
-      const nextOutputs = { ...nonUgcOutputs, [mode]: pack };
-      const nextStatuses: Partial<Record<VideoProductionMode, VideoProductionStatus>> = {
-        ...videoProductionStatuses,
-        [mode]: "prompt_generated",
-      };
-      const nextRenderMeta = { ...videoRenderMetadata };
-      delete nextRenderMeta[mode];
-
-      setNonUgcOutputs(nextOutputs);
-      setVideoProductionStatuses(nextStatuses);
-      setVideoRenderMetadata(nextRenderMeta);
-      setSelectedVideoPackMode(mode);
-      setActiveSubTab("output");
-
-      saveStateToProject({
-        adsInputState: {
-          activeVideoMode: mode,
-          selectedVideoPackMode: mode,
-          nonUgcConfigs,
-          nonUgcOutputs: nextOutputs,
-          videoProductionStatuses: nextStatuses,
-          videoRenderMetadata: nextRenderMeta,
+        execute: async () => {
+          const cfg = latestVideoStateRef.current.nonUgcConfigs[mode];
+          const { prompt, systemInstruction } = buildNonUgcPromptPayload({
+            mode,
+            config: cfg,
+            snapshot: videoStrategySnapshot,
+            campaignContext: getCampaignContext(),
+          });
+          const response = await generateAIContent(prompt, systemInstruction);
+          if (activeProjectIdRef.current !== capturedProjectId || nonUgcRequestTokenRef.current !== requestToken) {
+            throw new Error("__STALE_REQUEST__");
+          }
+          const parsed = safeParseJSON(response.text, null);
+          return parseAndNormalizeNonUgcPack(parsed, mode, cfg);
+        },
+        persist: async (pack) => {
+          const latest = latestVideoStateRef.current;
+          resolvedMutation = resolveNonUgcPostMutationState({
+            mode,
+            nextPack: pack,
+            previousOutputs: latest.nonUgcOutputs,
+            previousStatuses: latest.videoProductionStatuses,
+            previousRenderMetadata: latest.videoRenderMetadata,
+            project,
+          });
+          return saveStateToProject({
+            adsInputState: {
+              activeVideoMode: mode,
+              selectedVideoPackMode: mode,
+              nonUgcConfigs: latest.nonUgcConfigs,
+              nonUgcOutputs: resolvedMutation.nextOutputs,
+              videoProductionStatuses: resolvedMutation.nextStatuses,
+              videoRenderMetadata: resolvedMutation.nextRenderMetadata,
+            },
+          });
+        },
+        commit: () => {
+          if (!resolvedMutation) return;
+          latestVideoStateRef.current = {
+            ...latestVideoStateRef.current,
+            nonUgcOutputs: resolvedMutation.nextOutputs,
+            videoProductionStatuses: resolvedMutation.nextStatuses,
+            videoRenderMetadata: resolvedMutation.nextRenderMetadata,
+            selectedVideoPackMode: mode,
+          };
+          setNonUgcOutputs(resolvedMutation.nextOutputs);
+          setVideoProductionStatuses(resolvedMutation.nextStatuses);
+          setVideoRenderMetadata(resolvedMutation.nextRenderMetadata);
+          setNonUgcRegenErrors((prev) => ({ ...prev, [mode]: {} }));
+          setSelectedVideoPackMode(mode);
+          setActiveSubTab("output");
         },
       });
-      toast.success(`Paket Produksi ${VIDEO_PRODUCTION_MODES[mode].shortLabel} (3 Scene Google Flow) berhasil dibuat!`);
+
+      if (outcome.status === "committed") {
+        toast.success(`Paket Produksi ${VIDEO_PRODUCTION_MODES[mode].shortLabel} (3 Scene Google Flow) berhasil dibuat!`);
+      }
     } catch (err: any) {
-      if (activeProjectIdRef.current !== capturedProjectId || nonUgcRequestTokenRef.current !== requestToken) {
+      if (err?.message === "__STALE_REQUEST__" || activeProjectIdRef.current !== capturedProjectId || nonUgcRequestTokenRef.current !== requestToken) {
         return;
       }
       const message = err?.message || `Gagal membuat paket video ${VIDEO_PRODUCTION_MODES[mode].shortLabel}.`;
@@ -2177,6 +2250,123 @@ Important rules:
     } finally {
       if (activeProjectIdRef.current === capturedProjectId && nonUgcRequestTokenRef.current === requestToken) {
         setNonUgcLoading(false);
+      }
+    }
+  };
+
+  const handleRegenerateNonUgcScene = async (mode: NonUgcProductionMode, sceneKey: NonUgcSceneKey) => {
+    if (!isNonUgcProductionMode(mode)) return;
+    const capturedProjectId = activeProjectIdRef.current;
+    const existingPack = latestVideoStateRef.current.nonUgcOutputs[mode];
+    if (!existingPack?.script?.[sceneKey]) {
+      toast.error(`Belum ada output ${VIDEO_PRODUCTION_MODES[mode].shortLabel} yang dapat diregenerasi.`);
+      return;
+    }
+    if (nonUgcCoordinatorRef.current.isBusy(capturedProjectId, mode)) {
+      return;
+    }
+
+    const requestToken = ++nonUgcRequestTokenRef.current;
+    setNonUgcRegenLoading((prev) => ({
+      ...prev,
+      [mode]: { ...(prev[mode] || {}), [sceneKey]: true },
+    }));
+    setNonUgcRegenErrors((prev) => ({
+      ...prev,
+      [mode]: { ...(prev[mode] || {}), [sceneKey]: null },
+    }));
+
+    let resolvedMutation: ReturnType<typeof resolveNonUgcPostMutationState> | null = null;
+
+    try {
+      const outcome = await nonUgcCoordinatorRef.current.run({
+        projectId: capturedProjectId,
+        mode,
+        execute: async () => {
+          const latest = latestVideoStateRef.current;
+          const cfg = latest.nonUgcConfigs[mode];
+          const prevPack = latest.nonUgcOutputs[mode] || existingPack;
+          const revisionNote =
+            sceneKey === "scene1" ? cfg.scene1Note : sceneKey === "scene2" ? cfg.scene2Note : cfg.scene3Note;
+          const { prompt, systemInstruction } = buildNonUgcSceneRegenPayload({
+            mode,
+            sceneKey,
+            config: cfg,
+            previousPack: prevPack,
+            snapshot: videoStrategySnapshot,
+            campaignContext: getCampaignContext(),
+            revisionNote,
+          });
+          const response = await generateAIContent(prompt, systemInstruction);
+          if (activeProjectIdRef.current !== capturedProjectId || nonUgcRequestTokenRef.current !== requestToken) {
+            throw new Error("__STALE_REQUEST__");
+          }
+          const parsed = safeParseJSON(response.text, null);
+          const currentLatestPack = latestVideoStateRef.current.nonUgcOutputs[mode] || prevPack;
+          return parseAndNormalizeNonUgcSingleScene({
+            raw: parsed,
+            mode,
+            sceneKey,
+            config: latestVideoStateRef.current.nonUgcConfigs[mode],
+            previousPack: currentLatestPack,
+          });
+        },
+        persist: async (updatedPack) => {
+          const latest = latestVideoStateRef.current;
+          resolvedMutation = resolveNonUgcPostMutationState({
+            mode,
+            nextPack: updatedPack,
+            previousOutputs: latest.nonUgcOutputs,
+            previousStatuses: latest.videoProductionStatuses,
+            previousRenderMetadata: latest.videoRenderMetadata,
+            project,
+          });
+          return saveStateToProject({
+            adsInputState: {
+              activeVideoMode: latest.activeVideoMode,
+              selectedVideoPackMode: latest.selectedVideoPackMode,
+              nonUgcConfigs: latest.nonUgcConfigs,
+              nonUgcOutputs: resolvedMutation.nextOutputs,
+              videoProductionStatuses: resolvedMutation.nextStatuses,
+              videoRenderMetadata: resolvedMutation.nextRenderMetadata,
+            },
+          });
+        },
+        commit: () => {
+          if (!resolvedMutation) return;
+          latestVideoStateRef.current = {
+            ...latestVideoStateRef.current,
+            nonUgcOutputs: resolvedMutation.nextOutputs,
+            videoProductionStatuses: resolvedMutation.nextStatuses,
+            videoRenderMetadata: resolvedMutation.nextRenderMetadata,
+          };
+          setNonUgcOutputs(resolvedMutation.nextOutputs);
+          setVideoProductionStatuses(resolvedMutation.nextStatuses);
+          setVideoRenderMetadata(resolvedMutation.nextRenderMetadata);
+          setNonUgcError(null);
+        },
+      });
+
+      if (outcome.status === "committed") {
+        const sceneTitle = existingPack.script[sceneKey]?.title || sceneKey;
+        toast.success(`${sceneTitle} berhasil di-regenerate!`);
+      }
+    } catch (err: any) {
+      if (err?.message === "__STALE_REQUEST__" || activeProjectIdRef.current !== capturedProjectId || nonUgcRequestTokenRef.current !== requestToken) {
+        return;
+      }
+      const message = err?.message || `Gagal regenerate ${sceneKey}. Output sebelumnya tetap dipertahankan.`;
+      setNonUgcRegenErrors((prev) => ({
+        ...prev,
+        [mode]: { ...(prev[mode] || {}), [sceneKey]: message },
+      }));
+      handleAIError(err, `Gagal regenerate ${sceneKey}.`);
+    } finally {
+      if (activeProjectIdRef.current === capturedProjectId && nonUgcRequestTokenRef.current === requestToken) {
+        setNonUgcRegenLoading((prev) => ({
+          ...prev,
+          [mode]: { ...(prev[mode] || {}), [sceneKey]: false },
+        }));
       }
     }
   };
@@ -4362,14 +4552,25 @@ Important rules:
                   setActiveSubTab={setActiveSubTab}
                   config={nonUgcConfigs[activeVideoMode]}
                   onChangeConfig={(updater) => {
-                    const updatedModeCfg = updater(nonUgcConfigs[activeVideoMode]);
-                    const nextConfigs = { ...nonUgcConfigs, [activeVideoMode]: updatedModeCfg };
+                    const baseCfg = latestVideoStateRef.current.nonUgcConfigs[activeVideoMode];
+                    const updatedModeCfg = updater(baseCfg);
+                    const nextConfigs = { ...latestVideoStateRef.current.nonUgcConfigs, [activeVideoMode]: updatedModeCfg };
+                    latestVideoStateRef.current.nonUgcConfigs = nextConfigs;
                     setNonUgcConfigs(nextConfigs);
                     saveStateToProject({ adsInputState: { nonUgcConfigs: nextConfigs } });
                   }}
                   output={activeNonUgcOutput}
                   loading={nonUgcLoading}
                   onGenerate={() => handleGenerateNonUgcVideo(activeVideoMode)}
+                  onRegenerateScene={(sceneKey) => handleRegenerateNonUgcScene(activeVideoMode, sceneKey)}
+                  regenerateSceneLoading={nonUgcRegenLoading[activeVideoMode]}
+                  regenerateSceneErrors={nonUgcRegenErrors[activeVideoMode]}
+                  onDismissSceneError={(sceneKey) =>
+                    setNonUgcRegenErrors((prev) => ({
+                      ...prev,
+                      [activeVideoMode]: { ...(prev[activeVideoMode] || {}), [sceneKey]: null },
+                    }))
+                  }
                   strategySnapshot={videoStrategySnapshot}
                   productionStatus={videoModeStatuses[activeVideoMode] ?? "not_generated"}
                   isVideoReviewed={Boolean(videoModeReviewedMap[activeVideoMode])}

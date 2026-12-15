@@ -19,6 +19,10 @@ const {
   normalizeNonUgcConfigs,
   buildNonUgcPromptPayload,
   parseAndNormalizeNonUgcPack,
+  buildNonUgcSceneRegenPayload,
+  parseAndNormalizeNonUgcSingleScene,
+  resolveNonUgcPostMutationState,
+  createNonUgcMutationCoordinator,
   buildNonUgcSceneScriptText,
   buildNonUgcSceneVideoPrompt,
   buildNonUgcAllImagePromptsText,
@@ -2405,6 +2409,746 @@ test("MQ10: Legacy/existing project normalization, backup roundtrip & Campaign P
   assert.equal(resolvedPack.items.length, 1);
   assert.equal(resolvedPack.items[0].scenes.length, 3);
 });
+
+function buildMockedSingleSceneRegenResponse({
+  mode,
+  sceneKey,
+  withVoiceover = true,
+  visualTag = "Revisi Tajam",
+  spokenOverride,
+}) {
+  const objective = sceneKey === "scene1" ? "Hook" : sceneKey === "scene2" ? "Solution" : "CTA";
+  const title =
+    sceneKey === "scene1"
+      ? "Scene 1: Hook (8 Detik)"
+      : sceneKey === "scene2"
+      ? "Scene 2: Solution (8 Detik)"
+      : "Scene 3: CTA (8 Detik)";
+  const defaultSpoken =
+    sceneKey === "scene1"
+      ? "Jam sembilan malam bayi masih gelisah karena sinyal kantuk telat terbaca?"
+      : sceneKey === "scene2"
+      ? "Checklist lima belas menit di ebook ini menuntun urutan lampu redup hingga bayi terlelap."
+      : "Buka halaman pratinjau ebook sekarang dan coba alur malam pertamanya di rumah.";
+  const spoken = spokenOverride !== undefined ? spokenOverride : withVoiceover ? defaultSpoken : "";
+
+  const visualDesc =
+    mode === "product_led"
+      ? `[${visualTag}] Concept mockup ilustrasi tablet sage-krem menampilkan halaman checklist tidur bayi di meja kayu kamar hangat dengan fokus lebih dekat.`
+      : mode === "motion_led"
+      ? `[${visualTag}] Animasi motion graphic tipografi editorial krem dan sage-hijau yang membandingkan jam tidur kacau vs alur tenang tiga langkah.`
+      : `[${visualTag}] Adegan situasional ibu berkardigan krem di kamar bayi sage-krem redup menenangkan bayi sebelum memindahkan ke boks kayu.`;
+
+  const visualEn =
+    mode === "product_led"
+      ? `A 9:16 vertical crisp close-up concept mockup of a sage-green and cream tablet resting on a warm wooden nursery side table showing the updated baby sleep checklist page (${visualTag}), warm lamp glow, clean top safe-zone`
+      : mode === "motion_led"
+      ? `A 9:16 vertical kinetic editorial motion graphic on a warm soft cream backdrop with sage-green geometric cards illustrating updated baby sleep timing (${visualTag}), crisp safe-zone margin`
+      : `A 9:16 vertical cinematic warm shot of an Indonesian mother in a cream cotton cardigan inside the softly lit sage-and-cream nursery gently soothing her sleepy baby beside a warm wooden crib (${visualTag})`;
+
+  const cam =
+    sceneKey === "scene1"
+      ? "Gentle 3-second push-in keeping upper safe-zone clean"
+      : sceneKey === "scene2"
+      ? "Smooth 4-second vertical tilt across checklist highlights"
+      : "Steady 3-second pull-back holding clean centered CTA space";
+
+  const music =
+    sceneKey === "scene1"
+      ? "Warm soft piano & gentle acoustic lullaby bed entering subtly in warm calm tempo"
+      : sceneKey === "scene2"
+      ? "Warm soft piano & gentle acoustic lullaby bed continuing seamlessly with steady chord support"
+      : "Warm soft piano & gentle acoustic lullaby bed resolving warmly into a reassuring cadence";
+
+  const sfx =
+    sceneKey === "scene1"
+      ? "Quiet evening room ambience and soft clock chime accent"
+      : sceneKey === "scene2"
+      ? "Subtle UI page glide and soft warm chime transition"
+      : "Soft paper rustle and warm gentle bell resolution";
+
+  const narrationDirective = withVoiceover
+    ? mode === "story_led"
+      ? "Off-screen Indonesian narration with natural Indonesian pronunciation, warm empathetic young-mother vocal character and steady calm tempo, synchronized with the visual beats (no forced character lip-sync)"
+      : mode === "product_led"
+      ? "Indonesian product narration with natural Indonesian pronunciation, warm calm parent-mentor vocal character and steady base tempo, synchronized with the product demonstration (no talking-head lip-sync)"
+      : "Indonesian voiceover with natural Indonesian pronunciation, warm clear vocal character and steady base tempo, synchronized with the motion graphic beats (no talking-head lip-sync)"
+    : "Instrumental background music and sound effects only, no narrator, no spoken dialogue, no lip-sync";
+
+  const flowPrompt = withVoiceover
+    ? `${visualEn}. Camera direction: ${cam}. Audio: ${narrationDirective}. Spoken script (Indonesian): "${spoken}". Music direction: ${music}. SFX direction: ${sfx}. Duration: 8 seconds.`
+    : `${visualEn}. Camera direction: ${cam}. Audio: ${narrationDirective}. Music direction: ${music}. SFX direction: ${sfx}. Duration: 8 seconds.`;
+
+  return {
+    scene: {
+      title,
+      objective,
+      durationSeconds: 8,
+      visualDescription: visualDesc,
+      cameraDirection: cam,
+      imagePrompt: `${visualEn}, high-craft studio aesthetic --ar 9:16`,
+      googleFlowPrompt: flowPrompt,
+      spokenScript: spoken,
+      audioDirection: withVoiceover
+        ? "Suara narator perempuan muda hangat empatik dengan artikulasi Bahasa Indonesia natural dan tempo stabil"
+        : "Instrumen piano lembut dan SFX aksen halus tanpa narasi atau dialog lisan",
+      musicDirection: music,
+      sfxDirection: sfx,
+      overlayText: sceneKey === "scene1" ? "Sinyal Kantuk Sering Terlewat?" : sceneKey === "scene2" ? "Alur Checklist 15 Menit" : "Coba Panduan Malam Ini",
+      subtitleText: spoken,
+      editingNotes: `[${visualTag}] Pasang overlay teks di area safe-zone dengan continuous warm piano music bed.`,
+      assetChecklist: ["Mockup / referensi visual sesuai scene", "Continuous piano bed"],
+    },
+  };
+}
+
+test("RG01: Generate ulang semua scene Non-UGC memiliki konfirmasi inline, mempertahankan output lama saat gagal, dan mengganti seluruh paket saat valid", () => {
+  const nonUgcSource = readSource("src/components/workflow/NonUgcVideoStudio.tsx");
+  const adsStepSource = readSource("src/components/workflow/AdsContentStep.tsx");
+
+  assert.ok(nonUgcSource.includes("Generate Ulang Semua"));
+  assert.ok(nonUgcSource.includes("confirmRegenerateAll"));
+  assert.ok(nonUgcSource.includes("Ya, Generate Ulang Semua"));
+  assert.ok(!nonUgcSource.includes("window.confirm("));
+  assert.ok(!adsStepSource.includes("window.confirm("));
+
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  for (const mode of ["product_led", "motion_led", "story_led"]) {
+    const cfg = {
+      ...createDefaultNonUgcConfig(mode, snapshot),
+      audioMode: "voiceover_id",
+    };
+    const initialPack = parseAndNormalizeNonUgcPack(
+      buildBabySleepMockedAiResponse(mode, "product_proof", true),
+      mode,
+      cfg
+    );
+    const payload = buildNonUgcPromptPayload({
+      mode,
+      config: cfg,
+      snapshot,
+      campaignContext: "KONTEKS",
+    });
+    assert.ok(payload.prompt.includes(cfg.productTitle));
+
+    const regeneratedRaw = buildBabySleepMockedAiResponse(mode, "problem_solution", true);
+    regeneratedRaw.script.scene1.overlayText = `Versi Baru ${mode}`;
+    const regeneratedPack = parseAndNormalizeNonUgcPack(regeneratedRaw, mode, {
+      ...cfg,
+      creativeStrategy: "problem_solution",
+    });
+
+    assert.equal(regeneratedPack.mode, mode);
+    assert.equal(regeneratedPack.creativeStrategy, "problem_solution");
+    assert.equal(regeneratedPack.script.scene1.overlayText, `Versi Baru ${mode}`);
+    assert.notEqual(initialPack.script.scene1.overlayText, regeneratedPack.script.scene1.overlayText);
+  }
+});
+
+test("RG02: Regenerate Scene 1, Scene 2, dan Scene 3 secara individual berjalan pada Product Led, Motion Led, dan Story Led", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+
+  for (const mode of ["product_led", "motion_led", "story_led"]) {
+    const cfg = {
+      ...createDefaultNonUgcConfig(mode, snapshot),
+      audioMode: "voiceover_id",
+    };
+    const initialPack = parseAndNormalizeNonUgcPack(
+      buildBabySleepMockedAiResponse(mode, "problem_solution", true),
+      mode,
+      cfg
+    );
+
+    for (const sceneKey of ["scene1", "scene2", "scene3"]) {
+      const payload = buildNonUgcSceneRegenPayload({
+        mode,
+        sceneKey,
+        config: { ...cfg, [`${sceneKey}Note`]: `Pertajam visual ${sceneKey}` },
+        previousPack: initialPack,
+        snapshot,
+        campaignContext: "KONTEKS PRODUK BAYI",
+      });
+
+      assert.ok(payload.systemInstruction.includes(`Regenerate ONLY "${sceneKey}"`));
+      assert.ok(payload.prompt.includes(`TARGET SCENE YANG AKAN DI-REGENERATE (${sceneKey.toUpperCase()})`));
+
+      const updatedPack = parseAndNormalizeNonUgcSingleScene({
+        raw: buildMockedSingleSceneRegenResponse({
+          mode,
+          sceneKey,
+          withVoiceover: true,
+          visualTag: `Regen-${sceneKey}`,
+        }),
+        mode,
+        sceneKey,
+        config: cfg,
+        previousPack: initialPack,
+      });
+
+      assert.ok(updatedPack.script[sceneKey].visualDescription.includes(`Regen-${sceneKey}`));
+      assert.equal(updatedPack.script[sceneKey].durationSeconds, 8);
+      assert.equal(
+        updatedPack.googleFlowPrompts[`${sceneKey}Prompt`],
+        updatedPack.script[sceneKey].googleFlowPrompt
+      );
+    }
+  }
+});
+
+test("RG03: Integrity scene lain tetap IDENTIK saat melakukan regenerate 1 scene target", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const cfg = createDefaultNonUgcConfig("product_led", snapshot);
+  const initialPack = parseAndNormalizeNonUgcPack(
+    buildBabySleepMockedAiResponse("product_led", "product_proof", true),
+    "product_led",
+    cfg
+  );
+
+  for (const targetKey of ["scene1", "scene2", "scene3"]) {
+    const nextPack = parseAndNormalizeNonUgcSingleScene({
+      raw: buildMockedSingleSceneRegenResponse({
+        mode: "product_led",
+        sceneKey: targetKey,
+        withVoiceover: true,
+        visualTag: `Only-${targetKey}`,
+      }),
+      mode: "product_led",
+      sceneKey: targetKey,
+      config: cfg,
+      previousPack: initialPack,
+    });
+
+    for (const key of ["scene1", "scene2", "scene3"]) {
+      const promptKey = `${key}Prompt`;
+      if (key === targetKey) {
+        assert.notEqual(nextPack.script[key].visualDescription, initialPack.script[key].visualDescription);
+        assert.notEqual(nextPack.googleFlowPrompts[promptKey], initialPack.googleFlowPrompts[promptKey]);
+      } else {
+        assert.deepEqual(nextPack.script[key], initialPack.script[key]);
+        assert.equal(nextPack.googleFlowPrompts[promptKey], initialPack.googleFlowPrompts[promptKey]);
+      }
+    }
+  }
+});
+
+test("RG04: Catatan revisi dikirim ke AI jika diisi, meningkatkan kualitas tanpa ubah konsep jika kosong, dan UI memakai config.sceneXNote tanpa state duplikat", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const cfg = createDefaultNonUgcConfig("story_led", snapshot);
+  const pack = parseAndNormalizeNonUgcPack(
+    buildBabySleepMockedAiResponse("story_led", "problem_solution", true),
+    "story_led",
+    cfg
+  );
+
+  const withNote = buildNonUgcSceneRegenPayload({
+    mode: "story_led",
+    sceneKey: "scene2",
+    config: { ...cfg, scene2Note: "Buat transisi lampu redup lebih tenang dan fokus ke tablet checklist" },
+    previousPack: pack,
+    snapshot,
+    campaignContext: "KONTEKS",
+  });
+  assert.ok(withNote.prompt.includes("Buat transisi lampu redup lebih tenang dan fokus ke tablet checklist"));
+  assert.ok(withNote.systemInstruction.includes("Terapkan catatan revisi pengguna secara presisi"));
+
+  const withoutNote = buildNonUgcSceneRegenPayload({
+    mode: "story_led",
+    sceneKey: "scene2",
+    config: { ...cfg, scene2Note: "   " },
+    previousPack: pack,
+    snapshot,
+    campaignContext: "KONTEKS",
+  });
+  assert.ok(withoutNote.systemInstruction.includes("TANPA mengubah konsep utama"));
+  assert.ok(withoutNote.prompt.includes("tanpa mengubah konsep utama"));
+
+  const uiSource = readSource("src/components/workflow/NonUgcVideoStudio.tsx");
+  assert.ok(uiSource.includes("Revisi &amp; Regenerate Scene"));
+  assert.ok(uiSource.includes("Regenerate Scene Ini"));
+  assert.ok(uiSource.includes("config.scene1Note"));
+  assert.ok(uiSource.includes("config.scene2Note"));
+  assert.ok(uiSource.includes("config.scene3Note"));
+  assert.ok(!uiSource.includes("useState<Record<NonUgcSceneKey, string>>"));
+});
+
+test("RG05: Visual & audio continuity terjaga — neighbor scene context, standalone descriptor, konsistensi narator/musik, creativeStrategy & audioMode terkunci", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const initialCfg = {
+    ...createDefaultNonUgcConfig("story_led", snapshot),
+    creativeStrategy: "storytelling",
+    audioMode: "voiceover_id",
+    musicVibe: "Warm acoustic lullaby piano",
+  };
+  const pack = parseAndNormalizeNonUgcPack(
+    buildBabySleepMockedAiResponse("story_led", "storytelling", true),
+    "story_led",
+    initialCfg
+  );
+
+  // Even if caller config temporarily drifted, single-scene regen preserves pack's creativeStrategy & audioMode
+  const driftedCfg = {
+    ...initialCfg,
+    creativeStrategy: "product_proof",
+    audioMode: "music_sfx_only",
+  };
+
+  const payload = buildNonUgcSceneRegenPayload({
+    mode: "story_led",
+    sceneKey: "scene2",
+    config: driftedCfg,
+    previousPack: pack,
+    snapshot,
+    campaignContext: "KONTEKS",
+  });
+
+  assert.ok(payload.prompt.includes("[SCENE1 — SCENE SEBELUMNYA"));
+  assert.ok(payload.prompt.includes("[SCENE3 — SCENE SESUDAHNYA"));
+  assert.ok(payload.systemInstruction.includes("NEVER use bare lazy phrases"));
+  assert.ok(payload.systemInstruction.includes("EXACT same narrator vocal character"));
+  assert.ok(payload.systemInstruction.includes(`creativeStrategy "storytelling", audioMode "voiceover_id"`));
+
+  const nextPack = parseAndNormalizeNonUgcSingleScene({
+    raw: buildMockedSingleSceneRegenResponse({
+      mode: "story_led",
+      sceneKey: "scene2",
+      withVoiceover: true,
+      visualTag: "Continuity-Check",
+    }),
+    mode: "story_led",
+    sceneKey: "scene2",
+    config: driftedCfg,
+    previousPack: pack,
+  });
+
+  assert.equal(nextPack.creativeStrategy, "storytelling");
+  assert.equal(nextPack.audioMode, "voiceover_id");
+  assert.ok(nextPack.script.scene2.spokenScript.length > 0);
+  assert.ok(nextPack.script.scene2.imagePrompt.includes("--ar 9:16"));
+});
+
+test("RG06: Regenerate 1 scene pada mode Music + SFX Only menjaga spokenScript kosong dan menolak sisipan dialog/lip-sync", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const cfg = {
+    ...createDefaultNonUgcConfig("motion_led", snapshot),
+    audioMode: "music_sfx_only",
+  };
+  const pack = parseAndNormalizeNonUgcPack(
+    buildBabySleepMockedAiResponse("motion_led", "education_first", false),
+    "motion_led",
+    cfg
+  );
+
+  const payload = buildNonUgcSceneRegenPayload({
+    mode: "motion_led",
+    sceneKey: "scene1",
+    config: cfg,
+    previousPack: pack,
+    snapshot,
+    campaignContext: "KONTEKS",
+  });
+  assert.ok(payload.systemInstruction.includes("no narrator, no spoken dialogue, no lip-sync"));
+
+  const validNext = parseAndNormalizeNonUgcSingleScene({
+    raw: buildMockedSingleSceneRegenResponse({
+      mode: "motion_led",
+      sceneKey: "scene1",
+      withVoiceover: false,
+      visualTag: "NoVO-Clean",
+    }),
+    mode: "motion_led",
+    sceneKey: "scene1",
+    config: cfg,
+    previousPack: pack,
+  });
+  assert.equal(validNext.script.scene1.spokenScript, "");
+  assert.ok(validNext.googleFlowPrompts.scene1Prompt.toLowerCase().includes("no narrator"));
+
+  const badWithDialogue = buildMockedSingleSceneRegenResponse({
+    mode: "motion_led",
+    sceneKey: "scene1",
+    withVoiceover: false,
+    spokenOverride: "Ini kalimat terlarang saat mode tanpa voiceover.",
+  });
+  assert.throws(
+    () =>
+      parseAndNormalizeNonUgcSingleScene({
+        raw: badWithDialogue,
+        mode: "motion_led",
+        sceneKey: "scene1",
+        config: cfg,
+        previousPack: pack,
+      }),
+    /Music \+ SFX Only|spokenScript/i
+  );
+});
+
+test("RG07: Output lama aman saat AI gagal validasi ATAU saat persist ke project gagal", async () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const cfg = createDefaultNonUgcConfig("product_led", snapshot);
+  const initialPack = parseAndNormalizeNonUgcPack(
+    buildBabySleepMockedAiResponse("product_led", "product_proof", true),
+    "product_led",
+    cfg
+  );
+
+  let committedPack = initialPack;
+  const coordinator = createNonUgcMutationCoordinator();
+  coordinator.setActiveProject("proj-safe");
+
+  // Case 1: AI throws or returns invalid 12s duration
+  await assert.rejects(
+    () =>
+      coordinator.run({
+        projectId: "proj-safe",
+        mode: "product_led",
+        execute: async () => {
+          const invalid = buildMockedSingleSceneRegenResponse({ mode: "product_led", sceneKey: "scene2" });
+          invalid.scene.durationSeconds = 12;
+          return parseAndNormalizeNonUgcSingleScene({
+            raw: invalid,
+            mode: "product_led",
+            sceneKey: "scene2",
+            config: cfg,
+            previousPack: committedPack,
+          });
+        },
+        persist: () => true,
+        commit: (res) => {
+          committedPack = res;
+        },
+      }),
+    /8 detik|durasi/i
+  );
+  assert.deepEqual(committedPack, initialPack);
+  assert.equal(coordinator.isBusy("proj-safe", "product_led"), false);
+
+  // Case 2: Storage persist returns false -> commit MUST NOT run, old pack intact
+  let commitCalled = false;
+  await assert.rejects(
+    () =>
+      coordinator.run({
+        projectId: "proj-safe",
+        mode: "product_led",
+        execute: async () =>
+          parseAndNormalizeNonUgcSingleScene({
+            raw: buildMockedSingleSceneRegenResponse({
+              mode: "product_led",
+              sceneKey: "scene2",
+              visualTag: "Persist-Fail-Test",
+            }),
+            mode: "product_led",
+            sceneKey: "scene2",
+            config: cfg,
+            previousPack: committedPack,
+          }),
+        persist: async () => false,
+        commit: (res) => {
+          commitCalled = true;
+          committedPack = res;
+        },
+      }),
+    /menyimpan/i
+  );
+  assert.equal(commitCalled, false);
+  assert.deepEqual(committedPack, initialPack);
+  assert.equal(coordinator.isBusy("proj-safe", "product_led"), false);
+});
+
+test("RG08: Mencegah request bersamaan dan double-click pada mode & project yang sama", async () => {
+  const coordinator = createNonUgcMutationCoordinator();
+  coordinator.setActiveProject("proj-lock");
+
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+
+  const firstRun = coordinator.run({
+    projectId: "proj-lock",
+    mode: "story_led",
+    execute: async () => {
+      await firstGate;
+      return "first-result";
+    },
+    persist: () => true,
+    commit: () => {},
+  });
+
+  assert.equal(coordinator.isBusy("proj-lock", "story_led"), true);
+  assert.equal(coordinator.isBusy("proj-lock", "product_led"), false);
+
+  let secondExecuted = false;
+  const secondRun = await coordinator.run({
+    projectId: "proj-lock",
+    mode: "story_led",
+    execute: async () => {
+      secondExecuted = true;
+      return "second-result";
+    },
+    persist: () => true,
+    commit: () => {},
+  });
+
+  assert.equal(secondRun.status, "ignored_concurrent");
+  assert.equal(secondExecuted, false);
+
+  releaseFirst();
+  const firstResult = await firstRun;
+  assert.equal(firstResult.status, "committed");
+  assert.equal(coordinator.isBusy("proj-lock", "story_led"), false);
+
+  const studioSource = readSource("src/components/workflow/NonUgcVideoStudio.tsx");
+  assert.ok(studioSource.includes("const isBusy = loading || isAnySceneRegenerating;"));
+  assert.ok(studioSource.includes("disabled={isBusy || !onRegenerateScene}"));
+});
+
+test("RG09: Isolasi project switch dan mode produksi menjaga state tetap sinkron tanpa cross-contamination", async () => {
+  const coordinator = createNonUgcMutationCoordinator();
+  coordinator.setActiveProject("proj-A");
+
+  let releaseA;
+  const gateA = new Promise((resolve) => {
+    releaseA = resolve;
+  });
+  let committedA = false;
+  let persistedA = false;
+
+  const runA = coordinator.run({
+    projectId: "proj-A",
+    mode: "product_led",
+    execute: async () => {
+      await gateA;
+      return "pack-A";
+    },
+    persist: () => {
+      persistedA = true;
+      return true;
+    },
+    commit: () => {
+      committedA = true;
+    },
+  });
+
+  // Switch active project mid-flight
+  coordinator.setActiveProject("proj-B");
+  releaseA();
+  const resA = await runA;
+  assert.equal(resA.status, "ignored_stale");
+  assert.equal(persistedA, false);
+  assert.equal(committedA, false);
+
+  // Check mode isolation on resolveNonUgcPostMutationState
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const cfgProduct = { ...createDefaultNonUgcConfig("product_led", snapshot), audioMode: "voiceover_id" };
+  const cfgMotion = { ...createDefaultNonUgcConfig("motion_led", snapshot), audioMode: "voiceover_id" };
+  const packProduct = parseAndNormalizeNonUgcPack(
+    buildBabySleepMockedAiResponse("product_led", "product_proof", true),
+    "product_led",
+    cfgProduct
+  );
+  const packMotion = parseAndNormalizeNonUgcPack(
+    buildBabySleepMockedAiResponse("motion_led", "education_first", true),
+    "motion_led",
+    cfgMotion
+  );
+  const nextProduct = parseAndNormalizeNonUgcSingleScene({
+    raw: buildMockedSingleSceneRegenResponse({ mode: "product_led", sceneKey: "scene1", visualTag: "IsoCheck" }),
+    mode: "product_led",
+    sceneKey: "scene1",
+    config: cfgProduct,
+    previousPack: packProduct,
+  });
+
+  const postState = resolveNonUgcPostMutationState({
+    mode: "product_led",
+    nextPack: nextProduct,
+    previousOutputs: { product_led: packProduct, motion_led: packMotion },
+    previousStatuses: { product_led: "video_rendered", motion_led: "video_rendered", human_led: "video_rendered" },
+    previousRenderMetadata: {
+      product_led: { rendered: true, renderedAt: "2026-01-01T00:00:00.000Z" },
+      motion_led: { rendered: true, renderedAt: "2026-01-01T00:00:00.000Z" },
+    },
+    project,
+  });
+
+  assert.deepEqual(postState.nextOutputs.motion_led, packMotion);
+  assert.equal(postState.nextStatuses.motion_led, "video_rendered");
+  assert.equal(postState.nextStatuses.human_led, "video_rendered");
+
+  const adsStepSource = readSource("src/components/workflow/AdsContentStep.tsx");
+  assert.ok(adsStepSource.includes("latestVideoStateRef"));
+  assert.ok(adsStepSource.includes("nonUgcCoordinatorRef.current.setActiveProject"));
+});
+
+test("RG10: Output scene hasil regenerate sinkron ke Audio & Narasi, Copy All, Google Flow, Campaign Pack & project backup", async () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const cfg = createDefaultNonUgcConfig("product_led", snapshot);
+  const initialPack = parseAndNormalizeNonUgcPack(
+    buildBabySleepMockedAiResponse("product_led", "product_proof", true),
+    "product_led",
+    cfg
+  );
+
+  const uniqueSpoken = "Bayi mengucek mata malam ini? Checklist halaman tiga siap memandu Anda tenang.";
+  const nextPack = parseAndNormalizeNonUgcSingleScene({
+    raw: buildMockedSingleSceneRegenResponse({
+      mode: "product_led",
+      sceneKey: "scene2",
+      withVoiceover: true,
+      visualTag: "Sync-Propagate",
+      spokenOverride: uniqueSpoken,
+    }),
+    mode: "product_led",
+    sceneKey: "scene2",
+    config: cfg,
+    previousPack: initialPack,
+  });
+
+  const scene2VideoPrompt = buildNonUgcSceneVideoPrompt(nextPack.script.scene2, nextPack, cfg);
+  const scene2ScriptText = buildNonUgcSceneScriptText(nextPack.script.scene2, nextPack, cfg);
+  const allImgPrompts = buildNonUgcAllImagePromptsText(nextPack);
+  const allVidPrompts = buildNonUgcAllVideoPromptsText(nextPack, cfg);
+  const fullPackText = buildNonUgcFullPackText(nextPack, cfg);
+
+  assert.ok(scene2VideoPrompt.includes(uniqueSpoken));
+  assert.ok(scene2ScriptText.includes(uniqueSpoken));
+  assert.ok(allImgPrompts.includes("Sync-Propagate"));
+  assert.ok(allVidPrompts.includes(uniqueSpoken));
+  assert.ok(fullPackText.includes(uniqueSpoken));
+
+  const updatedProject = normalizeProject({
+    ...project,
+    adsInputState: {
+      activeVideoMode: "product_led",
+      selectedVideoPackMode: "product_led",
+      nonUgcConfigs: normalizeNonUgcConfigs({ product_led: cfg }),
+      nonUgcOutputs: { product_led: nextPack },
+    },
+  });
+  const resolved = resolveCampaignPackVideoAds(updatedProject);
+  assert.equal(resolved.items[0].scenes[1].spokenScript, uniqueSpoken);
+
+  const campaignPack = buildMetaAdsCampaignPack(updatedProject);
+  assert.equal(campaignPack.video_ads[0].scenes[1].spokenScript, uniqueSpoken);
+
+  const backup = await makeProjectBackup(updatedProject, "dev-rg10");
+  const restored = await parseProjectBackup(JSON.stringify(backup));
+  assert.equal(restored[0].adsInputState.nonUgcOutputs.product_led.script.scene2.spokenScript, uniqueSpoken);
+});
+
+test("RG11: Perubahan scene mereset status rendered & reviewed hanya untuk mode aktif jika fingerprint berubah, dan menjaga mode lain", () => {
+  const project = createBabySleepEbookProject();
+  const snapshot = extractVideoStrategySnapshot(project);
+  const cfg = createDefaultNonUgcConfig("story_led", snapshot);
+  const initialPack = parseAndNormalizeNonUgcPack(
+    buildBabySleepMockedAiResponse("story_led", "storytelling", true),
+    "story_led",
+    cfg
+  );
+  const fp = computeModeOutputFingerprint("story_led", {
+    ...project,
+    adsInputState: { nonUgcOutputs: { story_led: initialPack } },
+  });
+
+  // Case A: output fingerprint changed -> reset story_led to prompt_generated, clear renderMetadata
+  const changedPack = parseAndNormalizeNonUgcSingleScene({
+    raw: buildMockedSingleSceneRegenResponse({
+      mode: "story_led",
+      sceneKey: "scene3",
+      withVoiceover: true,
+      visualTag: "Changed-CTA",
+    }),
+    mode: "story_led",
+    sceneKey: "scene3",
+    config: cfg,
+    previousPack: initialPack,
+  });
+
+  const changedState = resolveNonUgcPostMutationState({
+    mode: "story_led",
+    nextPack: changedPack,
+    previousOutputs: { story_led: initialPack },
+    previousStatuses: { story_led: "video_rendered", product_led: "video_rendered", human_led: "video_rendered" },
+    previousRenderMetadata: {
+      story_led: { rendered: true, renderedAt: "2026-01-01T00:00:00.000Z", reviewedAt: "2026-01-01T00:05:00.000Z", outputFingerprint: fp },
+      product_led: { rendered: true, renderedAt: "2026-01-01T00:00:00.000Z" },
+      human_led: { rendered: true, renderedAt: "2026-01-01T00:00:00.000Z" },
+    },
+    project,
+  });
+
+  assert.equal(changedState.fingerprintChanged, true);
+  assert.equal(changedState.nextStatuses.story_led, "prompt_generated");
+  assert.equal(changedState.nextRenderMetadata.story_led, undefined);
+  assert.equal(changedState.nextStatuses.product_led, "video_rendered");
+  assert.equal(changedState.nextStatuses.human_led, "video_rendered");
+  assert.ok(changedState.nextRenderMetadata.human_led?.rendered);
+
+  // Case B: identical content -> status & review preserved
+  const unchangedState = resolveNonUgcPostMutationState({
+    mode: "story_led",
+    nextPack: { ...initialPack, generatedAt: "2026-02-02T00:00:00.000Z" },
+    previousOutputs: { story_led: initialPack },
+    previousStatuses: { story_led: "video_rendered" },
+    previousRenderMetadata: {
+      story_led: { rendered: true, renderedAt: "2026-01-01T00:00:00.000Z", reviewedAt: "2026-01-01T00:05:00.000Z", outputFingerprint: fp },
+    },
+    project,
+  });
+  assert.equal(unchangedState.fingerprintChanged, false);
+  assert.equal(unchangedState.nextStatuses.story_led, "video_rendered");
+  assert.equal(unchangedState.nextRenderMetadata.story_led?.reviewedAt, "2026-01-01T00:05:00.000Z");
+});
+
+test("RG12: Regresi UGC — generator, formatter, single-scene regenerate UGC, dan output 2-scene/3-scene tetap utuh", () => {
+  const ugcSource = readSource("src/components/workflow/UGCCharacterFlow.tsx");
+  const adsStepSource = readSource("src/components/workflow/AdsContentStep.tsx");
+  const nonUgcSource = readSource("src/components/workflow/NonUgcVideoStudio.tsx");
+
+  assert.ok(ugcSource.includes("const renderSceneRevisionBlock = (sceneKey: SceneKey, title: string)"));
+  assert.ok(ugcSource.includes("function formatNarrativeGoogleFlowPrompt"));
+  assert.ok(ugcSource.includes("speaking in Indonesian synchronizing to:"));
+  assert.ok(adsStepSource.includes("const handleRegenerateScene = async (sceneKey: \"scene1\" | \"scene2\" | \"scene3\")"));
+
+  // NonUgcVideoStudio only resets activeSceneIdx on mode change, not generatedAt, keeping single-scene UX clean
+  assert.ok(nonUgcSource.includes("}, [mode]);"));
+  assert.ok(!nonUgcSource.includes("}, [mode, output?.generatedAt]);"));
+
+  // Verify 3-scene & 2-scene UGC packs remain compatible with Campaign Pack
+  const project3Scene = createBabySleepEbookProject({
+    adsInputState: {
+      selectedVideoPackMode: "human_led",
+      ugcOutput: {
+        formatMode: "3_scene",
+        digitalProductTitle: "Ebook Panduan Tidur Nyenyak Bayi 0-12 Bulan",
+        characterProfile: { id: "c-ibu", name: "Nadia", gender: "female", ageRange: "26-35", speakingStyle: "Hangat" },
+        googleFlowPrompts: {
+          scene1Prompt: 'speaking in Indonesian synchronizing to: "Scene satu UGC tetap utuh."',
+          scene2Prompt: 'speaking in Indonesian synchronizing to: "Scene dua UGC tetap utuh."',
+          scene3Prompt: 'speaking in Indonesian synchronizing to: "Scene tiga UGC tetap utuh."',
+        },
+        script: {
+          scene1: { title: "Scene 1", visualDescription: "V1", audioScript: "Scene satu UGC tetap utuh.", onScreenText: "T1" },
+          scene2: { title: "Scene 2", visualDescription: "V2", audioScript: "Scene dua UGC tetap utuh.", onScreenText: "T2" },
+          scene3: { title: "Scene 3", visualDescription: "V3", audioScript: "Scene tiga UGC tetap utuh.", onScreenText: "T3" },
+        },
+      },
+    },
+  });
+  const pack3 = buildMetaAdsCampaignPack(project3Scene);
+  assert.equal(pack3.video_ads[0].production_mode, "human_led");
+  assert.equal(pack3.video_ads[0].scenes.length, 3);
+});
+
 
 
 

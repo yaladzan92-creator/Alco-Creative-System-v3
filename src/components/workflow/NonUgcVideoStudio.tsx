@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   Loader2,
   Package,
+  RefreshCcw,
   Sliders,
   Sparkles,
   Upload,
@@ -45,6 +46,7 @@ import {
   type NonUgcModeConfig,
   type NonUgcProductionMode,
   type NonUgcProductionPack,
+  type NonUgcSceneKey,
   type NonUgcSceneOutput,
   type VideoProductAssetItem,
   type VideoProductionMode,
@@ -61,6 +63,10 @@ interface NonUgcVideoStudioProps {
   output: NonUgcProductionPack | null;
   loading: boolean;
   onGenerate: () => Promise<void>;
+  onRegenerateScene?: (sceneKey: NonUgcSceneKey) => Promise<void>;
+  regenerateSceneLoading?: Partial<Record<NonUgcSceneKey, boolean>>;
+  regenerateSceneErrors?: Partial<Record<NonUgcSceneKey, string | null>>;
+  onDismissSceneError?: (sceneKey: NonUgcSceneKey) => void;
   strategySnapshot: VideoStrategySnapshot;
   productionStatus: VideoProductionStatus;
   isVideoReviewed?: boolean;
@@ -86,6 +92,10 @@ export default function NonUgcVideoStudio({
   output,
   loading,
   onGenerate,
+  onRegenerateScene,
+  regenerateSceneLoading,
+  regenerateSceneErrors,
+  onDismissSceneError,
   strategySnapshot,
   productionStatus,
   isVideoReviewed = false,
@@ -104,12 +114,15 @@ export default function NonUgcVideoStudio({
   const [showAdvanced, setShowAdvanced] = React.useState(false);
   const [workspaceView, setWorkspaceView] = React.useState<ProductionSceneViewMode>("workspace");
   const [activeSceneIdx, setActiveSceneIdx] = React.useState<number>(0);
+  const [showSceneRevision, setShowSceneRevision] = React.useState<Partial<Record<NonUgcSceneKey, boolean>>>({});
+  const [confirmRegenerateAll, setConfirmRegenerateAll] = React.useState<boolean>(false);
   const [flowGuideTarget, setFlowGuideTarget] = React.useState<{ location: string; label: string } | null>(null);
   const modeMeta = VIDEO_PRODUCTION_MODES[mode];
 
   React.useEffect(() => {
     setActiveSceneIdx(0);
-  }, [mode, output?.generatedAt]);
+    setConfirmRegenerateAll(false);
+  }, [mode]);
 
   const handleCopyTextOnly = async (text: string, msg: string) => {
     const ok = await safeCopyToClipboard(text);
@@ -171,6 +184,132 @@ export default function NonUgcVideoStudio({
     : [];
   const safeSceneIdx = Math.min(activeSceneIdx, Math.max(0, scenes.length - 1));
   const activeScene = scenes[safeSceneIdx];
+
+  const isAnySceneRegenerating = Boolean(
+    regenerateSceneLoading?.scene1 || regenerateSceneLoading?.scene2 || regenerateSceneLoading?.scene3
+  );
+  const isBusy = loading || isAnySceneRegenerating;
+
+  const getSceneNoteValue = (sceneKey: NonUgcSceneKey): string =>
+    sceneKey === "scene1"
+      ? config.scene1Note
+      : sceneKey === "scene2"
+      ? config.scene2Note
+      : config.scene3Note;
+
+  const updateSceneNoteValue = (sceneKey: NonUgcSceneKey, value: string) => {
+    onChangeConfig((prev) => ({
+      ...prev,
+      ...(sceneKey === "scene1"
+        ? { scene1Note: value }
+        : sceneKey === "scene2"
+        ? { scene2Note: value }
+        : { scene3Note: value }),
+    }));
+  };
+
+  const renderSceneRevisionBlock = (scene: NonUgcSceneOutput) => {
+    const sceneKey = scene.sceneKey;
+    const currentNote = getSceneNoteValue(sceneKey);
+    const isRevisionOpen = Boolean(showSceneRevision[sceneKey]);
+    const isSceneLoading = Boolean(regenerateSceneLoading?.[sceneKey]);
+    const sceneError = regenerateSceneErrors?.[sceneKey] ?? null;
+
+    return (
+      <div className="pt-2 border-t border-border/60" data-testid={`non-ugc-scene-revision-${sceneKey}`}>
+        <button
+          type="button"
+          onClick={() =>
+            setShowSceneRevision((prev) => ({
+              ...prev,
+              [sceneKey]: !prev[sceneKey],
+            }))
+          }
+          className="w-full flex items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground py-1.5 transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-1.5 min-w-0 text-left">
+            <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
+            <span className="truncate">
+              Revisi &amp; Regenerate Scene · {scene.title} {currentNote.trim() ? "(Ada Catatan)" : ""}
+            </span>
+          </span>
+          <ChevronDown
+            className={cn("w-3.5 h-3.5 shrink-0 transition-transform duration-200", isRevisionOpen && "rotate-180")}
+          />
+        </button>
+
+        {isRevisionOpen && (
+          <div className="mt-2.5 p-3.5 bg-secondary/25 rounded-xl border border-border space-y-3 animate-in fade-in duration-200">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Catatan Revisi ({scene.objective})
+                </span>
+                <span className="text-[11px] text-muted-foreground">
+                  Kosongkan untuk tingkatkan kualitas tanpa ubah konsep
+                </span>
+              </div>
+              <textarea
+                value={currentNote}
+                onChange={(e) => updateSceneNoteValue(sceneKey, e.target.value)}
+                disabled={isBusy}
+                placeholder={`Masukkan catatan revisi khusus untuk ${scene.title} (opsional)...`}
+                className="w-full min-h-[60px] p-2.5 text-xs bg-background border border-border rounded-lg text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60"
+              />
+            </div>
+
+            {sceneError && (
+              <div
+                role="alert"
+                data-testid={`non-ugc-scene-error-${sceneKey}`}
+                className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 flex items-start justify-between gap-2 text-xs"
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="font-semibold text-rose-600 dark:text-rose-400">
+                      Regenerasi {scene.title} Gagal (Output Lama Dipertahankan)
+                    </p>
+                    <p className="text-[11px] text-foreground leading-relaxed break-words">{sceneError}</p>
+                  </div>
+                </div>
+                {onDismissSceneError && (
+                  <button
+                    type="button"
+                    onClick={() => onDismissSceneError(sceneKey)}
+                    className="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
+                    aria-label={`Tutup error ${scene.title}`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => onRegenerateScene?.(sceneKey)}
+              disabled={isBusy || !onRegenerateScene}
+              className="w-full bg-primary hover:bg-primary/90 text-primary-foreground font-medium text-xs h-8.5 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              {isSceneLoading ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Meregenerasi {scene.title}...</span>
+                </>
+              ) : (
+                <>
+                  <RefreshCcw className="w-3.5 h-3.5" />
+                  <span>Regenerate Scene Ini</span>
+                </>
+              )}
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300 text-left">
@@ -620,7 +759,7 @@ export default function NonUgcVideoStudio({
           <Button
             type="button"
             onClick={onGenerate}
-            disabled={loading}
+            disabled={isBusy}
             className="w-full h-11 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs rounded-xl cursor-pointer flex items-center justify-center gap-2"
           >
             {loading ? (
@@ -706,6 +845,28 @@ export default function NonUgcVideoStudio({
                 <Button
                   type="button"
                   size="sm"
+                  variant="outline"
+                  disabled={isBusy}
+                  onClick={() => setConfirmRegenerateAll((prev) => !prev)}
+                  data-testid="non-ugc-regenerate-all-button"
+                  className="h-9 px-3 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap border-primary/30 text-primary hover:bg-primary/5"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                      <span>Meregenerasi...</span>
+                    </>
+                  ) : (
+                    <>
+                      <RefreshCcw className="w-3.5 h-3.5 mr-1.5" />
+                      <span>Generate Ulang Semua</span>
+                    </>
+                  )}
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
                   variant="secondary"
                   onClick={() =>
                     handleCopyTextOnly(buildNonUgcFullPackText(output, config), "Seluruh paket produksi disalin!")
@@ -717,6 +878,49 @@ export default function NonUgcVideoStudio({
                 </Button>
               </div>
             </div>
+
+            {confirmRegenerateAll && !loading && (
+              <div
+                role="region"
+                aria-label="Konfirmasi Generate Ulang Semua"
+                data-testid="non-ugc-regenerate-all-confirm"
+                className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-in fade-in duration-200"
+              >
+                <div className="space-y-0.5 min-w-0">
+                  <p className="text-xs font-semibold text-foreground">
+                    Generate ulang seluruh 3 scene {modeMeta.shortLabel}?
+                  </p>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    Output lama tetap ditampilkan selama proses dan hanya akan diganti setelah hasil baru lolos validasi dan tersimpan. Jika gagal, output sebelumnya tetap aman.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setConfirmRegenerateAll(false)}
+                    disabled={isBusy}
+                    className="h-8 px-3 text-xs rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isBusy}
+                    onClick={() => {
+                      setConfirmRegenerateAll(false);
+                      void onGenerate();
+                    }}
+                    className="h-8 px-3 text-xs rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCcw className="w-3.5 h-3.5 mr-1.5" />
+                    <span>Ya, Generate Ulang Semua</span>
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {flowGuideTarget?.location === "top" && (
               <GoogleFlowGuidePanel
@@ -1062,6 +1266,8 @@ export default function NonUgcVideoStudio({
                         onHide={() => setFlowGuideTarget(null)}
                       />
                     )}
+
+                    {renderSceneRevisionBlock(activeScene)}
                   </div>
                 </div>
               );
@@ -1223,6 +1429,8 @@ export default function NonUgcVideoStudio({
                           onHide={() => setFlowGuideTarget(null)}
                         />
                       )}
+
+                      {renderSceneRevisionBlock(scene)}
                     </div>
                   );
                 })}
